@@ -68,7 +68,7 @@ func TestNewFormatter(t *testing.T) {
 		}
 	}
 	_, err := NewFormatter("nonsense", FormatOptions{})
-	want := `unknown format "nonsense", valid formats: tabular, json, csv, summary`
+	want := `unknown format "nonsense", valid formats: tabular, json, csv, summary, spdx, spdx-json`
 	if err == nil || err.Error() != want {
 		t.Errorf("NewFormatter error = %v, want %q", err, want)
 	}
@@ -77,7 +77,7 @@ func TestNewFormatter(t *testing.T) {
 // TestFormatNames checks the formats are offered in the fixed order and
 // the result is a copy the caller may change.
 func TestFormatNames(t *testing.T) {
-	want := []string{"tabular", "json", "csv", "summary"}
+	want := []string{"tabular", "json", "csv", "summary", "spdx", "spdx-json"}
 	if got := FormatNames(); !slices.Equal(got, want) {
 		t.Errorf("FormatNames = %v, want %v", got, want)
 	}

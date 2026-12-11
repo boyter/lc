@@ -36,11 +36,8 @@ func run() int {
 	//defer pprof.StopCPUProfile()
 
 	var options processor.Options
-	// format and output are the values of the --format and --output flags.
-	var format, output string
-	// inherit is the value of the --inherit flag: show the licence each
-	// file inherits from its folder in the table.
-	var inherit bool
+	// flags holds the values of the flags outside processor.Options.
+	flags := flagValues{}
 
 	// exitCode is what the command should exit with; work sets it. When
 	// Run never happens (--help, --version) nothing was asked for and
@@ -54,74 +51,92 @@ func run() int {
 			"Ben Boyter <ben@boyter.org>",
 		Version: processor.Version,
 		Run: func(cmd *cobra.Command, args []string) {
-			exitCode = work(cmd, args, &options, format, output, inherit)
+			exitCode = work(cmd, args, &options, &flags)
 		},
 	}
 
-	flags := rootCmd.PersistentFlags()
+	cmdFlags := rootCmd.PersistentFlags()
 
-	flags.BoolVar(
+	cmdFlags.BoolVar(
 		&options.IncludeBinaryFiles,
 		"binary",
 		false,
 		"include binary files",
 	)
-	flags.BoolVar(
+	cmdFlags.BoolVar(
 		&options.IgnoreIgnoreFile,
 		"no-ignore",
 		false,
 		"disables .ignore file logic",
 	)
-	flags.BoolVar(
+	cmdFlags.BoolVar(
 		&options.IgnoreGitIgnore,
 		"no-gitignore",
 		false,
 		"disables .gitignore file logic",
 	)
-	flags.BoolVar(
+	cmdFlags.BoolVar(
 		&options.IncludeHidden,
 		"hidden",
 		false,
 		"include hidden files",
 	)
-	flags.StringSliceVarP(
+	cmdFlags.StringSliceVarP(
 		&options.AllowListExtensions,
 		"include-ext",
 		"i",
 		[]string{},
 		"limit to file extensions [comma separated list: e.g. go,java,js,c,cpp]",
 	)
-	flags.StringSliceVar(
+	cmdFlags.StringSliceVar(
 		&options.ExcludeDirectories,
 		"exclude-dir",
 		[]string{},
 		"directory names to skip [comma separated list: e.g. vendor,node_modules]",
 	)
-	flags.Int64Var(
+	cmdFlags.Int64Var(
 		&options.MaxSize,
 		"max-size",
 		processor.DefaultMaxSize,
 		"bytes of each file to check",
 	)
-	flags.BoolVar(
-		&inherit,
+	cmdFlags.BoolVar(
+		&flags.Inherit,
 		"inherit",
 		false,
 		"show the licence each file inherits from its folder in the table",
 	)
-	flags.StringVarP(
-		&format,
+	cmdFlags.StringVarP(
+		&flags.Format,
 		"format",
 		"f",
 		"tabular",
 		"set output format ["+strings.Join(processor.FormatNames(), ", ")+"]",
 	)
-	flags.StringVarP(
-		&output,
+	cmdFlags.StringVarP(
+		&flags.Output,
 		"output",
 		"o",
 		"",
 		"write results to a file",
+	)
+	cmdFlags.StringVar(
+		&flags.DocumentName,
+		"document-name",
+		"",
+		"name of the SPDX document [default: the package name]",
+	)
+	cmdFlags.StringVar(
+		&flags.PackageName,
+		"package-name",
+		"",
+		"name of the SPDX package [default: the scanned directory]",
+	)
+	cmdFlags.StringVar(
+		&flags.DocumentNamespace,
+		"document-namespace",
+		"",
+		"namespace of the SPDX document [default: a random one]",
 	)
 
 	if err := rootCmd.Execute(); err != nil {
@@ -132,14 +147,50 @@ func run() int {
 	return exitCode
 }
 
+// flagValues holds the values of the flags that are not part of
+// processor.Options: the output selection and the SPDX document
+// settings.
+type flagValues struct {
+	// Format and Output are the values of the --format and --output
+	// flags.
+	Format, Output string
+	// Inherit shows the licence each file inherits from its folder in
+	// the table, the value of the --inherit flag.
+	Inherit bool
+	// The SPDX document settings, used by the spdx and spdx-json
+	// formats.
+	DocumentName, PackageName, DocumentNamespace string
+}
+
 // work scans what args names and returns the exit code: read failures,
 // including a path argument that could not be read, exit 1; bad flag
 // values exit 2. The results are formatted once, at the end, to stdout
 // or, with --output, to a file written only after the whole scan, so a
 // second run gives the same bytes as the first.
-func work(cmd *cobra.Command, args []string, options *processor.Options, format, output string, inherit bool) int {
+func work(cmd *cobra.Command, args []string, options *processor.Options, flags *flagValues) int {
+	// The SPDX formats hash every file: only they show the hashes, so
+	// only they ask the scanner for them. The file is still read once:
+	// the hashes are computed as the scan reads each file.
+	if strings.EqualFold(flags.Format, "spdx") || strings.EqualFold(flags.Format, "spdx-json") {
+		options.Hashes = true
+	}
+	// The SPDX file names are relative to the package root: the
+	// directory every argument lives in. The default package name is
+	// the base name of that root; the document name follows it, and the
+	// namespace is built from it.
+	packageRoot := spdxPackageRoot(args)
+	if flags.PackageName == "" {
+		flags.PackageName = spdxDefaultPackageName(packageRoot)
+	}
+
 	// A bad format is rejected here, before anything is loaded or printed.
-	formatter, err := processor.NewFormatter(format, processor.FormatOptions{Inherit: inherit})
+	formatter, err := processor.NewFormatter(flags.Format, processor.FormatOptions{
+		Inherit:           flags.Inherit,
+		DocumentName:      flags.DocumentName,
+		PackageName:       flags.PackageName,
+		PackageRoot:       packageRoot,
+		DocumentNamespace: flags.DocumentNamespace,
+	})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return exitUsage
@@ -149,12 +200,12 @@ func work(cmd *cobra.Command, args []string, options *processor.Options, format,
 	// results must never overwrite a file that was asked to be checked,
 	// or fail somewhere in the middle of a long scan.
 	var outputInfo os.FileInfo
-	if output != "" && output != "-" {
-		if err := checkOutput(output, args); err != nil {
+	if flags.Output != "" && flags.Output != "-" {
+		if err := checkOutput(flags.Output, args); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			return exitUsage
 		}
-		if info, err := os.Stat(output); err == nil {
+		if info, err := os.Stat(flags.Output); err == nil {
 			outputInfo = info
 		}
 	}
@@ -197,7 +248,7 @@ func work(cmd *cobra.Command, args []string, options *processor.Options, format,
 	}
 
 	report := processor.NewReport(results)
-	if err := writeResults(formatter, report, output); err != nil {
+	if err := writeResults(formatter, report, flags.Output); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return exitRead
 	}
@@ -205,6 +256,66 @@ func work(cmd *cobra.Command, args []string, options *processor.Options, format,
 		return exitRead
 	}
 	return exitFinished
+}
+
+// spdxDefaultPackageName is the default SPDX package name: the base
+// name of the package root. A root that has no name of its own, "/" or
+// ".", gets the name "package".
+func spdxDefaultPackageName(root string) string {
+	name := filepath.Base(filepath.Clean(root))
+	if name == "/" || name == "." {
+		return "package"
+	}
+	return name
+}
+
+// spdxPackageRoot is the directory the SPDX file names are relative to:
+// the working directory with no arguments, the argument itself when one
+// directory is given, and otherwise the deepest directory that holds
+// every argument, a file counting as its folder. Each argument is made
+// absolute first; missing arguments are fine and only narrow the root.
+func spdxPackageRoot(args []string) string {
+	if len(args) == 0 {
+		if wd, err := os.Getwd(); err == nil {
+			return wd
+		}
+		return "."
+	}
+	dirs := make([]string, 0, len(args))
+	for _, arg := range args {
+		abs, err := filepath.Abs(arg)
+		if err != nil {
+			abs = arg
+		}
+		if info, err := os.Stat(abs); err == nil && !info.IsDir() {
+			abs = filepath.Dir(abs)
+		}
+		dirs = append(dirs, filepath.Clean(abs))
+	}
+	if len(dirs) == 1 {
+		return dirs[0]
+	}
+	common := dirs[0]
+	for _, dir := range dirs[1:] {
+		for !spdxPathInside(common, dir) {
+			parent := filepath.Dir(common)
+			if parent == common {
+				break
+			}
+			common = parent
+		}
+	}
+	return common
+}
+
+// spdxPathInside reports whether p is dir or lives under it, computed as
+// text with path/filepath.
+func spdxPathInside(dir, p string) bool {
+	rel, err := filepath.Rel(dir, p)
+	if err != nil {
+		return false
+	}
+	return rel != ".." && rel != "." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // checkOutput reports bad usage around the --output file: it must not be

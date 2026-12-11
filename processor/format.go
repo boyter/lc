@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"text/tabwriter"
+	"time"
 	"unicode/utf8"
 )
 
@@ -48,6 +49,25 @@ type FormatOptions struct {
 	// Inherit shows the licence each file inherits from its folder as
 	// an extra column in the table.
 	Inherit bool
+
+	// The next five options are used by the SPDX formats only.
+	//
+	// DocumentName is the name of the SPDX document; empty uses the
+	// package name.
+	DocumentName string
+	// PackageName is the name of the SPDX package holding every scanned
+	// file.
+	PackageName string
+	// PackageRoot is the directory the SPDX file names are relative to.
+	// Empty means the working directory. The SPDX specification wants
+	// every file name relative to the package root.
+	PackageRoot string
+	// DocumentNamespace is the namespace of the SPDX document; empty
+	// builds a random one from the package name.
+	DocumentNamespace string
+	// Created is the creation time of the SPDX document, in UTC to the
+	// second; the zero time means now.
+	Created time.Time
 }
 
 // formatList is the one place that lists the output formats, in the order
@@ -60,6 +80,8 @@ var formatList = []struct {
 	{"json", newJSONFormatter},
 	{"csv", newCSVFormatter},
 	{"summary", newSummaryFormatter},
+	{"spdx", newSPDXFormatter},
+	{"spdx-json", newSPDXJSONFormatter},
 }
 
 // FormatNames returns the names of the known output formats, in the order

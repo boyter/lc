@@ -375,7 +375,7 @@ func TestLCFormatFlag(t *testing.T) {
 	if !strings.Contains(stderr, `unknown format "nonsense"`) {
 		t.Errorf("stderr %q does not name the bad format", stderr)
 	}
-	if !strings.Contains(stderr, "valid formats: tabular, json, csv, summary") {
+	if !strings.Contains(stderr, "valid formats: tabular, json, csv, summary, spdx, spdx-json") {
 		t.Errorf("stderr %q does not list the valid formats", stderr)
 	}
 	if stdout != "" {

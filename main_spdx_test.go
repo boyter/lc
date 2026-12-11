@@ -1,0 +1,157 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// TestLCSPDXTwoRuns checks an SPDX document end to end: two runs over
+// the same tree give the same bytes, the only differences being the
+// timestamp and the namespace. It runs lc exactly twice.
+func TestLCSPDXTwoRuns(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "a.go"), []byte("// SPDX-License-Identifier: MIT\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var outputs []string
+	for range 2 {
+		stdout, stderr, code := runLC(t, root, "-f", "spdx")
+		if code != 0 || stderr != "" {
+			t.Fatalf("exit code = %d, stderr %q", code, stderr)
+		}
+		outputs = append(outputs, stdout)
+	}
+
+	// The only lines that may differ are the ones that carry the
+	// random parts: the creation time and the namespace.
+	strip := func(out string) string {
+		var kept []string
+		for _, line := range strings.Split(out, "\n") {
+			if strings.HasPrefix(line, "Created:") || strings.HasPrefix(line, "DocumentNamespace:") {
+				continue
+			}
+			kept = append(kept, line)
+		}
+		return strings.Join(kept, "\n")
+	}
+	if strip(outputs[0]) != strip(outputs[1]) {
+		t.Errorf("two runs differ beyond time and namespace:\n%s\n---\n%s", outputs[0], outputs[1])
+	}
+
+	out := outputs[0]
+	for _, want := range []string{
+		"SPDXVersion: SPDX-2.3",
+		"FilesAnalyzed: true",
+		"LicenseConcluded: MIT",
+		"LicenseInfoInFile: MIT",
+		"FileChecksum: SHA1: ",
+		"FileChecksum: SHA256: ",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output does not hold %q:\n%s", want, out)
+		}
+	}
+	// The file name is relative to the working directory, as SPDX wants.
+	if !strings.Contains(out, "FileName: ./a.go\n") {
+		t.Errorf("output does not name ./a.go:\n%s", out)
+	}
+	// The default namespace is built from the default package name,
+	// the base name of the working directory.
+	if !strings.Contains(out, "DocumentNamespace: https://spdx.org/spdxdocs/") {
+		t.Errorf("output has no default namespace:\n%s", out)
+	}
+}
+
+// spdxFileNames returns the FileName values of an SPDX tag-value
+// document, sorted.
+func spdxFileNames(t *testing.T, out string) []string {
+	t.Helper()
+	var names []string
+	for line := range strings.SplitSeq(out, "\n") {
+		if name, ok := strings.CutPrefix(line, "FileName: "); ok {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	return names
+}
+
+// TestLCSPDXFileNames checks the SPDX file names are relative to the
+// package root for every shape of the arguments, and that every name is
+// exactly the one SPDX wants: no name is absolute or starts with "..".
+func TestLCSPDXFileNames(t *testing.T) {
+	// The tree of the "../x" case: tmp/x/x.go with tmp/cwd as the
+	// working directory the argument "../x" is given from.
+	base := t.TempDir()
+	x := filepath.Join(base, "x")
+	cwd := filepath.Join(base, "cwd")
+	for dir, file := range map[string]string{x: "x.go", cwd: "keep.txt"} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, file), []byte("// SPDX-License-Identifier: MIT\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// The tree of the two directory case: tmp/p/p.go and tmp/q/q.go.
+	twoDirs := t.TempDir()
+	for _, dir := range []string{"p", "q"} {
+		if err := os.MkdirAll(filepath.Join(twoDirs, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		name := dir + "/" + dir + ".go"
+		if err := os.WriteFile(filepath.Join(twoDirs, filepath.FromSlash(name)), []byte("// SPDX-License-Identifier: MIT\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// The tree of the hostile name case: a file with a newline in its
+	// name.
+	hostile := t.TempDir()
+	if err := os.WriteFile(filepath.Join(hostile, "a\nb.go"), []byte("// SPDX-License-Identifier: MIT\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	root := newTestTree(t)
+
+	cases := []struct {
+		name string
+		dir  string
+		args []string
+		want []string
+	}{
+		{"no arguments", root, nil, []string{"./a.go", "./sub/b.go"}},
+		{"one relative directory", root, []string{"sub"}, []string{"./b.go"}},
+		{"one absolute directory", root, []string{filepath.Join(root, "sub")}, []string{"./b.go"}},
+		{"directory as ../x", cwd, []string{"../x"}, []string{"./x.go"}},
+		{"two directories", twoDirs, []string{"p", "q"}, []string{"./p/p.go", "./q/q.go"}},
+		{"a file", root, []string{"a.go"}, []string{"./a.go"}},
+		{"a file and a directory", root, []string{"a.go", "sub"}, []string{"./a.go", "./sub/b.go"}},
+		{"a name with a newline", hostile, nil, []string{"./a%0Ab.go"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			stdout, stderr, code := runLC(t, tc.dir, append([]string{"-f", "spdx"}, tc.args...)...)
+			if code != 0 || stderr != "" {
+				t.Fatalf("exit code = %d, stderr %q", code, stderr)
+			}
+			got := spdxFileNames(t, stdout)
+			if len(got) != len(tc.want) {
+				t.Fatalf("file names = %q, want %q", got, tc.want)
+			}
+			for i := range got {
+				if got[i] != tc.want[i] {
+					t.Errorf("file names = %q, want %q", got, tc.want)
+					break
+				}
+			}
+		})
+	}
+}
