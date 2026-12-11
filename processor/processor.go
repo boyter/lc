@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Unlicense
+// SPDX-License-Identifier: AGPL-3.0-only
 package processor
 
 import (
@@ -11,18 +11,7 @@ import (
 var Version = "2.0.0 alpha"
 
 // Set by user as command line arguments
-var PossibleLicenceFiles = ""
-var DirFilePaths []string
-var PathBlacklist = ""
-
-var FileOutput = ""
-var ExtentionBlacklist = ""
 var MaxSize = 50_000
-var DocumentName = ""
-var PackageName = ""
-var DocumentNamespace = ""
-var Debug = false
-var Trace = false
 
 var IncludeBinaryFiles = false
 var IgnoreIgnoreFile = false
@@ -33,7 +22,6 @@ var Format = ""
 
 type Process struct {
 	Directory string // What directory are we searching
-	FindRoot  bool
 }
 
 func NewProcess(directory string) Process {
@@ -91,10 +79,10 @@ func (process *Process) StartProcess() {
 				}
 				for _, x := range license {
 					lid := "Unknown"
-				if len(x.LicenseIds) > 0 {
-					lid = x.LicenseIds[0]
-				}
-				fmt.Println(fmt.Sprintf(" Licence: %s (%.1f%%)", lid, x.ScorePercentage))
+					if len(x.LicenseIds) > 0 {
+						lid = x.LicenseIds[0]
+					}
+					fmt.Printf(" Licence: %s (%.1f%%)\n", lid, x.ScorePercentage)
 				}
 			} else {
 				// look for SPDX markers only as its not a licence file
@@ -103,7 +91,7 @@ func (process *Process) StartProcess() {
 					fmt.Println(f.Location)
 				}
 				for _, x := range license {
-					fmt.Println(fmt.Sprintf(" Licence: %s (100%%)", x))
+					fmt.Printf(" Licence: %s (100%%)\n", x)
 				}
 			}
 		}

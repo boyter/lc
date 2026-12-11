@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
 package processor
 
 // GuessLicense tries to guess the licence for this content based on whatever heuristics are set on the

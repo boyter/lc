@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 
+set -euo pipefail
+
 echo "building the database..."
 pushd ./assets/database/ || exit
 go build

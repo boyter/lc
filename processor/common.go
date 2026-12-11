@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Unlicense
+// SPDX-License-Identifier: AGPL-3.0-only
 
 package processor
 
@@ -9,7 +9,7 @@ import (
 )
 
 var alphaNumericRegex = regexp.MustCompile("[^a-zA-Z0-9 ]")
-var multipleSpacesRegex = regexp.MustCompile("\\s+")
+var multipleSpacesRegex = regexp.MustCompile(`\s+`)
 
 // Very specific cleaner which is designed to clean to the format lc uses to match things
 // so be very careful if you choose to use this
@@ -45,23 +45,9 @@ var (
 		"apache",
 	}
 
-	// License file extensions. Combined with the fileNames slice
-	// to create a set of files we can reasonably assume contain
-	// licensing information.
-	fileExtensions = []string{
-		"",
-		".md",
-		".rst",
-		".html",
-		".txt",
-	}
-
 	licenseFileRe = regexp.MustCompile(
 		fmt.Sprintf("^(|.*[-_. ])(%s)(|[-_. ].*)$",
 			strings.Join(licenseFileNames, "|")))
-
-	readmeFileRe = regexp.MustCompile(fmt.Sprintf("^(readme|guidelines)(%s)$",
-		strings.Replace(strings.Join(fileExtensions, "|"), ".", "\\.", -1)))
 )
 
 func IsLicenceFile(filename string) bool {

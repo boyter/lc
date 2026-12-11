@@ -1,9 +1,9 @@
-// SPDX-License-Identifier: MIT OR Unlicense
+// SPDX-License-Identifier: AGPL-3.0-only
 
 package main
 
 import (
-	"github.com/boyter/lc/processor"
+	"github.com/boyter/lc/v2/processor"
 	"github.com/spf13/cobra"
 	"os"
 )

@@ -17,7 +17,7 @@ It can produce report outputs as valid [SPDX](https://spdx.org/), CSV, XLSX, JSO
 [![Go](https://github.com/boyter/lc/actions/workflows/go.yml/badge.svg)](https://github.com/boyter/lc/actions/workflows/go.yml)
 [![Scc Count Badge](https://sloc.xyz/github/boyter/lc/)](https://github.com/boyter/lc/)
 
-Dual-licensed under MIT or the [UNLICENSE](http://unlicense.org).
+Licensed under the GNU Affero General Public License v3.0 only (AGPL-3.0-only), see [LICENSE](LICENSE). Releases up to and including 1.3.1 were dual-licensed under MIT or the [UNLICENSE](http://unlicense.org).
 
 ### Support
 
@@ -50,7 +50,7 @@ export PATH=$PATH:$(go env GOPATH)/bin
 then to install
 
 ```
-$ go install
+$ go install github.com/boyter/lc/v2@latest
 ```
 
 

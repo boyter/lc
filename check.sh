@@ -1,84 +1,77 @@
 #!/usr/bin/env bash
+#
+# Runs every check on the code: formatting, vet, lint, tests with race
+# detection and builds for all supported platforms. Exits non-zero on the
+# first failure.
 
-set -e
+set -euo pipefail
 
-if [ -t 1 ]
-then
+if [[ -t 1 ]]; then
   YELLOW='\033[0;33m'
   GREEN='\033[0;32m'
   RED='\033[0;31m'
   NC='\033[0m'
-fi
-
-yellow() { printf "${YELLOW}%s${NC}" "$*"; }
-green() { printf "${GREEN}%s${NC}" "$*"; }
-red() { printf "${RED}%s${NC}" "$*"; }
-
-good() {
-  echo "$(green "● success:")" "$@"
-}
-
-bad() {
-  ret=$1
-  shift
-  echo "$(red "● failed:")" "$@"
-  exit $ret
-}
-
-try() {
-  "$@" || bad $? "$@" && good "$@"
-}
-
-
-echo "Running go fmt..."
-gofmt -s -w ./..
-
-echo "Running unit tests..."
-go test -cover -race ./... || exit
-
-{
-  {
-    opt='shopt -s extglob nullglob'
-    gofmt='gofmt -s -w -l !(vendor)/ *.go'
-    notice="    running: ( $opt; $gofmt; )"
-    prefix="    $(yellow modified)"
-    trap 'echo "$notice"; $opt; $gofmt | sed -e "s#^#$prefix #g"' EXIT
-  }
-
-  # comma separate linters (e.g. "gofmt,stylecheck")
-  additional_linters="gofmt"
-  try golangci-lint run --enable $additional_linters ./...
-  trap '' EXIT
-}
-
-# Race Detection
-echo "Running race detection..."
-if go run --race . t NOT something test~1 "ten thousand a year" "/pr[a-z]de/" 2>&1 >/dev/null | grep -q "Found" ; then
-    echo -e "${RED}======================================================="
-    echo -e "FAILED race detection run 'go run --race . test' to identify"
-    echo -e "=======================================================${NC}"
-    exit
 else
-    echo -e "${GREEN}PASSED race detection${NC}"
+  YELLOW=''
+  GREEN=''
+  RED=''
+  NC=''
 fi
 
-echo "Building application..."
-go build -ldflags="-s -w" || exit
+step() { echo -e "${YELLOW}==> $*${NC}"; }
+good() { echo -e "${GREEN}OK:${NC} $*"; }
+bad() {
+  echo -e "${RED}FAILED:${NC} $*" >&2
+  exit 1
+}
 
-echo -e "${NC}Checking compile targets..."
+# Build output goes to a temporary directory removed on exit, success or not.
+BUILD_DIR="$(mktemp -d)"
+trap 'rm -rf "$BUILD_DIR"' EXIT
 
-echo "   darwin..."
-GOOS=darwin GOARCH=amd64 go build -ldflags="-s -w"
-echo "   windows..."
-GOOS=windows GOARCH=amd64 go build -ldflags="-s -w"
-echo "   linux..."
-GOOS=linux GOARCH=amd64 go build -ldflags="-s -w"
-GOOS=linux GOARCH=386 go build -ldflags="-s -w"
+# 1. Formatting. Our own Go files, never vendor or the generated constants.
+step "checking formatting"
+mapfile -t unformatted < <(
+  find . -name '*.go' \
+    -not -path './vendor/*' \
+    -not -path './processor/constants.go' \
+    -print0 | xargs -0 gofmt -s -l
+)
+if ((${#unformatted[@]})); then
+  printf '%s\n' "${unformatted[@]}"
+  bad "these files are not gofmt clean, run: gofmt -s -w"
+fi
+good "formatting"
 
-echo -e "${NC}Cleaning up..."
-rm ./cs
-rm ./cs.exe
+# 2. Vet.
+step "go vet"
+go vet ./... || bad "go vet"
+good "go vet"
 
-echo -e "${GREEN}================================================="
-echo -e "ALL CHECKS PASSED"
-echo -e "=================================================${NC}"
+# 3. Lint.
+step "golangci-lint"
+if ! command -v golangci-lint >/dev/null 2>&1; then
+  bad "golangci-lint is not installed, see https://golangci-lint.io"
+fi
+golangci-lint run || bad "golangci-lint"
+good "golangci-lint"
+
+# 4. Tests with race detection.
+step "go test -race"
+go test -race ./... || bad "go test -race"
+good "go test -race"
+
+# 5. Cross builds.
+step "cross builds"
+for goos in linux darwin windows; do
+  for goarch in amd64 arm64; do
+    echo "   $goos/$goarch"
+    GOOS="$goos" GOARCH="$goarch" go build -o "$BUILD_DIR/lc-$goos-$goarch" . ||
+      bad "build for $goos/$goarch"
+  done
+done
+good "cross builds"
+
+echo -e "${GREEN}================================${NC}"
+echo -e "${GREEN}ALL CHECKS PASSED${NC}"
+echo -e "${GREEN}================================${NC}"

@@ -1,0 +1,18 @@
+version: "2"
+
+formatters:
+  enable:
+    - gofmt
+  settings:
+    gofmt:
+      simplify: true
+  exclusions:
+    paths:
+      - vendor
+      - processor/constants.go
+
+linters:
+  exclusions:
+    paths:
+      - vendor
+      - processor/constants.go

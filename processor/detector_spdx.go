@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Unlicense
+// SPDX-License-Identifier: AGPL-3.0-only
 
 package processor
 
@@ -18,7 +18,7 @@ type SpdxDetector struct{}
 // SpdxDetect will identify licenses in the text which are using the SPDX indicator
 func (l *SpdxDetector) SpdxDetect(content string) []string {
 	// cheap check to see if there might be on in the source code
-	if strings.Index(content, fileLicenceIdentifier) == -1 {
+	if !strings.Contains(content, fileLicenceIdentifier) {
 		return nil
 	}
 
