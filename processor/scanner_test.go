@@ -655,32 +655,46 @@ func TestIsBinaryStandalone(t *testing.T) {
 }
 
 // TestScanCancelledPartway checks a context cancelled partway through the
-// walk (inside emit, after the first file of a directory of 2,000 small
-// files) returns context.Canceled, emit is called exactly once and no
-// goroutines are left behind.
+// walk returns context.Canceled, nothing is emitted and no goroutine is
+// left behind.
+//
+// The cancellation is deterministic, not a sleep and a hope: detectHook
+// runs on a worker just before it detects a file, so cancelling there
+// always lands mid-scan, after the walk has started and before it can
+// finish, with results already on their way to the collector.
 func TestScanCancelledPartway(t *testing.T) {
 	dir := t.TempDir()
-	for i := range 2000 {
-		scanFile(t, dir, fmt.Sprintf("file%04d.txt", i),
-			[]byte("// SPDX-License-Identifier: MIT\n"))
+	for i := range 200 {
+		scanFile(t, dir, fmt.Sprintf("COPYING-%04d.txt", i), []byte(mitLicenceText))
 	}
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1))
 
 	before := runtime.NumGoroutine()
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	emitCount := 0
-	err := newTestScanner(t, dir).Scan(ctx, func(FileResult) {
-		emitCount++
+	hookCalled := false
+	scanner := newTestScanner(t, dir)
+	scanner.detectHook = func(string) {
+		hookCalled = true
 		cancel()
+	}
+
+	emitCount := 0
+	err := scanner.Scan(ctx, func(FileResult) {
+		emitCount++
 	})
 
+	// Scan waited for the workers, so reading hookCalled here is safe.
+	if !hookCalled {
+		t.Fatal("detectHook never ran, the scan never reached detection")
+	}
 	if err != context.Canceled {
 		t.Errorf("Scan error = %v, want context.Canceled", err)
 	}
-	if emitCount != 1 {
-		t.Errorf("emit called %d times, want exactly 1", emitCount)
+	if emitCount != 0 {
+		t.Errorf("emit called %d times after cancellation, want 0", emitCount)
 	}
 
 	// Give the walk and its goroutines a moment to wind down, retrying for

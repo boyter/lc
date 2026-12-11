@@ -14,6 +14,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -105,6 +106,11 @@ const DefaultMaxSize int64 = 100_000
 type Scanner struct {
 	Options  Options
 	detector *Detector
+	// detectHook, when set, is called on a worker just before it detects a
+	// file. It is a test seam only, set before Scan starts and never after:
+	// tests use it to cancel the context from inside the scan, at a known
+	// point, instead of sleeping and hoping.
+	detectHook func(location string)
 }
 
 // NewScanner checks the options and loads the licence data once.
@@ -126,8 +132,14 @@ func NewScanner(options Options) (*Scanner, error) {
 // everything else has been scanned; the message carries the path as it was
 // given.
 //
-// When ctx is cancelled the walk stops as soon as it can, the file queue is
-// drained so nothing leaks, emit stops being called and ctx.Err() is
+// The files are read and detected by several workers at once, one per CPU
+// as GOMAXPROCS says, and one collector owns the results. emit is called
+// only once everything has been scanned, with the results sorted by Path,
+// so what the caller sees, the order of the errors and the exit code do
+// not depend on which worker finished first.
+//
+// When ctx is cancelled the walk stops as soon as it can, the file queue
+// is drained so nothing leaks, nothing is emitted and ctx.Err() is
 // returned. Otherwise the joined errors, if any, are returned.
 func (s *Scanner) Scan(ctx context.Context, emit func(FileResult)) error {
 	paths := s.Options.Paths
@@ -135,11 +147,11 @@ func (s *Scanner) Scan(ctx context.Context, emit func(FileResult)) error {
 		paths = []string{"."}
 	}
 
-	// seen holds the absolute cleaned path of every file already emitted, so
-	// a file reached twice is reported once. Symlinks are not resolved: two
+	// seen holds the absolute cleaned path of every file already queued, so
+	// a file reached twice is scanned once. Symlinks are not resolved: two
 	// arguments naming the same file, such as the "lc dir dir/a.go" example
 	// in the Scan documentation above, are still deduplicated, and that is
-	// all it takes.
+	// all it takes. newFile is only ever called from this goroutine.
 	seen := make(map[string]bool)
 	newFile := func(cleaned string) bool {
 		abs, err := filepath.Abs(cleaned)
@@ -154,6 +166,9 @@ func (s *Scanner) Scan(ctx context.Context, emit func(FileResult)) error {
 	}
 
 	var dirs []string
+	// direct holds the files named on the command line, which are never
+	// walked, and which are handed to the workers before the walk starts.
+	var direct []scanJob
 	var pathErrors []error
 
 	for _, p := range paths {
@@ -186,88 +201,222 @@ func (s *Scanner) Scan(ctx context.Context, emit func(FileResult)) error {
 		if !newFile(cleaned) {
 			continue
 		}
-		emit(s.scanFile(cleaned, filepath.Base(cleaned)))
+		direct = append(direct, scanJob{location: cleaned, filename: filepath.Base(cleaned)})
 	}
 
-	if len(dirs) == 0 {
-		if ctx.Err() != nil {
-			return ctx.Err()
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+
+	// The workers: one per CPU, as GOMAXPROCS says. There is no --jobs
+	// flag, because GOMAXPROCS is how that is asked for. Both channels are
+	// bounded, so a tree of a million files never queues anything but
+	// paths: only a few times the number of workers' worth at once.
+	workers := runtime.GOMAXPROCS(0)
+	if workers < 1 {
+		workers = 1
+	}
+	jobs := make(chan scanJob, 2*workers)
+	results := make(chan FileResult, workers)
+
+	// One collector owns the results, so no result is written by two
+	// goroutines and none is lost when a worker dies.
+	var collected []FileResult
+	collectedDone := make(chan struct{})
+	go func() {
+		defer close(collectedDone)
+		for result := range results {
+			collected = append(collected, result)
 		}
-		return errors.Join(pathErrors...)
+	}()
+
+	var workersDone sync.WaitGroup
+	for range workers {
+		workersDone.Add(1)
+		go func() {
+			defer workersDone.Done()
+			for job := range jobs {
+				if s.detectHook != nil {
+					s.detectHook(job.location)
+				}
+				// A panic over one file is that file's error, not the end
+				// of the scan: detectJob recovers it, the worker carries
+				// on, and the scan still finishes instead of waiting for
+				// a result that will never come.
+				results <- s.detectJob(job)
+			}
+		}()
 	}
+	// Closing results once every worker is gone is what lets the collector
+	// finish, whichever way the workers end.
+	go func() {
+		workersDone.Wait()
+		close(results)
+	}()
 
-	fileListQueue := make(chan *gocodewalker.File, 1000)
-
-	fileWalker := gocodewalker.NewParallelFileWalker(dirs, fileListQueue)
-	fileWalker.IgnoreGitIgnore = s.Options.IgnoreGitIgnore
-	fileWalker.IgnoreIgnoreFile = s.Options.IgnoreIgnoreFile
-	fileWalker.IncludeHidden = s.Options.IncludeHidden
-	// Submodules are scanned, so their licences ship too: IgnoreGitModules
-	// in gocodewalker means "do not treat .gitmodules paths as ignored",
-	// the same sense as our flags.
-	fileWalker.IgnoreGitModules = true
-	fileWalker.ExcludeDirectory = excludedDirectories(s.Options)
+	// The files named on the command line are queued first, so a file
+	// reached both by name and by the walk is reported under the name it
+	// was given.
+dispatch:
+	for _, job := range direct {
+		select {
+		case jobs <- job:
+		case <-ctx.Done():
+			break dispatch
+		}
+	}
 
 	// Directory errors are recorded and the walk carries on. The handler
 	// runs on the walking goroutines, so it needs the mutex. The path is
 	// named once: errCause strips it from the inner error.
 	var walkErrorsMu sync.Mutex
-	var walkErrors []error
-	fileWalker.SetErrorHandler(func(err error) bool {
-		walkErrorsMu.Lock()
-		defer walkErrorsMu.Unlock()
-		if path := pathOf(err); path != "" {
-			walkErrors = append(walkErrors, fmt.Errorf("%s: %w", path, errCause(err)))
-		} else {
-			walkErrors = append(walkErrors, err)
-		}
-		// true: the walk continues past this directory.
-		return true
-	})
+	var walkErrors []walkError
+	// cancelled is set when the context was cancelled during the scan, so
+	// the walk stops and nothing is emitted.
+	cancelled := ctx.Err() != nil
+	// fileListQueue is the walker's own queue: bounded, so a huge tree
+	// never holds every file path in memory.
+	fileListQueue := make(chan *gocodewalker.File, walkQueueSize)
+	// A cancelled context means the walk is not started at all, even when
+	// it was cancelled while the named files were being queued.
+	if len(dirs) > 0 && !cancelled {
+		fileWalker := gocodewalker.NewParallelFileWalker(dirs, fileListQueue)
+		fileWalker.IgnoreGitIgnore = s.Options.IgnoreGitIgnore
+		fileWalker.IgnoreIgnoreFile = s.Options.IgnoreIgnoreFile
+		fileWalker.IncludeHidden = s.Options.IncludeHidden
+		// Submodules are scanned, so their licences ship too:
+		// IgnoreGitModules in gocodewalker means "do not treat
+		// .gitmodules paths as ignored", the same sense as our flags.
+		fileWalker.IgnoreGitModules = true
+		fileWalker.ExcludeDirectory = excludedDirectories(s.Options)
+		fileWalker.SetErrorHandler(func(err error) bool {
+			var we walkError
+			if path := pathOf(err); path != "" {
+				we = walkError{path: path, err: fmt.Errorf("%s: %w", path, errCause(err))}
+			} else {
+				we = walkError{err: err}
+			}
+			walkErrorsMu.Lock()
+			walkErrors = append(walkErrors, we)
+			walkErrorsMu.Unlock()
+			// true: the walk continues past this directory.
+			return true
+		})
 
-	// Terminate the walk when the context is cancelled. The done channel
-	// makes this goroutine exit as soon as Scan finishes without leaking.
-	done := make(chan struct{})
-	defer close(done)
-	go func() {
-		select {
-		case <-ctx.Done():
-			fileWalker.Terminate()
-		case <-done:
-		}
-	}()
+		// Terminate the walk when the context is cancelled, which is what
+		// makes Ctrl-C stop promptly. The done channel makes this
+		// goroutine exit as soon as Scan finishes without leaking.
+		done := make(chan struct{})
+		defer close(done)
+		go func() {
+			select {
+			case <-ctx.Done():
+				fileWalker.Terminate()
+			case <-done:
+			}
+		}()
 
-	walkErr := make(chan error, 1)
-	go func() { walkErr <- fileWalker.Start() }()
+		walkErr := make(chan error, 1)
+		go func() { walkErr <- fileWalker.Start() }()
 
-	// Keep draining the queue even once the context is cancelled, so the
-	// walker is not left blocked on a send, but stop calling emit.
-	cancelled := false
-	for f := range fileListQueue {
-		if ctx.Err() != nil {
-			cancelled = true
-			continue
+		// This goroutine is the dispatcher: it takes files out of the
+		// walker's queue, drops the ones already seen or filtered by
+		// --include-ext, and hands the rest to a worker. Keep draining
+		// the queue even once the context is cancelled, so the walker is
+		// not left blocked on a send, but stop handing work out.
+		for f := range fileListQueue {
+			if ctx.Err() != nil {
+				cancelled = true
+				continue
+			}
+			if !newFile(f.Location) {
+				continue
+			}
+			if !s.keepExtension(f.Filename) {
+				continue
+			}
+			select {
+			case jobs <- scanJob{location: f.Location, filename: f.Filename}:
+			case <-ctx.Done():
+				cancelled = true
+			}
 		}
-		if !newFile(f.Location) {
-			continue
+		// The walker has closed the queue and finished, so this cannot
+		// block. It is nil unless the walk was terminated above.
+		if err := <-walkErr; err != nil {
+			pathErrors = append(pathErrors, err)
 		}
-		if !s.keepExtension(f.Filename) {
-			continue
-		}
-		emit(s.scanFile(f.Location, f.Filename))
 	}
+	close(jobs)
 
+	// Every worker has seen a closed jobs channel, so they all finish,
+	// results is closed and the collector finishes. Nothing is left
+	// blocked or leaked on any path out of here.
+	<-collectedDone
 	if cancelled || ctx.Err() != nil {
 		return ctx.Err()
 	}
-	walkErrorsMu.Lock()
-	pathErrors = append(pathErrors, walkErrors...)
-	walkErrorsMu.Unlock()
-	// Collect the walker's error here. The handler always continues, so
-	// it is nil unless the walk was terminated above.
-	pathErrors = append(pathErrors, <-walkErr)
+
+	// emit is called only here, once everything is known, and in path
+	// order: the caller prints what it cannot read as the results come
+	// in, and the order of those lines must not depend on which worker
+	// finished first.
+	slices.SortFunc(collected, func(a, b FileResult) int {
+		return strings.Compare(a.Path, b.Path)
+	})
+	for _, result := range collected {
+		emit(result)
+	}
+
+	// The walking errors are sorted by path for the same reason: the
+	// walker reports them from several goroutines at once.
+	slices.SortFunc(walkErrors, func(a, b walkError) int {
+		return strings.Compare(a.path, b.path)
+	})
+	for _, we := range walkErrors {
+		pathErrors = append(pathErrors, we.err)
+	}
 	return errors.Join(pathErrors...)
 }
+
+// walkQueueSize is how many files the walker may have queued ahead of the
+// scanner: enough to keep the workers fed, bounded so that scanning a very
+// large tree does not hold every file path in memory.
+const walkQueueSize = 1000
+
+// walkError is one directory the walker could not read, with the path it
+// was reported for, so the errors can be sorted rather than coming out in
+// whichever order the walking goroutines found them.
+type walkError struct {
+	path string
+	err  error
+}
+
+// scanJob is one file to read and detect: a path and the file name the
+// detection is told it has.
+type scanJob struct {
+	location string
+	filename string
+}
+
+// detectJob reads and detects one file. A panic inside is that file's
+// error, not the end of the scan: recover turns it into a FileResult whose
+// Path names the file once and whose Err is a short message, so the stack
+// trace stays out of the output and the worker carries on.
+func (s *Scanner) detectJob(job scanJob) (result FileResult) {
+	defer func() {
+		if p := recover(); p != nil {
+			result = FileResult{
+				Path: job.location,
+				Err:  fmt.Errorf("%w: %v", errPanic, p),
+			}
+		}
+	}()
+	return s.scanFile(job.location, job.filename)
+}
+
+// errPanic is the error a file that made a worker panic is reported with.
+var errPanic = errors.New("panic while checking the file")
 
 // pathOf returns the path held in an *fs.PathError, or "" when there is
 // none.
