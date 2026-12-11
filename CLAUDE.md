@@ -41,7 +41,6 @@ This builds `assets/database/`, produces `database_keywords.json`, then `go gene
 - `structs.go` — Core data types (`FileResult`, `LicenseMatch`, etc.)
 - `common.go` — Shared utilities and compiled regex patterns for license filename detection
 
-**`parsers/` and `pkg/`** — Legacy v1 code, deprecated and scheduled for removal.
 
 **`assets/database/`** — Database builder that processes 425+ SPDX license definition files into `database_keywords.json`.
 
