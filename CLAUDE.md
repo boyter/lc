@@ -10,11 +10,13 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ```bash
 go build                        # Build binary
-go test -cover -race ./...      # Run all tests with coverage and race detection
+go test ./...                   # Run all tests
 go test -v -run TestName ./processor/  # Run a single test
-gofmt -s -w ./..                # Format code
-golangci-lint run --enable gofmt ./...  # Lint
-./check.sh                      # Full verification (fmt, test, lint, race, cross-compile)
+gofmt -s -w main.go processor assets/database scripts  # Format code
+golangci-lint run               # Lint
+./check.sh                      # Full verification (fmt, vet, lint, test, cross-compile)
+./race.sh                       # Full test run with race detection (run by hand; takes minutes and several GB)
+./fuzz.sh 60                    # Fuzz all targets for 60s each (run by hand)
 ```
 
 ### Regenerating the License Database

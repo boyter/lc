@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 #
-# Runs every check on the code: formatting, vet, lint, tests with race
-# detection and builds for all supported platforms. Exits non-zero on the
-# first failure.
+# Runs every check on the code: formatting, vet (including the fuzz code
+# built with -tags fuzz), lint, tests and builds for all supported
+# platforms. Exits non-zero on the first failure. The race detector and
+# the fuzz targets are NOT part of this: run them by hand with ./race.sh
+# and ./fuzz.sh.
 
 set -euo pipefail
 
@@ -43,9 +45,10 @@ if ((${#unformatted[@]})); then
 fi
 good "formatting"
 
-# 2. Vet.
+# 2. Vet, including the fuzz code so it cannot rot.
 step "go vet"
 go vet ./... || bad "go vet"
+go vet -tags fuzz ./... || bad "go vet -tags fuzz"
 good "go vet"
 
 # 3. Lint.
@@ -56,10 +59,10 @@ fi
 golangci-lint run || bad "golangci-lint"
 good "golangci-lint"
 
-# 4. Tests with race detection.
-step "go test -race"
-go test -race ./... || bad "go test -race"
-good "go test -race"
+# 4. Tests. The race detector runs by hand with ./race.sh.
+step "go test"
+go test ./... || bad "go test"
+good "go test"
 
 # 5. Cross builds.
 step "cross builds"

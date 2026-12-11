@@ -7,6 +7,8 @@ import (
 )
 
 func TestLicenseGuess0BSD(t *testing.T) {
+	// The one test that exercises the real NewLicenceGuesser, to keep
+	// coverage of the actual constructor path.
 	lg := NewLicenceGuesser(true, false)
 
 	licenses := lg.KeyWordGuessLicence([]byte(`{
@@ -27,8 +29,7 @@ func TestLicenseGuess0BSD(t *testing.T) {
 }
 
 func TestLicenseGuessMIT(t *testing.T) {
-	lg := NewLicenceGuesser(true, false)
-	lg.UseFullDatabase = false
+	lg := testGuesser(true, false, false)
 
 	licenses := lg.KeyWordGuessLicence([]byte(`MIT License Copyright (c) 2019 Some Guy
 
@@ -47,8 +48,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 func TestLicenseGuessMITOther(t *testing.T) {
-	lg := NewLicenceGuesser(true, false)
-	lg.UseFullDatabase = false
+	lg := testGuesser(true, false, false)
 
 	licenses := lg.KeyWordGuessLicence([]byte(`The MIT License (MIT)
 
@@ -81,8 +81,7 @@ THE SOFTWARE.`))
 }
 
 func TestLicenseGuessMITOther2(t *testing.T) {
-	lg := NewLicenceGuesser(true, false)
-	lg.UseFullDatabase = false
+	lg := testGuesser(true, false, false)
 
 	licenses := lg.KeyWordGuessLicence([]byte(`The MIT License (MIT)
 
@@ -115,8 +114,7 @@ SOFTWARE.`))
 }
 
 func TestLicenseGuessMITOther3(t *testing.T) {
-	lg := NewLicenceGuesser(true, false)
-	lg.UseFullDatabase = false
+	lg := testGuesser(true, false, false)
 
 	licenses := lg.KeyWordGuessLicence([]byte(`From: https://github.com/boyter/scc/blob/master/LICENSE
 
@@ -152,8 +150,7 @@ SOFTWARE.
 }
 
 func TestLicenseGuessMITOther4(t *testing.T) {
-	lg := NewLicenceGuesser(true, false)
-	lg.UseFullDatabase = false
+	lg := testGuesser(true, false, false)
 
 	licenses := lg.KeyWordGuessLicence([]byte(`
 MIT No Attribution
@@ -181,8 +178,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 }
 
 func TestLicenseGuessBsd3Clause(t *testing.T) {
-	lg := NewLicenceGuesser(true, false)
-	lg.UseFullDatabase = true
+	lg := testGuesser(true, false, true)
 
 	licenses := lg.KeyWordGuessLicence([]byte(`
 Copyright (c) 2012 Jesse van den Kieboom. All rights reserved.
@@ -222,8 +218,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 }
 
 func TestLicenseGuessMITFullDatabase(t *testing.T) {
-	lg := NewLicenceGuesser(true, false)
-	lg.UseFullDatabase = true
+	lg := testGuesser(true, false, true)
 
 	licenses := lg.KeyWordGuessLicence([]byte(`MIT License Copyright (c) 2019 Some Guy
 
@@ -240,7 +235,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 func TestLicenseGuessUnlicence(t *testing.T) {
-	lg := NewLicenceGuesser(true, false)
+	lg := testGuesser(true, false, false)
 
 	licenses := lg.KeyWordGuessLicence([]byte(`This is free and unencumbered software released into the public domain.
 
@@ -274,8 +269,7 @@ For more information, please refer to <http://unlicense.org/>
 }
 
 func TestLicenseGuessUnlicenceFullDatabase(t *testing.T) {
-	lg := NewLicenceGuesser(true, false)
-	lg.UseFullDatabase = true
+	lg := testGuesser(true, false, true)
 
 	licenses := lg.KeyWordGuessLicence([]byte(`This is free and unencumbered software released into the public domain.
 
@@ -309,7 +303,7 @@ For more information, please refer to <http://unlicense.org/>
 }
 
 func TestApache2(t *testing.T) {
-	lg := NewLicenceGuesser(true, false)
+	lg := testGuesser(true, false, false)
 
 	result := lg.KeyWordGuessLicence([]byte(`Apache License
 Version 2.0, January 2004
@@ -367,8 +361,7 @@ limitations under the License.`))
 }
 
 func TestApache2FullDatabase(t *testing.T) {
-	lg := NewLicenceGuesser(true, false)
-	lg.UseFullDatabase = true
+	lg := testGuesser(true, false, true)
 
 	result := lg.KeyWordGuessLicence([]byte(`Apache License
 Version 2.0, January 2004
@@ -426,7 +419,7 @@ limitations under the License.`))
 }
 
 func TestApache2SampleHeader(t *testing.T) {
-	lg := NewLicenceGuesser(true, false)
+	lg := testGuesser(true, false, false)
 
 	result := lg.KeyWordGuessLicence([]byte(`************************************
 This project is available under the following license:
@@ -473,7 +466,7 @@ under terms of your choice.`))
 }
 
 func TestLicenseGuessJSON(t *testing.T) {
-	lg := NewLicenceGuesser(true, false)
+	lg := testGuesser(true, false, false)
 
 	licenses := lg.KeyWordGuessLicence([]byte(`JSON License
 Copyright (c) 2002 JSON.org
@@ -489,8 +482,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 func TestLicenseGuessJSONFullDatabase(t *testing.T) {
-	lg := NewLicenceGuesser(true, false)
-	lg.UseFullDatabase = true
+	lg := testGuesser(true, false, true)
 
 	licenses := lg.KeyWordGuessLicence([]byte(`JSON License
 Copyright (c) 2002 JSON.org
@@ -506,8 +498,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 func TestLicenseGuessGpl3Only(t *testing.T) {
-	lg := NewLicenceGuesser(true, false)
-	lg.UseFullDatabase = true
+	lg := testGuesser(true, false, true)
 
 	licenses := lg.KeyWordGuessLicence([]byte(`GNU GENERAL PUBLIC LICENSE
 Version 3, 29 June 2007
@@ -649,7 +640,7 @@ The GNU General Public License does not permit incorporating your program into p
 }
 
 func TestLicenseApache2(t *testing.T) {
-	lg := NewLicenceGuesser(true, true)
+	lg := testGuesser(true, true, false)
 
 	license := lg.KeyWordGuessLicence([]byte(`Copyright 2012 Google Inc. All Rights Reserved.
 
@@ -1581,7 +1572,7 @@ without warranties or conditions of any kind, either express or implied
 see the license for the specific language governing permissions and
 limitations under the license`}
 
-	lg := NewLicenceGuesser(true, true)
+	lg := testGuesser(true, true, false)
 
 	for i, l := range samples {
 		license := lg.KeyWordGuessLicence([]byte(l))

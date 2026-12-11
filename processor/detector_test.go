@@ -13,7 +13,7 @@ import (
 // is built from the guesser the fuzz tests already load, so the ~1.5 GB
 // licence database is loaded once per test binary, not once per test.
 var testDetector = sync.OnceValue(func() *Detector {
-	common := *fuzzBaseGuesser()
+	common := *sharedGuesser()
 	full := common
 	full.UseFullDatabase = true
 	return &Detector{common: common, full: full}

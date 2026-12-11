@@ -5,8 +5,7 @@ package processor
 import "testing"
 
 func TestVectorSpaceGuess0BSD(t *testing.T) {
-	lg := NewLicenceGuesser(false, true)
-	lg.UseFullDatabase = true
+	lg := testGuesser(false, true, true)
 
 	licenses := lg.VectorSpaceGuessLicence([]byte(`{
   "isDeprecatedLicenseId": false,
@@ -26,8 +25,7 @@ func TestVectorSpaceGuess0BSD(t *testing.T) {
 }
 
 func TestVectorSpaceGuessMIT(t *testing.T) {
-	lg := NewLicenceGuesser(false, true)
-	lg.UseFullDatabase = true
+	lg := testGuesser(false, true, true)
 
 	licenses := lg.VectorSpaceGuessLicence([]byte(`The MIT License (MIT)
 
@@ -58,8 +56,7 @@ THE SOFTWARE.
 }
 
 func TestVectorSpaceGuessUnlicence(t *testing.T) {
-	lg := NewLicenceGuesser(false, true)
-	lg.UseFullDatabase = true
+	lg := testGuesser(false, true, true)
 
 	licenses := lg.VectorSpaceGuessLicence([]byte(`This is free and unencumbered software released into the public domain.
 
@@ -93,8 +90,7 @@ For more information, please refer to <http://unlicense.org/>
 }
 
 func TestVectorSpaceGuessJSON(t *testing.T) {
-	lg := NewLicenceGuesser(false, true)
-	lg.UseFullDatabase = true
+	lg := testGuesser(false, true, true)
 
 	licenses := lg.VectorSpaceGuessLicence([]byte(`JSON License
 Copyright (c) 2002 JSON.org
@@ -1020,8 +1016,7 @@ without warranties or conditions of any kind, either express or implied
 see the license for the specific language governing permissions and
 limitations under the license`}
 
-	lg := NewLicenceGuesser(true, true)
-	lg.UseFullDatabase = true
+	lg := testGuesser(true, true, true)
 
 	for i, l := range samples {
 		license := lg.VectorSpaceGuessLicence([]byte(l))

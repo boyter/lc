@@ -3,8 +3,6 @@
 package processor
 
 import (
-	"encoding/json"
-	"os"
 	"testing"
 )
 
@@ -15,16 +13,22 @@ type LicenseJson struct {
 }
 
 func loadLicences() []LicenseJson {
-	bytes, _ := os.ReadFile("../database_keywords.json")
-	var licenses []LicenseJson
-	_ = json.Unmarshal(bytes, &licenses)
+	// The embedded database is the same file as database_keywords.json, so
+	// reuse the shared guesser's already loaded data instead of parsing the
+	// database a second time.
+	licenses := make([]LicenseJson, 0, len(sharedGuesser().Database))
+	for _, l := range sharedGuesser().Database {
+		licenses = append(licenses, LicenseJson{
+			LicenseTexts: l.LicenseTexts,
+			LicenseIds:   l.LicenseIds,
+		})
+	}
 	return licenses
 }
 
 // Simple test to ensure that the stuff we are about to load actually works as we expect
 func TestKeywordCommonDatabase(t *testing.T) {
-	lg := NewLicenceGuesser(true, false)
-	lg.UseFullDatabase = true
+	lg := testGuesser(true, false, true)
 	licenses := loadLicences()
 	fail := 0
 	pass := 0

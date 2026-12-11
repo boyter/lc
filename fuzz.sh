@@ -47,7 +47,7 @@ run_target() {
 		fi
 	fi
 	echo "== $target for ${SECS}s"
-	go test ./processor/ -run '^$' -parallel=2 -fuzz "^${target}\$" -fuzztime "${SECS}s" -count=1
+	go test -tags fuzz ./processor/ -run '^$' -parallel=2 -fuzz "^${target}\$" -fuzztime "${SECS}s" -count=1
 	echo "== $target done"
 }
 
