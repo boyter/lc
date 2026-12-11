@@ -5,6 +5,8 @@ package processor
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -14,6 +16,7 @@ const wantJsonSample = `[
     "path": "COPYING",
     "license_file": true,
     "matches": [],
+    "expressions": [],
     "inherited": [],
     "truncated": false,
     "binary": false,
@@ -32,6 +35,7 @@ const wantJsonSample = `[
         "method": "SPDX"
       }
     ],
+    "expressions": [],
     "inherited": [],
     "truncated": false,
     "binary": false,
@@ -42,6 +46,7 @@ const wantJsonSample = `[
     "path": "bin.dat",
     "license_file": false,
     "matches": [],
+    "expressions": [],
     "inherited": [],
     "truncated": false,
     "binary": true,
@@ -60,6 +65,7 @@ const wantJsonSample = `[
         "method": "SPDX"
       }
     ],
+    "expressions": [],
     "inherited": [],
     "truncated": true,
     "binary": false,
@@ -70,6 +76,7 @@ const wantJsonSample = `[
     "path": "cutlong.txt",
     "license_file": false,
     "matches": [],
+    "expressions": [],
     "inherited": [
       {
         "path": "gpl.txt",
@@ -134,6 +141,7 @@ const wantJsonSample = `[
         "method": "Keyword"
       }
     ],
+    "expressions": [],
     "inherited": [],
     "truncated": false,
     "binary": false,
@@ -159,6 +167,7 @@ const wantJsonSample = `[
         "method": "Vector"
       }
     ],
+    "expressions": [],
     "inherited": [],
     "truncated": false,
     "binary": false,
@@ -169,6 +178,7 @@ const wantJsonSample = `[
     "path": "pipe",
     "license_file": false,
     "matches": [],
+    "expressions": [],
     "inherited": [],
     "truncated": false,
     "binary": false,
@@ -179,6 +189,7 @@ const wantJsonSample = `[
     "path": "plain.txt",
     "license_file": false,
     "matches": [],
+    "expressions": [],
     "inherited": [
       {
         "path": "gpl.txt",
@@ -240,6 +251,7 @@ const wantJsonSample = `[
         "method": "Blended"
       }
     ],
+    "expressions": [],
     "inherited": [],
     "truncated": false,
     "binary": false,
@@ -258,6 +270,7 @@ const wantJsonSample = `[
         "method": "SPDX"
       }
     ],
+    "expressions": [],
     "inherited": [],
     "truncated": false,
     "binary": false,
@@ -268,6 +281,7 @@ const wantJsonSample = `[
     "path": "unreadable.go",
     "license_file": false,
     "matches": [],
+    "expressions": [],
     "inherited": [],
     "truncated": false,
     "binary": false,
@@ -286,6 +300,7 @@ const wantJsonSample = `[
         "method": "Blended"
       }
     ],
+    "expressions": [],
     "inherited": [],
     "truncated": false,
     "binary": false,
@@ -372,7 +387,7 @@ func TestJSONFormatReadBack(t *testing.T) {
 		byPath[path] = file
 	}
 
-	keys := []string{"path", "license_file", "matches", "inherited", "truncated", "binary", "not_regular", "error"}
+	keys := []string{"path", "license_file", "matches", "expressions", "inherited", "truncated", "binary", "not_regular", "error"}
 	for path, file := range byPath {
 		for _, key := range keys {
 			if _, ok := file[key]; !ok {
@@ -465,6 +480,7 @@ func TestJsonFormatInherited(t *testing.T) {
         "method": "Keyword"
       }
     ],
+    "expressions": [],
     "inherited": [],
     "truncated": false,
     "binary": false,
@@ -475,6 +491,7 @@ func TestJsonFormatInherited(t *testing.T) {
     "path": "a.go",
     "license_file": false,
     "matches": [],
+    "expressions": [],
     "inherited": [
       {
         "path": "LICENSE",
@@ -498,6 +515,7 @@ func TestJsonFormatInherited(t *testing.T) {
     "path": "plain.txt",
     "license_file": false,
     "matches": [],
+    "expressions": [],
     "inherited": [
       {
         "path": "LICENSE",
@@ -521,5 +539,129 @@ func TestJsonFormatInherited(t *testing.T) {
 `
 	if withOption != want {
 		t.Errorf("json format =\n%s\nwant\n%s", withOption, want)
+	}
+}
+
+// TestJsonFormatExpressions checks the "expressions" key of the JSON
+// format for the shared expression sample: always present, [] when the
+// file has none, one entry per SPDX line in order, each with the text,
+// the licence and exception ids with whether lc knows them, and the
+// malformed flag.
+func TestJsonFormatExpressions(t *testing.T) {
+	f, err := NewFormatter("json", FormatOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	if err := f.Format(&buf, NewReport(spdxExpressionResults())); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(buf.String(), "null") {
+		t.Errorf("JSON output contains null, want [] for empty lists")
+	}
+
+	var files []map[string]any
+	if err := json.Unmarshal(buf.Bytes(), &files); err != nil {
+		t.Fatalf("output is not valid JSON: %v", err)
+	}
+	byPath := make(map[string]map[string]any, len(files))
+	for _, file := range files {
+		path, _ := file["path"].(string)
+		byPath[path] = file
+	}
+	// expressionsOf returns the decoded "expressions" list of one file
+	// and its first entry, failing the test when the list is not there.
+	expressionsOf := func(path string) []any {
+		t.Helper()
+		exprs, ok := byPath[path]["expressions"].([]any)
+		if !ok {
+			t.Fatalf("%s has no expressions list: %v", path, byPath[path]["expressions"])
+		}
+		return exprs
+	}
+	// idsOf renders one decoded id list as "MIT=true" strings, id and
+	// known flag, for comparison.
+	idsOf := func(list any) []string {
+		t.Helper()
+		ids, ok := list.([]any)
+		if !ok {
+			t.Fatalf("id list is %v, want a list", list)
+		}
+		var out []string
+		for _, id := range ids {
+			m, ok := id.(map[string]any)
+			if !ok {
+				t.Fatalf("id entry is %v, want an object", id)
+			}
+			out = append(out, fmt.Sprint(m["id"], "=", m["known"]))
+		}
+		return out
+	}
+	first := func(path string) map[string]any {
+		t.Helper()
+		exprs := expressionsOf(path)
+		if len(exprs) == 0 {
+			t.Fatalf("%s has no expressions", path)
+		}
+		return exprs[0].(map[string]any)
+	}
+
+	// A file with no expressions has the key, empty.
+	if exprs := expressionsOf("plain.txt"); !slices.Equal(exprs, []any{}) {
+		t.Errorf("plain.txt expressions = %v, want []", exprs)
+	}
+
+	// "MIT OR Apache-2.0": both ids known, [] exceptions, not malformed.
+	e := first("both.go")
+	if e["text"] != "MIT OR Apache-2.0" || e["malformed"] != false {
+		t.Errorf("both.go expression = %v, want the text, not malformed", e)
+	}
+	if got, want := idsOf(e["licenses"]), []string{"MIT=true", "Apache-2.0=true"}; !slices.Equal(got, want) {
+		t.Errorf("both.go licenses = %v, want %v", got, want)
+	}
+	if got := idsOf(e["exceptions"]); len(got) != 0 {
+		t.Errorf("both.go exceptions = %v, want []", got)
+	}
+	if exprs := expressionsOf("both.go"); len(exprs) != 1 {
+		t.Errorf("both.go has %d expressions, want 1", len(exprs))
+	}
+
+	// An unknown id alone: shown, marked unknown, [] exceptions.
+	e = first("unknown.go")
+	if e["text"] != "FooBar-9" {
+		t.Errorf("unknown.go text = %v, want FooBar-9", e["text"])
+	}
+	if got, want := idsOf(e["licenses"]), []string{"FooBar-9=false"}; !slices.Equal(got, want) {
+		t.Errorf("unknown.go licenses = %v, want %v", got, want)
+	}
+	if got := idsOf(e["exceptions"]); len(got) != 0 {
+		t.Errorf("unknown.go exceptions = %v, want []", got)
+	}
+
+	// A known and an unknown together: both listed, marked their way.
+	e = first("mixed.go")
+	if got, want := idsOf(e["licenses"]), []string{"MIT=true", "FooBar-9=false"}; !slices.Equal(got, want) {
+		t.Errorf("mixed.go licenses = %v, want %v", got, want)
+	}
+
+	// A malformed line: the flag set, the ids that could be read listed.
+	e = first("broken.go")
+	if e["text"] != "mit unlicense gpl-2.0" || e["malformed"] != true {
+		t.Errorf("broken.go expression = %v, want the collapsed text, malformed", e)
+	}
+	if got, want := idsOf(e["licenses"]), []string{"MIT=true", "Unlicense=true", "GPL-2.0=true"}; !slices.Equal(got, want) {
+		t.Errorf("broken.go licenses = %v, want %v", got, want)
+	}
+
+	// The same expression twice: two entries in order.
+	if exprs := expressionsOf("dup.go"); len(exprs) != 2 ||
+		exprs[0].(map[string]any)["text"] != "MIT" || exprs[1].(map[string]any)["text"] != "MIT" {
+		t.Errorf("dup.go expressions = %v, want the line twice", exprs)
+	}
+
+	// An unknown exception is listed as one.
+	e = first("with.go")
+	if got, want := idsOf(e["exceptions"]), []string{"FooException-1.0=false"}; !slices.Equal(got, want) {
+		t.Errorf("with.go exceptions = %v, want %v", got, want)
 	}
 }

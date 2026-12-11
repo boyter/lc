@@ -702,3 +702,100 @@ func TestLCInheritFlag(t *testing.T) {
 		}
 	}
 }
+
+// TestLCSpdxExpressions runs the whole program over a tree whose files
+// state SPDX expressions and checks every format shows them: the
+// expression text at 100% in the table, unknown ids marked "unknown
+// licence", the expressions column in CSV, the expressions key in JSON
+// with the known flag, and "FooBar-9 (unknown)" in the summary. A file
+// stating an unknown licence counts as stating something: it is listed
+// and inherits nothing.
+func TestLCSpdxExpressions(t *testing.T) {
+	root := t.TempDir()
+	files := map[string]string{
+		"both.go":    "// SPDX-License-Identifier: MIT OR Apache-2.0\n",
+		"unknown.go": "// SPDX-License-Identifier: FooBar-9\n",
+	}
+	for name, content := range files {
+		path := filepath.Join(root, filepath.FromSlash(name))
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// The table shows the expression text at 100%, marks the unknown id,
+	// and counts both files as having a licence found.
+	stdout, stderr, code := runLC(t, root)
+	if code != 0 || stderr != "" {
+		t.Fatalf("exit code = %d, stderr %q", code, stderr)
+	}
+	if !strings.Contains(stdout, "MIT OR Apache-2.0") {
+		t.Errorf("table does not show the expression: %q", stdout)
+	}
+	if !strings.Contains(stdout, "FooBar-9") || !strings.Contains(stdout, "unknown licence") {
+		t.Errorf("table does not show the unknown id marked: %q", stdout)
+	}
+	if !strings.Contains(stdout, "2 files checked, 0 files with no licence found") {
+		t.Errorf("counts line = %q, want both files as having a licence found", stdout)
+	}
+
+	// The CSV carries the texts in the new expressions column.
+	stdout, stderr, code = runLC(t, root, "-f", "csv")
+	if code != 0 || stderr != "" {
+		t.Fatalf("exit code = %d, stderr %q", code, stderr)
+	}
+	if !strings.Contains(stdout, "path,licenses,confidence,expressions,license_file") {
+		t.Errorf("csv header does not have expressions after confidence: %q", stdout)
+	}
+	if !strings.Contains(stdout, "MIT OR Apache-2.0") {
+		t.Errorf("csv does not show the expression: %q", stdout)
+	}
+
+	// The JSON carries the expressions with the known flag.
+	stdout, stderr, code = runLC(t, root, "-f", "json")
+	if code != 0 || stderr != "" {
+		t.Fatalf("exit code = %d, stderr %q", code, stderr)
+	}
+	var report []map[string]any
+	if err := json.Unmarshal([]byte(stdout), &report); err != nil {
+		t.Fatalf("json output: %v", err)
+	}
+	for _, file := range report {
+		path, _ := file["path"].(string)
+		exprs, ok := file["expressions"].([]any)
+		if !ok || len(exprs) != 1 {
+			t.Fatalf("%s expressions = %v, want one", path, file["expressions"])
+		}
+		e := exprs[0].(map[string]any)
+		switch path {
+		case "both.go":
+			if e["text"] != "MIT OR Apache-2.0" {
+				t.Errorf("both.go expression text = %v", e["text"])
+			}
+			lic := e["licenses"].([]any)[0].(map[string]any)
+			if lic["id"] != "MIT" || lic["known"] != true {
+				t.Errorf("both.go first licence = %v, want MIT known", lic)
+			}
+		case "unknown.go":
+			if e["text"] != "FooBar-9" {
+				t.Errorf("unknown.go expression text = %v", e["text"])
+			}
+			lic := e["licenses"].([]any)[0].(map[string]any)
+			if lic["id"] != "FooBar-9" || lic["known"] != false {
+				t.Errorf("unknown.go licence = %v, want FooBar-9 unknown", lic)
+			}
+			if in := file["inherited"].([]any); len(in) != 0 {
+				t.Errorf("unknown.go inherits %v, want none", in)
+			}
+		}
+	}
+
+	// The summary counts the unknown id, marked.
+	stdout, stderr, code = runLC(t, root, "-f", "summary")
+	if code != 0 || stderr != "" {
+		t.Fatalf("exit code = %d, stderr %q", code, stderr)
+	}
+	if !strings.Contains(stdout, "FooBar-9 (unknown)") {
+		t.Errorf("summary does not count the unknown id: %q", stdout)
+	}
+}

@@ -19,14 +19,15 @@ func newJSONFormatter(options FormatOptions) Formatter {
 // jsonFile is the stable JSON shape of one FileResult. FileResult itself
 // carries no json tags on purpose: this struct is the promise.
 type jsonFile struct {
-	Path        string          `json:"path"`
-	LicenceFile bool            `json:"license_file"`
-	Matches     []jsonMatch     `json:"matches"`
-	Inherited   []jsonInherited `json:"inherited"`
-	Truncated   bool            `json:"truncated"`
-	Binary      bool            `json:"binary"`
-	NotRegular  bool            `json:"not_regular"`
-	Err         string          `json:"error"`
+	Path        string           `json:"path"`
+	LicenceFile bool             `json:"license_file"`
+	Matches     []jsonMatch      `json:"matches"`
+	Expressions []jsonExpression `json:"expressions"`
+	Inherited   []jsonInherited  `json:"inherited"`
+	Truncated   bool             `json:"truncated"`
+	Binary      bool             `json:"binary"`
+	NotRegular  bool             `json:"not_regular"`
+	Err         string           `json:"error"`
 }
 
 // jsonInherited is the stable JSON shape of one Inherited: the path of
@@ -34,6 +35,22 @@ type jsonFile struct {
 type jsonInherited struct {
 	Path    string      `json:"path"`
 	Matches []jsonMatch `json:"matches"`
+}
+
+// jsonExpression is the stable JSON shape of one SPDX expression: the
+// text as it is shown, the licence and exception ids with whether lc
+// knows them, and whether the line was malformed.
+type jsonExpression struct {
+	Text       string       `json:"text"`
+	Licenses   []jsonSpdxID `json:"licenses"`
+	Exceptions []jsonSpdxID `json:"exceptions"`
+	Malformed  bool         `json:"malformed"`
+}
+
+// jsonSpdxID is one licence or exception id of an SPDX expression.
+type jsonSpdxID struct {
+	ID    string `json:"id"`
+	Known bool   `json:"known"`
 }
 
 // jsonMatch is the stable JSON shape of one Match.
@@ -62,6 +79,7 @@ func (f *jsonFormatter) Format(w io.Writer, report Report) error {
 // are rounded to four decimal places.
 func newJSONFile(r FileResult) jsonFile {
 	matches := newJSONMatches(r.Matches)
+	expressions := newJSONExpressions(r.Expressions)
 	inherited := make([]jsonInherited, 0, len(r.Inherited))
 	for _, in := range r.Inherited {
 		inherited = append(inherited, jsonInherited{
@@ -77,6 +95,7 @@ func newJSONFile(r FileResult) jsonFile {
 		Path:        r.Path,
 		LicenceFile: r.LicenceFile,
 		Matches:     matches,
+		Expressions: expressions,
 		Inherited:   inherited,
 		Truncated:   r.Truncated,
 		Binary:      r.Binary,
@@ -97,6 +116,31 @@ func newJSONMatches(matches []Match) []jsonMatch {
 			Score:      math.Round(m.Score*10000) / 10000,
 			Method:     m.Method,
 		})
+	}
+	return out
+}
+
+// newJSONExpressions converts expressions to its JSON shape, returning
+// an empty slice, never nil.
+func newJSONExpressions(expressions []Expression) []jsonExpression {
+	out := make([]jsonExpression, 0, len(expressions))
+	for _, e := range expressions {
+		out = append(out, jsonExpression{
+			Text:       e.Text,
+			Licenses:   newJSONSpdxIDs(e.Licenses),
+			Exceptions: newJSONSpdxIDs(e.Exceptions),
+			Malformed:  e.Malformed,
+		})
+	}
+	return out
+}
+
+// newJSONSpdxIDs converts expression ids to its JSON shape, returning an
+// empty slice, never nil.
+func newJSONSpdxIDs(ids []ExpressionID) []jsonSpdxID {
+	out := make([]jsonSpdxID, 0, len(ids))
+	for _, id := range ids {
+		out = append(out, jsonSpdxID(id))
 	}
 	return out
 }

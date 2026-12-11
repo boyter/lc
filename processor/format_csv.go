@@ -22,7 +22,7 @@ func newCSVFormatter(options FormatOptions) Formatter {
 // csvHeader is the one header row, always written, even for an empty
 // report.
 var csvHeader = []string{
-	"path", "licenses", "confidence", "license_file",
+	"path", "licenses", "confidence", "expressions", "license_file",
 	"truncated", "binary", "not_regular",
 	"inherited_licenses", "inherited_from", "error",
 }
@@ -31,7 +31,9 @@ var csvHeader = []string{
 // file, including files nothing was found in. Several matches in one
 // file are joined with "; " in both the licenses and confidence columns;
 // the ids of a match with several are joined with "|". Confidence has
-// one decimal place and no percent sign. The inherited_licenses column
+// one decimal place and no percent sign. The expressions column lists
+// the SPDX expression texts, in order, joined with "; ". The
+// inherited_licenses column
 // lists every match of every inherited licence file, ids joined with
 // "|" and entries joined with "; ", and inherited_from lists the path
 // of each, repeated for a licence file with several matches, so both
@@ -67,6 +69,10 @@ func (f *csvFormatter) Format(w io.Writer, report Report) error {
 				inheritedFrom = append(inheritedFrom, in.Path)
 			}
 		}
+		expressions := make([]string, 0, len(r.Expressions))
+		for _, e := range r.Expressions {
+			expressions = append(expressions, e.Text)
+		}
 		err := ""
 		if r.Err != nil {
 			err = r.Err.Error()
@@ -75,6 +81,7 @@ func (f *csvFormatter) Format(w io.Writer, report Report) error {
 			r.Path,
 			strings.Join(licenses, "; "),
 			strings.Join(confidences, "; "),
+			strings.Join(expressions, "; "),
 			strconv.FormatBool(r.LicenceFile),
 			strconv.FormatBool(r.Truncated),
 			strconv.FormatBool(r.Binary),

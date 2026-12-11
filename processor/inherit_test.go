@@ -380,3 +380,23 @@ func TestInheritScannedLicences(t *testing.T) {
 	}
 	_ = os.Stdout
 }
+
+// TestInheritUnknownSpdxFileDoesNotInherit checks the inheritance rule
+// for expressions: a file stating a licence, even one lc cannot name,
+// states something and inherits nothing, while a plain file in the same
+// directory still inherits from the licence file around it.
+func TestInheritUnknownSpdxFileDoesNotInherit(t *testing.T) {
+	report := NewReport([]FileResult{
+		inheritLicence("LICENSE", "MIT"),
+		{Path: "unknown.go", Detection: Detection{Expressions: []Expression{
+			{Text: "FooBar-9", Licenses: []ExpressionID{{ID: "FooBar-9"}}},
+		}}},
+		inheritPlain("a.go"),
+	})
+	if in := inheritedOf(t, report, "unknown.go"); len(in) != 0 {
+		t.Errorf("unknown.go states FooBar-9 and must not inherit, got %v", inheritPaths(in))
+	}
+	if in := inheritedOf(t, report, "a.go"); !slices.Equal(inheritPaths(in), []string{"LICENSE"}) {
+		t.Errorf("a.go inherits %v, want [LICENSE]", inheritPaths(in))
+	}
+}

@@ -65,3 +65,29 @@ func TestSummaryFormatWriteError(t *testing.T) {
 		t.Errorf("summary format error = %v, want the write failure", err)
 	}
 }
+
+// TestSummaryFormatExpressions checks the exact summary for SPDX
+// expressions: known ids counted as before, and each unknown licence
+// id counted once per file as "FooBar-9 (unknown)". A file stating only
+// an unknown id counts there, not as "no licence found".
+func TestSummaryFormatExpressions(t *testing.T) {
+	f, err := NewFormatter("summary", FormatOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	if err := f.Format(&buf, NewReport(spdxExpressionResults())); err != nil {
+		t.Fatal(err)
+	}
+	want := "Licence             Files\n" +
+		"MIT                 4\n" +
+		"Apache-2.0          2\n" +
+		"FooBar-9 (unknown)  2\n" +
+		"GPL-2.0             2\n" +
+		"Unlicense           1\n" +
+		"\n" +
+		"8 files checked, 1 file with no licence found, 1 cut short\n"
+	if buf.String() != want {
+		t.Errorf("summary format =\n%q\nwant\n%q", buf.String(), want)
+	}
+}

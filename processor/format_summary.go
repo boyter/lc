@@ -27,7 +27,10 @@ type licenceCount struct {
 
 // Format writes one aligned row per licence, counting each file once per
 // licence, sorted by count descending and then name, then a blank line
-// and the same line of counts the tabular format ends with.
+// and the same line of counts the tabular format ends with. Known ids
+// are counted as they are; every unknown licence id of an SPDX
+// expression is counted too, once per file, as "FooBar-9 (unknown)"
+// with the id through safePath.
 func (f *summaryFormatter) Format(w io.Writer, report Report) error {
 	counts := map[string]int{}
 	for _, r := range report.Results {
@@ -39,6 +42,19 @@ func (f *summaryFormatter) Format(w io.Writer, report Report) error {
 			}
 			seen[name] = true
 			counts[name]++
+		}
+		for _, e := range r.Expressions {
+			for _, id := range e.Licenses {
+				if id.Known {
+					continue
+				}
+				name := safePath(id.ID) + " (unknown)"
+				if seen[name] {
+					continue
+				}
+				seen[name] = true
+				counts[name]++
+			}
 		}
 	}
 

@@ -246,3 +246,34 @@ func TestTabularFormatInheritAllMatches(t *testing.T) {
 		t.Errorf("inherited column =\n%q\nwant it to hold %q", buf.String(), "MIT (LICENSE), JSON (LICENSE)")
 	}
 }
+
+// TestTabularFormatExpressions checks the exact table for SPDX
+// expressions: one row per distinct expression text at 100% in place
+// of the rows of the SPDX matches, "unknown licence" for an unknown id
+// or exception, the known ids joined with ", " and "malformed" for a
+// broken line, and the expression notes after "cut short". A file
+// stating only an unknown id is listed and does not count as "no
+// licence found".
+func TestTabularFormatExpressions(t *testing.T) {
+	f, err := NewFormatter("tabular", FormatOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	if err := f.Format(&buf, NewReport(spdxExpressionResults())); err != nil {
+		t.Fatal(err)
+	}
+	want := "Path        Licence                        Confidence  Note\n" +
+		"both.go     MIT OR Apache-2.0              100%\n" +
+		"broken.go   MIT, Unlicense, GPL-2.0        100%        malformed\n" +
+		"cut.go      Apache-2.0                     100%        cut short\n" +
+		"dup.go      MIT                            100%\n" +
+		"mixed.go    MIT OR FooBar-9                100%        unknown licence\n" +
+		"unknown.go  FooBar-9                       100%        unknown licence\n" +
+		"with.go     GPL-2.0 WITH FooException-1.0  100%        unknown licence\n" +
+		"\n" +
+		"8 files checked, 1 file with no licence found, 1 cut short\n"
+	if buf.String() != want {
+		t.Errorf("tabular format =\n%q\nwant\n%q", buf.String(), want)
+	}
+}

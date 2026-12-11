@@ -137,3 +137,72 @@ func TestSafePath(t *testing.T) {
 		}
 	}
 }
+
+// spdxExpressionResults is the one set of results the SPDX expression
+// format tests format and check against: a file stating "MIT OR
+// Apache-2.0", one stating only an unknown id, one stating a known and
+// an unknown id together, one with a malformed line, one with the same
+// expression twice, one stating an unknown exception, a truncated file
+// with an expression, and a plain file stating nothing.
+func spdxExpressionResults() []FileResult {
+	// mk detects the content the way a scan would: SpdxDetect for the
+	// expressions and, as Detector.Detect does for a file that is not a
+	// licence file, one SPDX match per known id across all the
+	// expressions, once each, in order.
+	mk := func(path, content string) FileResult {
+		exprs := (&SpdxDetector{}).SpdxDetect(content)
+		var matches []Match
+		seen := map[string]bool{}
+		for _, e := range exprs {
+			for _, id := range e.Licenses {
+				if !id.Known || seen[id.ID] {
+					continue
+				}
+				seen[id.ID] = true
+				matches = append(matches, Match{
+					LicenseIDs: []string{id.ID},
+					Score:      100,
+					Method:     MatchTypeSpdx,
+				})
+			}
+		}
+		return FileResult{Path: path, Detection: Detection{Matches: matches, Expressions: exprs}}
+	}
+	cut := mk("cut.go", "// SPDX-License-Identifier: Apache-2.0\n")
+	cut.Truncated = true
+	return []FileResult{
+		mk("both.go", "// SPDX-License-Identifier: MIT OR Apache-2.0\n"),
+		mk("broken.go", "// SPDX-License-Identifier: mit unlicense gpl-2.0\n"),
+		cut,
+		mk("dup.go", "// SPDX-License-Identifier: MIT\n// SPDX-License-Identifier: MIT\n"),
+		mk("mixed.go", "// SPDX-License-Identifier: MIT OR FooBar-9\n"),
+		{Path: "plain.txt"},
+		mk("unknown.go", "// SPDX-License-Identifier: FooBar-9\n"),
+		mk("with.go", "// SPDX-License-Identifier: GPL-2.0 WITH FooException-1.0\n"),
+	}
+}
+
+// TestStates checks what counts as a file stating a licence: a match by
+// any method, or any expression holding a licence id, known or not. An
+// expression with no ids at all does not.
+func TestStates(t *testing.T) {
+	cases := []struct {
+		r    FileResult
+		want bool
+	}{
+		{FileResult{}, false},
+		{FileResult{Detection: Detection{Matches: []Match{{LicenseIDs: []string{"MIT"}}}}}, true},
+		{FileResult{Detection: Detection{Expressions: []Expression{
+			{Text: "FooBar-9", Licenses: []ExpressionID{{ID: "FooBar-9"}}},
+		}}}, true},
+		{FileResult{Detection: Detection{Expressions: []Expression{
+			{Text: "MIT", Licenses: []ExpressionID{{ID: "MIT", Known: true}}},
+		}}}, true},
+		{FileResult{Detection: Detection{Expressions: []Expression{{Text: "MIT"}}}}, false},
+	}
+	for _, c := range cases {
+		if got := states(c.r); got != c.want {
+			t.Errorf("states(%+v) = %v, want %v", c.r, got, c.want)
+		}
+	}
+}

@@ -53,7 +53,7 @@ func computeInherited(results []FileResult) {
 
 	for i := range results {
 		r := &results[i]
-		if !checked(*r) || found(*r) || r.LicenceFile {
+		if !checked(*r) || states(*r) || r.LicenceFile {
 			continue
 		}
 		dir := filepath.Dir(r.Path)

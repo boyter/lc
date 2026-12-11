@@ -24,11 +24,18 @@ func newTabularFormatter(options FormatOptions) Formatter {
 
 // Format writes the report as an aligned table of path, licence,
 // confidence and note. Paths are never shortened; a path holding
-// characters a terminal could act on is printed quoted. Files with
-// nothing found are not listed. There is no header when there are no
-// rows. With the Inherit option an Inherited column is added and a file
-// that only inherits from its folder gets one row with "-" in the
-// Licence and Confidence cells.
+// characters a terminal could act on is printed quoted. Files stating
+// nothing are not listed. There is no header when there are no rows.
+//
+// A file with SPDX expressions gets one row per distinct expression
+// text, at 100%, in place of the rows of its SPDX matches; matches made
+// by another method keep their rows. An unknown licence id or exception
+// puts "unknown licence" in the note, and a malformed expression shows
+// its known ids joined with ", " and "malformed" in the note.
+//
+// With the Inherit option an Inherited column is added and a file that
+// only inherits from its folder gets one row with "-" in the Licence
+// and Confidence cells.
 func (f *tabularFormatter) Format(w io.Writer, report Report) error {
 	return writeAligned(w, func(tw *tabwriter.Writer) {
 		header := "Path\tLicence\tConfidence\t"
@@ -38,9 +45,23 @@ func (f *tabularFormatter) Format(w io.Writer, report Report) error {
 		header += "Note\n"
 
 		rows := 0
+		// row writes one row for a file, with or without the Inherited
+		// column, so both layouts stay in step.
+		row := func(path, licence, conf, inh, note string) {
+			if f.options.Inherit {
+				_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", path, licence, conf, inh, note)
+			} else {
+				_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", path, licence, conf, note)
+			}
+			rows++
+		}
+
 		for _, r := range report.Results {
-			inheritOnly := f.options.Inherit && !found(r) && !r.LicenceFile && len(r.Inherited) > 0
-			if !checked(r) || (!found(r) && !r.LicenceFile && !inheritOnly) {
+			if !checked(r) {
+				continue
+			}
+			inheritOnly := f.options.Inherit && !states(r) && !r.LicenceFile && len(r.Inherited) > 0
+			if !states(r) && !r.LicenceFile && !inheritOnly {
 				continue
 			}
 			if rows == 0 {
@@ -57,7 +78,7 @@ func (f *tabularFormatter) Format(w io.Writer, report Report) error {
 			if f.options.Inherit {
 				inherited = inheritedText(r.Inherited)
 			}
-			if !found(r) {
+			if !states(r) {
 				// Only a file that just inherits prints "-" as its
 				// licence; a licence file nothing was identified in
 				// prints "unidentified", as it does without the option.
@@ -73,17 +94,27 @@ func (f *tabularFormatter) Format(w io.Writer, report Report) error {
 				rows++
 				continue
 			}
-			if f.options.Inherit {
-				for _, m := range r.Matches {
-					_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n",
-						safePath(r.Path), firstLicenseID(m), confidence(m), inherited, note)
-					rows++
+			// One row per distinct expression text, in order, in
+			// place of the rows of the SPDX matches, which only ever
+			// carried the known ids of those same expressions.
+			seen := map[string]bool{}
+			for _, e := range r.Expressions {
+				if seen[e.Text] {
+					continue
 				}
-				continue
+				seen[e.Text] = true
+				licence, exprNote := expressionCells(e)
+				exprNote = joinNotes(note, exprNote)
+				row(safePath(r.Path), licence, "100%", inherited, exprNote)
 			}
+			// Matches by another method keep their own rows. Only a
+			// licence file can have one, and those carry no
+			// expressions, but the rule is kept general.
 			for _, m := range r.Matches {
-				_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", safePath(r.Path), firstLicenseID(m), confidence(m), note)
-				rows++
+				if len(r.Expressions) > 0 && m.Method == MatchTypeSpdx {
+					continue
+				}
+				row(safePath(r.Path), firstLicenseID(m), confidence(m), inherited, note)
 			}
 		}
 		if rows > 0 {
@@ -91,6 +122,46 @@ func (f *tabularFormatter) Format(w io.Writer, report Report) error {
 		}
 		_, _ = fmt.Fprintf(tw, "%s\n", summaryLine(report.Results))
 	})
+}
+
+// expressionCells returns the Licence and note cells for one SPDX
+// expression. The licence is the expression text, through safePath, as
+// it comes from the file. A malformed expression cannot show its text
+// as a licence: its ids are only the known ones of a line lc could not
+// parse, so the licence is those ids joined with ", " and the note says
+// "malformed". An expression holding an unknown licence id or exception
+// gets "unknown licence" in its note. The caller joins the note with
+// any the file already has, such as "cut short".
+func expressionCells(e Expression) (licence, note string) {
+	var notes []string
+	licence = safePath(e.Text)
+	if e.Malformed {
+		ids := make([]string, 0, len(e.Licenses))
+		for _, id := range e.Licenses {
+			ids = append(ids, id.ID)
+		}
+		licence = safePath(strings.Join(ids, ", "))
+		notes = append(notes, "malformed")
+	}
+	unknown := false
+	for _, id := range e.Licenses {
+		if !id.Known {
+			unknown = true
+			break
+		}
+	}
+	if !unknown {
+		for _, id := range e.Exceptions {
+			if !id.Known {
+				unknown = true
+				break
+			}
+		}
+	}
+	if unknown {
+		notes = append(notes, "unknown licence")
+	}
+	return licence, strings.Join(notes, ", ")
 }
 
 // inheritedText formats the inherited licences of one file for the
@@ -114,4 +185,15 @@ func inheritedText(inherited []Inherited) string {
 		}
 	}
 	return b.String()
+}
+
+// joinNotes joins two notes with ", ", skipping the empty ones.
+func joinNotes(a, b string) string {
+	if a == "" {
+		return b
+	}
+	if b == "" {
+		return a
+	}
+	return a + ", " + b
 }

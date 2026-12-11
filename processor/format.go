@@ -115,9 +115,20 @@ func checked(r FileResult) bool {
 	return r.Err == nil && !r.Binary && !r.NotRegular
 }
 
-// found reports whether anything was found in the file.
-func found(r FileResult) bool {
-	return len(r.Matches) > 0
+// states reports whether a file states a licence: it has a match from
+// any method, or any SPDX expression holding a licence id, known or
+// not. A file stating only an unknown id states something: the id is
+// the file's own answer, even when lc cannot name the licence.
+func states(r FileResult) bool {
+	if len(r.Matches) > 0 {
+		return true
+	}
+	for _, e := range r.Expressions {
+		if len(e.Licenses) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // firstLicenseID returns the first id of a match, "Unknown" when there is
@@ -163,7 +174,7 @@ func summaryLine(results []FileResult) string {
 			continue
 		}
 		n++
-		if !found(r) {
+		if !states(r) {
 			m++
 		}
 		if r.Truncated {
