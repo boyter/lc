@@ -35,7 +35,7 @@ func (l *LicenceGuesser) GuessLicense(content []byte) []License {
 		}
 
 		fcommon := l.filterByPercentage(common)
-		return dropMITOrJSON(content, fcommon)
+		return l.drop0BSDButKeepISC(content, dropMITOrJSON(content, fcommon))
 	}
 
 	return nil
@@ -79,6 +79,68 @@ func dropMITOrJSON(content []byte, matches []License) []License {
 			continue
 		}
 		filtered = append(filtered, m)
+	}
+	return filtered
+}
+
+// drop0BSDButKeepISC applies the 0BSD/ISC rule, the same way as the
+// MIT/JSON one above. 0BSD is ISC without its condition, "provided that
+// the above copyright notice and this permission notice appear in all
+// copies". When the cleaned text says "provided that the above copyright
+// notice" it is not 0BSD, so every match carrying 0BSD is dropped, and if
+// no match carries ISC then ISC is not found: the keyword guesser may miss
+// ISC entirely on texts the vector space likes (for example go-spew). ISC
+// is then added from the database, scored by its own vector-space score as
+// VectorSpaceGuessLicence does, and only when that reaches the cutoff. But
+// other licences share the first phrase (NTP, HPND, curl), so ISC is added
+// only on ISC's fuller wording, the full condition plus the warranty
+// disclaimer. When 0BSD was listed along with ISC only ISC stays of the
+// two. Other matches are left alone and scores and order are untouched.
+func (l *LicenceGuesser) drop0BSDButKeepISC(content []byte, matches []License) []License {
+	clean := LcCleanText(string(content))
+	if !strings.Contains(clean, "provided that the above copyright notice") {
+		return matches
+	}
+
+	dropped0BSD := false
+	hasISC := false
+	filtered := make([]License, 0, len(matches))
+	for _, m := range matches {
+		if ContainsString(m.LicenseIds, []string{"0BSD"}) {
+			dropped0BSD = true
+			continue
+		}
+		if ContainsString(m.LicenseIds, []string{"ISC"}) {
+			hasISC = true
+		}
+		filtered = append(filtered, m)
+	}
+	if !dropped0BSD || hasISC {
+		return filtered
+	}
+
+	// Only ISC's fuller wording tells it from the licences sharing the
+	// short phrase, so only it may bring ISC in.
+	if !strings.Contains(clean, "with or without fee is hereby granted provided that the above copyright notice and this permission notice appear in all copies") ||
+		!strings.Contains(clean, "disclaims all warranties with regard to this software") {
+		return filtered
+	}
+
+	db := l.CommonDatabase
+	if l.UseFullDatabase {
+		db = l.Database
+	}
+	con := BuildConcordance(strings.Split(clean, " "))
+	for _, lic := range db {
+		if !ContainsString(lic.LicenseIds, []string{"ISC"}) {
+			continue
+		}
+		score := Relation(con, lic.Concordance) * 100
+		if score >= l.cutoffPercentage {
+			lic.ScorePercentage = score
+			lic.MatchType = MatchTypeVector
+			return append(filtered, lic)
+		}
 	}
 	return filtered
 }

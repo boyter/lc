@@ -149,3 +149,174 @@ func readFileOrDie(t *testing.T, path string) []byte {
 	}
 	return data
 }
+
+// TestIscRuleLicences checks the 0BSD/ISC rule end to end through the
+// shared guesser: four real licence files and the five SPDX texts that
+// share the "provided that the above copyright notice" phrase.
+func TestIscRuleLicences(t *testing.T) {
+	cases := []struct {
+		name string
+		// path is a file under testdata; spdx is the id of an SPDX
+		// licence JSON, read at test time instead.
+		path string
+		spdx string
+		want []string
+	}{
+		// ISC files that 0BSD used to swallow: the keyword guesser
+		// misses ISC on go-spew and secp256k1, so the rule adds it.
+		{"go-spew", filepath.Join("testdata", "isc", "davecgh_go-spew_v1.1.1.txt"), "", []string{"ISC"}},
+		{"coder-websocket", filepath.Join("testdata", "isc", "coder_websocket_v1.8.15.txt"), "", []string{"ISC"}},
+		{"secp256k1", filepath.Join("testdata", "isc", "secp256k1_v4_v4.0.1.txt"), "", []string{"ISC"}},
+		// Genuine 0BSD (the xz source file). No condition sentence, so
+		// the rule does not touch it: it reports what it reported
+		// before, 0BSD and the ISC match the keyword guesser finds.
+		{"xz-0bsd", filepath.Join("testdata", "isc", "mikelolasagasti_xz_v1.0.1.txt"), "", []string{"0BSD", "ISC"}},
+		// The ISC SPDX text: 0BSD was listed next to ISC before, which
+		// was wrong; now only ISC.
+		{"spdx-isc", "", "ISC", []string{"ISC"}},
+		// The 0BSD SPDX text still reports 0BSD, with the ISC match it
+		// always had: the rule only acts with the condition sentence.
+		{"spdx-0bsd", "", "0BSD", []string{"0BSD", "ISC"}},
+		// NTP, HPND and curl share the phrase but match nothing on the
+		// common database today, so the rule leaves them untouched.
+		{"spdx-ntp", "", "NTP", nil},
+		{"spdx-hpnd", "", "HPND", nil},
+		{"spdx-curl", "", "curl", nil},
+	}
+
+	lg := sharedGuesser()
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var content []byte
+			if tc.spdx != "" {
+				content = spdxLicenceText(t, tc.spdx)
+			} else {
+				content = readFileOrDie(t, tc.path)
+			}
+			got := lg.GuessLicense(content)
+			var reported []string
+			for _, m := range got {
+				reported = append(reported, m.LicenseIds...)
+			}
+			if !slices.Equal(reported, tc.want) {
+				t.Fatalf("want exactly %v, got %v: %+v", tc.want, reported, got)
+			}
+		})
+	}
+}
+
+// TestIscRuleAlsoOnFullDatabase checks the rule inside GuessLicense also
+// applies on the full database pass, which Detect runs when the common one
+// finds nothing, and gives the same answer there.
+func TestIscRuleAlsoOnFullDatabase(t *testing.T) {
+	lg := *sharedGuesser()
+	lg.UseFullDatabase = true
+	content := readFileOrDie(t, filepath.Join("testdata", "isc", "davecgh_go-spew_v1.1.1.txt"))
+	got := lg.GuessLicense(content)
+	var reported []string
+	for _, m := range got {
+		reported = append(reported, m.LicenseIds...)
+	}
+	if !slices.Equal(reported, []string{"ISC"}) {
+		t.Fatalf("want exactly [ISC], got %v: %+v", reported, got)
+	}
+}
+
+// TestDrop0BSDButKeepISC checks the rule function itself with made-up
+// matches.
+func TestDrop0BSDButKeepISC(t *testing.T) {
+	lg := *sharedGuesser()
+	// A copy whose cutoff no real text reaches, so the ISC the rule
+	// would add never qualifies.
+	high := *sharedGuesser()
+	high.cutoffPercentage = 99
+
+	zeroBSD := License{LicenseIds: []string{"0BSD"}}
+	isc := License{LicenseIds: []string{"ISC"}}
+	other := License{LicenseIds: []string{"MIT"}}
+
+	// No condition sentence at all: the rule must not act.
+	plain := []byte("Permission to use, copy, modify and/or distribute.\n")
+	// The short phrase only, without ISC's fuller wording or the
+	// warranty disclaimer: NTP, HPND and curl territory.
+	shortPhrase := []byte("must retain provided that the above copyright notice appears.\n")
+	// The fuller condition but no disclaimer.
+	fullerOnly := []byte("with or without fee is hereby granted provided that the above copyright notice and this permission notice appear in all copies\n")
+	// ISC's fuller wording and the disclaimer, but far from ISC itself:
+	// its vector-space score is below the cutoff.
+	notISC := []byte(fullerWithWarranty() + " some unrelated words that keep the score low")
+	// Real ISC text (go-spew): scores well above the cutoff.
+	realISC := readFileOrDie(t, filepath.Join("testdata", "isc", "davecgh_go-spew_v1.1.1.txt"))
+
+	cases := []struct {
+		name    string
+		content []byte
+		in      []License
+		want    []string
+		wantISC bool // expect a MatchTypeVector ISC appended
+	}{
+		{"no-phrase-untouched", plain, []License{zeroBSD, isc}, []string{"0BSD", "ISC"}, false},
+		{"no-phrase-0bsd-kept", plain, []License{zeroBSD}, []string{"0BSD"}, false},
+		{"phrase-drops-0bsd-adds-nothing", shortPhrase, []License{zeroBSD}, nil, false},
+		{"phrase-keeps-other-match", shortPhrase, []License{zeroBSD, other}, []string{"MIT"}, false},
+		{"phrase-fuller-only-adds-nothing", fullerOnly, []License{zeroBSD}, nil, false},
+		{"phrase-isc-present-no-add", realISC, []License{zeroBSD, isc}, []string{"ISC"}, false},
+		{"phrase-below-cutoff-adds-nothing", notISC, []License{zeroBSD}, nil, false},
+		{"phrase-below-cutoff-high-cutoff", realISC, []License{zeroBSD}, nil, false}, // cutoff set below
+		{"adds-isc-by-vector-score", realISC, []License{zeroBSD, other}, []string{"MIT", "ISC"}, true},
+		{"no-0bsd-untouched", realISC, []License{other}, []string{"MIT"}, false},
+		{"empty-list", realISC, nil, nil, false},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			use := lg
+			if tc.name == "phrase-below-cutoff-high-cutoff" {
+				use = high
+			}
+			got := use.drop0BSDButKeepISC(tc.content, tc.in)
+			var ids []string
+			for _, m := range got {
+				ids = append(ids, m.LicenseIds...)
+			}
+			if !slices.Equal(ids, tc.want) {
+				t.Fatalf("want exactly %v, got %v: %+v", tc.want, ids, got)
+			}
+			if tc.wantISC {
+				last := got[len(got)-1]
+				if last.MatchType != MatchTypeVector {
+					t.Errorf("added ISC: want MatchType %s, got %s", MatchTypeVector, last.MatchType)
+				}
+				if last.ScorePercentage < 60 {
+					t.Errorf("added ISC: score %f below the cutoff", last.ScorePercentage)
+				}
+			}
+		})
+	}
+}
+
+// fullerWithWarranty is ISC's fuller wording and the warranty sentence on
+// their own.
+func fullerWithWarranty() string {
+	return "with or without fee is hereby granted provided that the above copyright notice and this permission notice appear in all copies. " +
+		"The author disclaims all warranties with regard to this software.\n"
+}
+
+// spdxLicenceTextPath is where an SPDX licence JSON file lives.
+func spdxLicenceTextPath(id string) string {
+	return filepath.Join("..", "assets", "database", "licenses", id+".json")
+}
+
+// spdxLicenceText reads the licenseText of a real licence from its SPDX
+// JSON file.
+func spdxLicenceText(t *testing.T, id string) []byte {
+	t.Helper()
+	data := readFileOrDie(t, spdxLicenceTextPath(id))
+	var spdx struct {
+		LicenseText string `json:"licenseText"`
+	}
+	if err := json.Unmarshal(data, &spdx); err != nil {
+		t.Fatalf("reading %s: %v", id, err)
+	}
+	return []byte(spdx.LicenseText)
+}
