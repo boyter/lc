@@ -1,0 +1,84 @@
+{
+  "sets": {
+    "changed": {
+      "counts": {
+        "cases": 635,
+        "right": 361,
+        "extra": 222,
+        "wrong": 45,
+        "missed": 7,
+        "top": 576
+      },
+      "subs": {
+        "block": {
+          "cases": 105,
+          "right": 65,
+          "extra": 34,
+          "wrong": 6,
+          "missed": 0,
+          "top": 96
+        },
+        "copyright": {
+          "cases": 106,
+          "right": 60,
+          "extra": 36,
+          "wrong": 10,
+          "missed": 0,
+          "top": 96
+        },
+        "cut": {
+          "cases": 106,
+          "right": 52,
+          "extra": 49,
+          "wrong": 5,
+          "missed": 0,
+          "top": 100
+        },
+        "rewrap": {
+          "cases": 106,
+          "right": 54,
+          "extra": 45,
+          "wrong": 7,
+          "missed": 0,
+          "top": 98
+        },
+        "slashes": {
+          "cases": 106,
+          "right": 52,
+          "extra": 42,
+          "wrong": 12,
+          "missed": 0,
+          "top": 94
+        },
+        "surrounded": {
+          "cases": 106,
+          "right": 78,
+          "extra": 16,
+          "wrong": 5,
+          "missed": 7,
+          "top": 92
+        }
+      }
+    },
+    "negative": {
+      "counts": {
+        "cases": 35,
+        "right": 35,
+        "extra": 0,
+        "wrong": 0,
+        "missed": 0,
+        "top": 35
+      }
+    },
+    "spdx": {
+      "counts": {
+        "cases": 423,
+        "right": 228,
+        "extra": 160,
+        "wrong": 35,
+        "missed": 0,
+        "top": 388
+      }
+    }
+  }
+}

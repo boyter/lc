@@ -1,0 +1,9 @@
+Security policy
+
+If you find a security problem in this repository please do not open a
+public issue. Write to security at the example dot org with a short
+description and, if you can, the steps that reproduce the problem. We
+answer within two business days. We ask reporters to give us a chance to
+fix a problem before it is discussed anywhere else, usually ninety days.
+There is no payment for reports. The project is maintained by volunteers
+in their spare time, so patience is appreciated.

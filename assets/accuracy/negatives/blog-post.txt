@@ -1,0 +1,9 @@
+Why I rewrote my backup script in Go
+
+The old script was a pile of shell one-liners held together by cron and
+hope. It worked, but every change was archaeology. I rewrote it in Go
+mostly for the standard library: flags, paths and HTTP in one place. The
+new version checks the archive after writing it, keeps a manifest with
+sizes and hashes, and emails me only when something is wrong. The rewrite
+took a weekend. The old script had taken three years to grow to that
+point, and it could not tell me whether a backup was intact.

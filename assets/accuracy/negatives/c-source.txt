@@ -1,0 +1,28 @@
+#include <stdio.h>
+#include <stdlib.h>
+
+struct node {
+    int value;
+    struct node *next;
+};
+
+struct node *push(struct node *head, int value) {
+    struct node *n = malloc(sizeof(struct node));
+    if (n == NULL) {
+        return head;
+    }
+    n->value = value;
+    n->next = head;
+    return n;
+}
+
+int main(void) {
+    struct node *list = NULL;
+    for (int i = 0; i < 10; i++) {
+        list = push(list, i * i);
+    }
+    for (struct node *p = list; p != NULL; p = p->next) {
+        printf("%d\n", p->value);
+    }
+    return 0;
+}

@@ -1,0 +1,9 @@
+FROM golang:1.26 AS build
+WORKDIR /src
+COPY . .
+RUN go build -o /out/app .
+
+FROM debian:stable-slim
+COPY --from=build /out/app /usr/local/bin/app
+ENTRYPOINT ["app"]
+CMD ["--help"]

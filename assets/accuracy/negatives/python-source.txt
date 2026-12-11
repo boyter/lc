@@ -1,0 +1,15 @@
+def fibonacci(limit):
+    """Yield Fibonacci numbers below limit."""
+    a, b = 0, 1
+    while a < limit:
+        yield a
+        a, b = b, a + b
+
+
+def main():
+    for n in fibonacci(1000):
+        print(n)
+
+
+if __name__ == "__main__":
+    main()

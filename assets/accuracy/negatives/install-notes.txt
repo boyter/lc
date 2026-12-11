@@ -1,0 +1,11 @@
+Installation notes for the widget toolkit
+
+1. Unpack the archive into a directory of your choice.
+2. Add that directory to your PATH.
+3. Run "widget --version" to confirm the install worked.
+
+On Windows the archive contains widget.exe; place it in a folder such as
+C:\Tools\widget and add the folder through the system settings. On Linux
+and macOS the binary is called simply widget and any directory in your PATH
+will do. The toolkit keeps its cache in your home directory under
+.widget-cache and removes it when you run widget clean.

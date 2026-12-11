@@ -1,0 +1,14 @@
+{
+  "name": "widget-counter",
+  "version": "1.4.0",
+  "settings": {
+    "followSymlinks": false,
+    "outputFormat": "csv",
+    "threads": 4,
+    "exclude": ["node_modules", ".git", "vendor"]
+  },
+  "servers": [
+    {"host": "metrics.internal", "port": 9090},
+    {"host": "logs.internal", "port": 9091}
+  ]
+}

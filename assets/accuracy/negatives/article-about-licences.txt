@@ -1,0 +1,14 @@
+Two kinds of software permission, in plain words
+
+The software world mostly uses two styles of permission. The permissive
+style says very little beyond "you may use this"; it keeps the legal
+wording short and lets anyone build on the code, even inside products
+sold for money. The reciprocal style asks the opposite: if you share a
+program built on top of it, you must share the source under the same
+terms, so improvements flow back. Each style has followers on both sides.
+Permissive terms suit companies that want few strings attached. Reciprocal
+terms suit people who see closing the source as unfair. Neither style is
+a law of nature; both are simply sets of promises that courts have
+accepted. When you pick one for your own work, think about who you want
+your code to help: the widest possible audience, or the community that
+maintains it.

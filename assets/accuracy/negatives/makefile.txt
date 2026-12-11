@@ -1,0 +1,12 @@
+.PHONY: all test clean
+
+all: app
+
+app: main.go
+	go build -o app main.go
+
+test:
+	go test ./...
+
+clean:
+	rm -f app

@@ -1,0 +1,8 @@
+Authors and maintainers, in alphabetical order of first name:
+
+- Jane Doe (maintainer)
+- Marco Rossi (packaging)
+- Priya Nair (documentation)
+- Sam Lee (issue triage)
+
+Former contributors who asked to be listed here: Alex Kim, Bea Ortiz.

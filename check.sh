@@ -64,7 +64,15 @@ step "go test"
 go test ./... || bad "go test"
 good "go test"
 
-# 5. Cross builds.
+# 5. Accuracy. Spdx and negative in full, every 4th changed case (the same
+# sample the baseline was saved with), compared against the saved counts.
+step "accuracy"
+go build -o "$BUILD_DIR/accuracy" ./assets/accuracy || bad "build accuracy"
+"$BUILD_DIR/accuracy" --set spdx --set changed --set negative --sample 4 \
+  --check assets/accuracy/baseline.json || bad "accuracy dropped"
+good "accuracy"
+
+# 6. Cross builds.
 step "cross builds"
 for goos in linux darwin windows; do
   for goarch in amd64 arm64; do

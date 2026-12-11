@@ -1,0 +1,17 @@
+class Report
+  def initialize(rows)
+    @rows = rows
+  end
+
+  def total
+    @rows.sum { |row| row[:amount] }
+  end
+
+  def by_department
+    @rows.group_by { |row| row[:department] }
+         .transform_values { |rows| rows.sum { |r| r[:amount] } }
+  end
+end
+
+report = Report.new([{ department: "sales", amount: 12 }, { department: "ops", amount: 7 }])
+puts report.total

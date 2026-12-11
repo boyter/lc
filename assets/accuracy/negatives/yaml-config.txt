@@ -1,0 +1,14 @@
+service:
+  name: widget-reporter
+  port: 8080
+  readTimeoutSeconds: 15
+  writeTimeoutSeconds: 30
+database:
+  host: db.internal
+  port: 5432
+  name: widgets
+  poolSize: 10
+logging:
+  level: info
+  format: json
+  destination: stderr

@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+    echo "usage: build.sh [output-dir]" >&2
+    exit 2
+}
+
+outdir="${1:-dist}"
+case "$outdir" in
+    -h|--help) usage ;;
+esac
+
+mkdir -p "$outdir"
+go build -o "$outdir/app" ./cmd/app
+echo "built $outdir/app"

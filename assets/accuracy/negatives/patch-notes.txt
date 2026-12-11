@@ -1,0 +1,8 @@
+Patch 2.0.1, applied by hand on top of the 2.0.0 release.
+
+1. In scanner.go the loop variable was captured by the goroutine, which
+   made the second half of the tree scan the first half again.
+2. The JSON writer closed the file twice on error, printing a confusing
+   message after a real one.
+3. Bumped the timeout for the metrics endpoint from five to fifteen
+   seconds; slow disks were giving up too early.

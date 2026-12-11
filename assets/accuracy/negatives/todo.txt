@@ -1,0 +1,7 @@
+Things to do this week:
+
+- [x] reply to the mailing list
+- [x] book the dentist
+- [ ] review the pull request about date parsing
+- [ ] write the release notes for 2.0
+- [ ] water the plants

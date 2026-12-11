@@ -1,0 +1,15 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Widget Counter</title>
+  </head>
+  <body>
+    <h1>Widget Counter</h1>
+    <p>Counts widgets in a directory tree.</p>
+    <nav>
+      <a href="/docs">Docs</a>
+      <a href="/news">News</a>
+    </nav>
+  </body>
+</html>
