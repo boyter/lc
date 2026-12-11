@@ -12,7 +12,7 @@ func (con Concordance) magnitude() float64 {
 	total := 0.0
 
 	for _, v := range con {
-		total = total + math.Pow(v, 2)
+		total = total + v*v
 	}
 
 	return math.Sqrt(total)

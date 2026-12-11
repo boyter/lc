@@ -79,10 +79,10 @@ func (process *Process) StartProcess() {
 				}
 				for _, x := range license {
 					lid := "Unknown"
-				if len(x.LicenseIds) > 0 {
-					lid = x.LicenseIds[0]
-				}
-				fmt.Println(fmt.Sprintf(" Licence: %s (%.1f%%)", lid, x.ScorePercentage))
+					if len(x.LicenseIds) > 0 {
+						lid = x.LicenseIds[0]
+					}
+					fmt.Printf(" Licence: %s (%.1f%%)\n", lid, x.ScorePercentage)
 				}
 			} else {
 				// look for SPDX markers only as its not a licence file
@@ -91,7 +91,7 @@ func (process *Process) StartProcess() {
 					fmt.Println(f.Location)
 				}
 				for _, x := range license {
-					fmt.Println(fmt.Sprintf(" Licence: %s (100%%)", x))
+					fmt.Printf(" Licence: %s (100%%)\n", x)
 				}
 			}
 		}

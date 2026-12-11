@@ -130,7 +130,7 @@ func main() {
 		for i := 0; i < len(licenses); i++ {
 			if processor.LcCleanText(licenses[i].LicenseTexts[0]) == k {
 				licenses[i].LicenseIds = d
-				fmt.Println(fmt.Sprintf("	%v %v duplicates %v", licenses[i].LicenseIds[0], len(d), d))
+				fmt.Printf("	%v %v duplicates %v\n", licenses[i].LicenseIds[0], len(d), d)
 			}
 		}
 	}
@@ -229,7 +229,7 @@ func main() {
 
 	// now write out a list of every licence id that can be used for SPDX identification
 
-	fmt.Println(fmt.Sprintf(`var spdxLicenseIds = []string{"%v"}`, strings.Join(allLicenseIds, `", "`)))
+	fmt.Printf("var spdxLicenseIds = []string{\"%v\"}\n", strings.Join(allLicenseIds, `", "`))
 }
 
 func DedupeString(s []string) []string {
