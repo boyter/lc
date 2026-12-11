@@ -12,20 +12,28 @@ import (
 // lower-case keys that are promised to stay stable.
 type jsonFormatter struct{}
 
-func newJSONFormatter() Formatter {
+func newJSONFormatter(options FormatOptions) Formatter {
 	return &jsonFormatter{}
 }
 
 // jsonFile is the stable JSON shape of one FileResult. FileResult itself
 // carries no json tags on purpose: this struct is the promise.
 type jsonFile struct {
-	Path        string      `json:"path"`
-	LicenceFile bool        `json:"license_file"`
-	Matches     []jsonMatch `json:"matches"`
-	Truncated   bool        `json:"truncated"`
-	Binary      bool        `json:"binary"`
-	NotRegular  bool        `json:"not_regular"`
-	Err         string      `json:"error"`
+	Path        string          `json:"path"`
+	LicenceFile bool            `json:"license_file"`
+	Matches     []jsonMatch     `json:"matches"`
+	Inherited   []jsonInherited `json:"inherited"`
+	Truncated   bool            `json:"truncated"`
+	Binary      bool            `json:"binary"`
+	NotRegular  bool            `json:"not_regular"`
+	Err         string          `json:"error"`
+}
+
+// jsonInherited is the stable JSON shape of one Inherited: the path of
+// the licence file the licence comes from and its matches.
+type jsonInherited struct {
+	Path    string      `json:"path"`
+	Matches []jsonMatch `json:"matches"`
 }
 
 // jsonMatch is the stable JSON shape of one Match.
@@ -53,14 +61,12 @@ func (f *jsonFormatter) Format(w io.Writer, report Report) error {
 // empty slices, never nil, so they encode as [] and not null, and scores
 // are rounded to four decimal places.
 func newJSONFile(r FileResult) jsonFile {
-	matches := make([]jsonMatch, 0, len(r.Matches))
-	for _, m := range r.Matches {
-		ids := make([]string, 0, len(m.LicenseIDs))
-		ids = append(ids, m.LicenseIDs...)
-		matches = append(matches, jsonMatch{
-			LicenseIDs: ids,
-			Score:      math.Round(m.Score*10000) / 10000,
-			Method:     m.Method,
+	matches := newJSONMatches(r.Matches)
+	inherited := make([]jsonInherited, 0, len(r.Inherited))
+	for _, in := range r.Inherited {
+		inherited = append(inherited, jsonInherited{
+			Path:    in.Path,
+			Matches: newJSONMatches(in.Matches),
 		})
 	}
 	err := ""
@@ -71,9 +77,26 @@ func newJSONFile(r FileResult) jsonFile {
 		Path:        r.Path,
 		LicenceFile: r.LicenceFile,
 		Matches:     matches,
+		Inherited:   inherited,
 		Truncated:   r.Truncated,
 		Binary:      r.Binary,
 		NotRegular:  r.NotRegular,
 		Err:         err,
 	}
+}
+
+// newJSONMatches converts matches to its JSON shape, rounding scores to
+// four decimal places and returning an empty slice, never nil.
+func newJSONMatches(matches []Match) []jsonMatch {
+	out := make([]jsonMatch, 0, len(matches))
+	for _, m := range matches {
+		ids := make([]string, 0, len(m.LicenseIDs))
+		ids = append(ids, m.LicenseIDs...)
+		out = append(out, jsonMatch{
+			LicenseIDs: ids,
+			Score:      math.Round(m.Score*10000) / 10000,
+			Method:     m.Method,
+		})
+	}
+	return out
 }

@@ -82,7 +82,7 @@ func TestScanPipeNamedLicense(t *testing.T) {
 		t.Fatalf("LICENSE pipe = %+v, want NotRegular and no error", r)
 	}
 	var out bytes.Buffer
-	f, err := NewFormatter("tabular")
+	f, err := NewFormatter("tabular", FormatOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

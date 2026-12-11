@@ -28,7 +28,7 @@ const wantTabularEmpty = `0 files checked, 0 files with no licence found
 // TestTabularFormat checks the tabular format against the exact output the
 // shared sample results must produce.
 func TestTabularFormat(t *testing.T) {
-	f, err := NewFormatter("tabular")
+	f, err := NewFormatter("tabular", FormatOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,7 +44,7 @@ func TestTabularFormat(t *testing.T) {
 // TestTabularFormatEmpty checks the tabular format for an empty report, the
 // empty directory case.
 func TestTabularFormatEmpty(t *testing.T) {
-	f, err := NewFormatter("tabular")
+	f, err := NewFormatter("tabular", FormatOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +59,7 @@ func TestTabularFormatEmpty(t *testing.T) {
 
 // TestTabularFormatWriteError checks a failing writer is reported.
 func TestTabularFormatWriteError(t *testing.T) {
-	f, err := NewFormatter("tabular")
+	f, err := NewFormatter("tabular", FormatOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +72,7 @@ func TestTabularFormatWriteError(t *testing.T) {
 // TestTabularFormatQuietFiles checks a scan where nothing was found has
 // no header and no rows, only the counts line, in the singular.
 func TestTabularFormatQuietFiles(t *testing.T) {
-	f, err := NewFormatter("tabular")
+	f, err := NewFormatter("tabular", FormatOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +101,7 @@ func TestTabularNoteAlignment(t *testing.T) {
 			{LicenseIDs: []string{"MIT"}, Score: 100, Method: MatchTypeSpdx},
 		}}},
 	}
-	f, err := NewFormatter("tabular")
+	f, err := NewFormatter("tabular", FormatOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,5 +123,126 @@ func TestTabularNoteAlignment(t *testing.T) {
 	cutCol := strings.Index(lines[2], "cut short")
 	if noteCol != cutCol {
 		t.Errorf("%q starts at column %d, want the %d of %q", "cut short", cutCol, noteCol, "Note")
+	}
+}
+
+// TestTabularFormatInherit checks the exact table with the Inherit
+// option: an Inherited column between Confidence and Note, files that
+// only inherit listed with "-" in the Licence and Confidence cells, and
+// the counts line unchanged.
+func TestTabularFormatInherit(t *testing.T) {
+	results := []FileResult{
+		inheritLicence("LICENSE", "MIT"),
+		inheritLicence("LICENSE-APACHE", "Apache-2.0"),
+		inheritPlain("a.go"),
+		{Path: "spdx.go", Detection: Detection{Matches: []Match{
+			{LicenseIDs: []string{"MIT"}, Score: 100, Method: MatchTypeSpdx},
+		}}},
+	}
+	f, err := NewFormatter("tabular", FormatOptions{Inherit: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	if err := f.Format(&buf, NewReport(results)); err != nil {
+		t.Fatal(err)
+	}
+	// Columns are padded to the widest cell plus two spaces, the
+	// trailing padding of each line is stripped by writeAligned:
+	// Path 15, Licence 12, Confidence 12, Inherited 44. The counts
+	// line is unchanged: a.go counts as checked with no licence found.
+	want := "Path            Licence     Confidence  Inherited                                   Note\n" +
+		"LICENSE         MIT         96.7%       -\n" +
+		"LICENSE-APACHE  Apache-2.0  96.7%       -\n" +
+		"a.go            -           -           MIT (LICENSE), Apache-2.0 (LICENSE-APACHE)\n" +
+		"spdx.go         MIT         100%        -\n" +
+		"\n" +
+		"4 files checked, 1 file with no licence found\n"
+	if buf.String() != want {
+		t.Errorf("tabular format =\n%q\nwant\n%q", buf.String(), want)
+	}
+}
+
+// TestTabularFormatInheritOff checks the table without the option is
+// byte for byte the table it always was: no Inherited column and no
+// rows for files that only inherit.
+func TestTabularFormatInheritOff(t *testing.T) {
+	results := []FileResult{
+		inheritLicence("LICENSE", "MIT"),
+		inheritPlain("a.go"),
+	}
+	with, err := NewFormatter("tabular", FormatOptions{Inherit: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var withBuf bytes.Buffer
+	if err := with.Format(&withBuf, NewReport(results)); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(withBuf.String(), "Inherited") {
+		t.Fatalf("table with the option has no Inherited column: %q", withBuf.String())
+	}
+
+	f, err := NewFormatter("tabular", FormatOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	if err := f.Format(&buf, NewReport(results)); err != nil {
+		t.Fatal(err)
+	}
+	want := "Path     Licence  Confidence  Note\n" +
+		"LICENSE  MIT      96.7%\n" +
+		"\n" +
+		"2 files checked, 1 file with no licence found\n"
+	if buf.String() != want {
+		t.Errorf("tabular format =\n%q\nwant\n%q", buf.String(), want)
+	}
+}
+
+// TestTabularFormatInheritUnidentified checks that with the Inherit
+// option a licence file that could not be identified still prints
+// "unidentified": only the files that just inherit print "-" as their
+// licence.
+func TestTabularFormatInheritUnidentified(t *testing.T) {
+	results := []FileResult{
+		inheritLicence("LICENSE", "MIT"),
+		{Path: "COPYING", Detection: Detection{LicenceFile: true}},
+		inheritPlain("a.go"),
+	}
+	f, err := NewFormatter("tabular", FormatOptions{Inherit: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	if err := f.Format(&buf, NewReport(results)); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(buf.String(), "unidentified") {
+		t.Errorf("unidentified licence file printed as %q, want \"unidentified\"", buf.String())
+	}
+}
+
+// TestTabularFormatInheritAllMatches checks that every match of an
+// inherited licence file is shown, each with its own "licence (path)"
+// entry, not only the first.
+func TestTabularFormatInheritAllMatches(t *testing.T) {
+	results := []FileResult{
+		{Path: "LICENSE", Detection: Detection{LicenceFile: true, Matches: []Match{
+			{LicenseIDs: []string{"MIT"}, Score: 96.7, Method: MatchTypeKeyword},
+			{LicenseIDs: []string{"JSON"}, Score: 94.4, Method: MatchTypeVector},
+		}}},
+		inheritPlain("a.go"),
+	}
+	f, err := NewFormatter("tabular", FormatOptions{Inherit: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	if err := f.Format(&buf, NewReport(results)); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(buf.String(), "MIT (LICENSE), JSON (LICENSE)") {
+		t.Errorf("inherited column =\n%q\nwant it to hold %q", buf.String(), "MIT (LICENSE), JSON (LICENSE)")
 	}
 }

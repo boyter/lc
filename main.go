@@ -38,6 +38,9 @@ func run() int {
 	var options processor.Options
 	// format and output are the values of the --format and --output flags.
 	var format, output string
+	// inherit is the value of the --inherit flag: show the licence each
+	// file inherits from its folder in the table.
+	var inherit bool
 
 	// exitCode is what the command should exit with; work sets it. When
 	// Run never happens (--help, --version) nothing was asked for and
@@ -51,7 +54,7 @@ func run() int {
 			"Ben Boyter <ben@boyter.org>",
 		Version: processor.Version,
 		Run: func(cmd *cobra.Command, args []string) {
-			exitCode = work(cmd, args, &options, format, output)
+			exitCode = work(cmd, args, &options, format, output, inherit)
 		},
 	}
 
@@ -100,6 +103,12 @@ func run() int {
 		processor.DefaultMaxSize,
 		"bytes of each file to check",
 	)
+	flags.BoolVar(
+		&inherit,
+		"inherit",
+		false,
+		"show the licence each file inherits from its folder in the table",
+	)
 	flags.StringVarP(
 		&format,
 		"format",
@@ -128,9 +137,9 @@ func run() int {
 // values exit 2. The results are formatted once, at the end, to stdout
 // or, with --output, to a file written only after the whole scan, so a
 // second run gives the same bytes as the first.
-func work(cmd *cobra.Command, args []string, options *processor.Options, format, output string) int {
+func work(cmd *cobra.Command, args []string, options *processor.Options, format, output string, inherit bool) int {
 	// A bad format is rejected here, before anything is loaded or printed.
-	formatter, err := processor.NewFormatter(format)
+	formatter, err := processor.NewFormatter(format, processor.FormatOptions{Inherit: inherit})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return exitUsage

@@ -63,6 +63,11 @@ type FileResult struct {
 	Path string
 	// Detection is what was found in it.
 	Detection
+	// Inherited holds the licences the file inherits from the licence
+	// files of the nearest directory that holds one, one entry per
+	// licence file, sorted by Path. A Scanner result leaves it empty:
+	// NewReport fills it in on its copy of the results.
+	Inherited []Inherited
 	// Binary is true when the file was skipped as binary.
 	Binary bool
 	// Err is set when the file could not be read. The path is not

@@ -613,3 +613,92 @@ func TestLCOutputDirectory(t *testing.T) {
 		t.Errorf("stdout %q is not empty", stdout)
 	}
 }
+
+// TestLCInheritFlag is the end-to-end check of --inherit: a root LICENSE
+// with real MIT text is identified, the plain files in it and below
+// inherit it, and the table shows it with --inherit and not without.
+func TestLCInheritFlag(t *testing.T) {
+	root := t.TempDir()
+	files := map[string]string{
+		"LICENSE":  "MIT License Copyright (c) 2026 Example\n\nPermission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the \"Software\"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice (including the next paragraph) shall be included in all copies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.\n",
+		"a.go":     "package a\n",
+		"sub/b.go": "package b\n",
+		"spdx.go":  "// SPDX-License-Identifier: Apache-2.0\n\npackage main\n",
+	}
+	for name, content := range files {
+		path := filepath.Join(root, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Without --inherit the table has no Inherited column.
+	stdout, stderr, code := runLC(t, root)
+	if code != 0 || stderr != "" {
+		t.Fatalf("exit code = %d, stderr %q", code, stderr)
+	}
+	if strings.Contains(stdout, "Inherited") {
+		t.Errorf("table without --inherit has an Inherited column: %q", stdout)
+	}
+
+	// With --inherit the plain files show the inherited licence.
+	stdout, stderr, code = runLC(t, root, "--inherit")
+	if code != 0 || stderr != "" {
+		t.Fatalf("exit code = %d, stderr %q", code, stderr)
+	}
+	for _, line := range strings.Split(stdout, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
+		}
+		switch fields[0] {
+		case "a.go":
+			if !strings.Contains(line, "MIT (LICENSE)") {
+				t.Errorf("row %q does not show MIT (LICENSE)", line)
+			}
+		case filepath.Join("sub", "b.go"):
+			if !strings.Contains(line, "MIT (LICENSE)") {
+				t.Errorf("row %q does not show MIT (LICENSE)", line)
+			}
+		case "spdx.go":
+			if strings.Contains(line, "(LICENSE)") {
+				t.Errorf("row %q states its own licence and must not inherit", line)
+			}
+		}
+	}
+
+	// The JSON format always carries the inherited licence.
+	stdout, stderr, code = runLC(t, root, "-f", "json")
+	if code != 0 || stderr != "" {
+		t.Fatalf("exit code = %d, stderr %q", code, stderr)
+	}
+	var report []map[string]any
+	if err := json.Unmarshal([]byte(stdout), &report); err != nil {
+		t.Fatalf("json output: %v", err)
+	}
+	for _, file := range report {
+		path, _ := file["path"].(string)
+		inherited, ok := file["inherited"].([]any)
+		if !ok {
+			t.Fatalf("%s has no inherited list: %v", path, file["inherited"])
+		}
+		switch path {
+		case "a.go", filepath.Join("sub", "b.go"):
+			if len(inherited) != 1 {
+				t.Errorf("%s inherits %v, want the root LICENSE", path, inherited)
+				continue
+			}
+			entry, _ := inherited[0].(map[string]any)
+			if entry["path"] != "LICENSE" {
+				t.Errorf("%s inherits from %v, want LICENSE", path, entry["path"])
+			}
+		default:
+			if len(inherited) != 0 {
+				t.Errorf("%s inherits %v, want none", path, inherited)
+			}
+		}
+	}
+}

@@ -1,0 +1,129 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package processor
+
+import (
+	"path/filepath"
+	"slices"
+	"strings"
+)
+
+// Inherited is one licence a file inherits from a licence file in its
+// directory or in the nearest parent directory that holds one. Path is
+// the path of the licence file, as it appears in the results, and
+// Matches is what was found in it: shared with the licence file's own
+// result, never copied and never edited.
+type Inherited struct {
+	Path    string
+	Matches []Match
+}
+
+// computeInherited fills in the Inherited field of every result in a
+// report, working on the paths as text and never touching the disk.
+//
+// A file inherits when it was checked (readable, regular, not skipped
+// as binary), states nothing itself and is not a licence file. For such
+// a file the nearest directory that holds any licence file decides:
+// when one of its licence files was identified the file inherits from
+// each identified one, listed by path; when none was, the licence
+// there is unknown and the file inherits nothing. The climb never
+// passes above the paths in the results, so nothing outside what was
+// scanned can be used.
+func computeInherited(results []FileResult) {
+	// Index the licence files by directory, each list sorted by path.
+	byDir := make(map[string][]FileResult)
+	for _, r := range results {
+		if !checked(r) || !r.LicenceFile {
+			continue
+		}
+		dir := filepath.Dir(r.Path)
+		byDir[dir] = append(byDir[dir], r)
+	}
+	for _, files := range byDir {
+		slices.SortFunc(files, func(a, b FileResult) int {
+			return strings.Compare(a.Path, b.Path)
+		})
+	}
+
+	// answers caches what a directory inherits so a run over many files
+	// in one directory climbs once, not once per file. A directory with
+	// no entry yet has no answer: it was never reached. A nil slice
+	// with ok true is the answer "inherit nothing".
+	answers := make(map[string][]Inherited)
+
+	for i := range results {
+		r := &results[i]
+		if !checked(*r) || found(*r) || r.LicenceFile {
+			continue
+		}
+		dir := filepath.Dir(r.Path)
+		// visited are the directories climbed so far without a licence
+		// file; they all share the answer of the directory that decided,
+		// or of the climb that ended without one.
+		var visited []string
+		var inh []Inherited
+		for {
+			if cached, ok := answers[dir]; ok {
+				inh = cached
+				break
+			}
+			visited = append(visited, dir)
+			if files, ok := byDir[dir]; ok {
+				// The first directory holding any licence file decides,
+				// identified or not: an unidentified licence there means
+				// the licence is unknown and nothing is inherited, rather
+				// than a guess from further up.
+				inh = identifiedLicences(files)
+				break
+			}
+			parent, ok := parentDir(dir)
+			if !ok {
+				// The climb ended with no licence file at all: inh stays
+				// nil, the answer "inherit nothing".
+				break
+			}
+			dir = parent
+		}
+		for _, d := range visited {
+			answers[d] = inh
+		}
+		r.Inherited = inh
+	}
+}
+
+// identifiedLicences returns one Inherited entry for each of files, a
+// sorted list of licence files, that was identified, sorted by path.
+func identifiedLicences(files []FileResult) []Inherited {
+	var inherited []Inherited
+	for _, f := range files {
+		if len(f.Matches) > 0 {
+			inherited = append(inherited, Inherited{Path: f.Path, Matches: f.Matches})
+		}
+	}
+	return inherited
+}
+
+// parentDir returns the parent directory of p. It reports false when p
+// has no parent: p is "." (the directory being scanned), p is ".." or a
+// path above it such as "../..", or p is the root of an absolute path
+// or a Windows volume. Note that filepath.Dir("..") is ".", so the
+// climb from a path above the scanned directory to "." is refused here:
+// a result path like "../x/a.go" must never reach the "." that holds
+// "./LICENSE".
+func parentDir(p string) (string, bool) {
+	if p == "." {
+		return "", false
+	}
+	dir := filepath.Dir(p)
+	if dir == "" || dir == p {
+		// The root of an absolute path or a Windows volume:
+		// filepath.Dir("/") is "/" and filepath.Dir(`C:\`) is `C:\`.
+		return "", false
+	}
+	if dir == "." && (p == ".." || strings.HasPrefix(p, ".."+string(filepath.Separator))) {
+		// ".." and "../.." sit above the scanned directory; climbing
+		// from them to "." would pick up the scanned directory.
+		return "", false
+	}
+	return dir, true
+}

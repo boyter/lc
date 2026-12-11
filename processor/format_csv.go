@@ -15,7 +15,7 @@ import (
 // in file names.
 type csvFormatter struct{}
 
-func newCSVFormatter() Formatter {
+func newCSVFormatter(options FormatOptions) Formatter {
 	return &csvFormatter{}
 }
 
@@ -23,14 +23,19 @@ func newCSVFormatter() Formatter {
 // report.
 var csvHeader = []string{
 	"path", "licenses", "confidence", "license_file",
-	"truncated", "binary", "not_regular", "error",
+	"truncated", "binary", "not_regular",
+	"inherited_licenses", "inherited_from", "error",
 }
 
 // Format writes the report as CSV: a header row and then one row per
 // file, including files nothing was found in. Several matches in one
 // file are joined with "; " in both the licenses and confidence columns;
 // the ids of a match with several are joined with "|". Confidence has
-// one decimal place and no percent sign.
+// one decimal place and no percent sign. The inherited_licenses column
+// lists every match of every inherited licence file, ids joined with
+// "|" and entries joined with "; ", and inherited_from lists the path
+// of each, repeated for a licence file with several matches, so both
+// columns hold the same number of entries.
 func (f *csvFormatter) Format(w io.Writer, report Report) error {
 	cw := csv.NewWriter(w)
 	if err := cw.Write(csvHeader); err != nil {
@@ -47,6 +52,21 @@ func (f *csvFormatter) Format(w io.Writer, report Report) error {
 			}
 			confidences = append(confidences, fmt.Sprintf("%.1f", m.Score))
 		}
+		// One entry per match of the inherited licence files, with the
+		// path repeated for a file with several matches, so the two
+		// columns always hold the same number of entries.
+		inheritedLicenses := make([]string, 0, len(r.Inherited))
+		inheritedFrom := make([]string, 0, len(r.Inherited))
+		for _, in := range r.Inherited {
+			for _, m := range in.Matches {
+				ids := m.LicenseIDs
+				if len(ids) == 0 {
+					ids = []string{firstLicenseID(m)}
+				}
+				inheritedLicenses = append(inheritedLicenses, strings.Join(ids, "|"))
+				inheritedFrom = append(inheritedFrom, in.Path)
+			}
+		}
 		err := ""
 		if r.Err != nil {
 			err = r.Err.Error()
@@ -59,6 +79,8 @@ func (f *csvFormatter) Format(w io.Writer, report Report) error {
 			strconv.FormatBool(r.Truncated),
 			strconv.FormatBool(r.Binary),
 			strconv.FormatBool(r.NotRegular),
+			strings.Join(inheritedLicenses, "; "),
+			strings.Join(inheritedFrom, "; "),
 			err,
 		}
 		if err := cw.Write(row); err != nil {

@@ -25,7 +25,7 @@ const wantSummaryEmpty = `Licence  Files
 // TestSummaryFormat checks the summary format against the exact output the
 // shared sample results must produce.
 func TestSummaryFormat(t *testing.T) {
-	f, err := NewFormatter("summary")
+	f, err := NewFormatter("summary", FormatOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,7 +41,7 @@ func TestSummaryFormat(t *testing.T) {
 // TestSummaryFormatEmpty checks the summary format for an empty report, the
 // empty directory case.
 func TestSummaryFormatEmpty(t *testing.T) {
-	f, err := NewFormatter("summary")
+	f, err := NewFormatter("summary", FormatOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +56,7 @@ func TestSummaryFormatEmpty(t *testing.T) {
 
 // TestSummaryFormatWriteError checks a failing writer is reported.
 func TestSummaryFormatWriteError(t *testing.T) {
-	f, err := NewFormatter("summary")
+	f, err := NewFormatter("summary", FormatOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -14,7 +14,7 @@ import (
 // v1 users.
 type summaryFormatter struct{}
 
-func newSummaryFormatter() Formatter {
+func newSummaryFormatter(_ FormatOptions) Formatter {
 	return &summaryFormatter{}
 }
 

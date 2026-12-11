@@ -14,6 +14,7 @@ const wantJsonSample = `[
     "path": "COPYING",
     "license_file": true,
     "matches": [],
+    "inherited": [],
     "truncated": false,
     "binary": false,
     "not_regular": false,
@@ -31,6 +32,7 @@ const wantJsonSample = `[
         "method": "SPDX"
       }
     ],
+    "inherited": [],
     "truncated": false,
     "binary": false,
     "not_regular": false,
@@ -40,6 +42,7 @@ const wantJsonSample = `[
     "path": "bin.dat",
     "license_file": false,
     "matches": [],
+    "inherited": [],
     "truncated": false,
     "binary": true,
     "not_regular": false,
@@ -57,6 +60,7 @@ const wantJsonSample = `[
         "method": "SPDX"
       }
     ],
+    "inherited": [],
     "truncated": true,
     "binary": false,
     "not_regular": false,
@@ -66,6 +70,52 @@ const wantJsonSample = `[
     "path": "cutlong.txt",
     "license_file": false,
     "matches": [],
+    "inherited": [
+      {
+        "path": "gpl.txt",
+        "matches": [
+          {
+            "license_ids": [
+              "GPL-3.0",
+              "GPL-3.0-or-later"
+            ],
+            "score": 100,
+            "method": "Keyword"
+          }
+        ]
+      },
+      {
+        "path": "multi.txt",
+        "matches": [
+          {
+            "license_ids": [
+              "MIT"
+            ],
+            "score": 96.7,
+            "method": "Keyword"
+          },
+          {
+            "license_ids": [
+              "JSON"
+            ],
+            "score": 94.3513,
+            "method": "Vector"
+          }
+        ]
+      },
+      {
+        "path": "weird\nname.go",
+        "matches": [
+          {
+            "license_ids": [
+              "MIT"
+            ],
+            "score": 80,
+            "method": "Blended"
+          }
+        ]
+      }
+    ],
     "truncated": true,
     "binary": false,
     "not_regular": false,
@@ -84,6 +134,7 @@ const wantJsonSample = `[
         "method": "Keyword"
       }
     ],
+    "inherited": [],
     "truncated": false,
     "binary": false,
     "not_regular": false,
@@ -108,6 +159,7 @@ const wantJsonSample = `[
         "method": "Vector"
       }
     ],
+    "inherited": [],
     "truncated": false,
     "binary": false,
     "not_regular": false,
@@ -117,6 +169,7 @@ const wantJsonSample = `[
     "path": "pipe",
     "license_file": false,
     "matches": [],
+    "inherited": [],
     "truncated": false,
     "binary": false,
     "not_regular": true,
@@ -126,6 +179,52 @@ const wantJsonSample = `[
     "path": "plain.txt",
     "license_file": false,
     "matches": [],
+    "inherited": [
+      {
+        "path": "gpl.txt",
+        "matches": [
+          {
+            "license_ids": [
+              "GPL-3.0",
+              "GPL-3.0-or-later"
+            ],
+            "score": 100,
+            "method": "Keyword"
+          }
+        ]
+      },
+      {
+        "path": "multi.txt",
+        "matches": [
+          {
+            "license_ids": [
+              "MIT"
+            ],
+            "score": 96.7,
+            "method": "Keyword"
+          },
+          {
+            "license_ids": [
+              "JSON"
+            ],
+            "score": 94.3513,
+            "method": "Vector"
+          }
+        ]
+      },
+      {
+        "path": "weird\nname.go",
+        "matches": [
+          {
+            "license_ids": [
+              "MIT"
+            ],
+            "score": 80,
+            "method": "Blended"
+          }
+        ]
+      }
+    ],
     "truncated": false,
     "binary": false,
     "not_regular": false,
@@ -141,6 +240,7 @@ const wantJsonSample = `[
         "method": "Blended"
       }
     ],
+    "inherited": [],
     "truncated": false,
     "binary": false,
     "not_regular": false,
@@ -158,6 +258,7 @@ const wantJsonSample = `[
         "method": "SPDX"
       }
     ],
+    "inherited": [],
     "truncated": false,
     "binary": false,
     "not_regular": false,
@@ -167,6 +268,7 @@ const wantJsonSample = `[
     "path": "unreadable.go",
     "license_file": false,
     "matches": [],
+    "inherited": [],
     "truncated": false,
     "binary": false,
     "not_regular": false,
@@ -184,6 +286,7 @@ const wantJsonSample = `[
         "method": "Blended"
       }
     ],
+    "inherited": [],
     "truncated": false,
     "binary": false,
     "not_regular": false,
@@ -198,7 +301,7 @@ const wantJsonEmpty = `[]
 // TestJsonFormat checks the json format against the exact output the
 // shared sample results must produce.
 func TestJsonFormat(t *testing.T) {
-	f, err := NewFormatter("json")
+	f, err := NewFormatter("json", FormatOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -214,7 +317,7 @@ func TestJsonFormat(t *testing.T) {
 // TestJsonFormatEmpty checks the json format for an empty report, the
 // empty directory case.
 func TestJsonFormatEmpty(t *testing.T) {
-	f, err := NewFormatter("json")
+	f, err := NewFormatter("json", FormatOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -229,7 +332,7 @@ func TestJsonFormatEmpty(t *testing.T) {
 
 // TestJsonFormatWriteError checks a failing writer is reported.
 func TestJsonFormatWriteError(t *testing.T) {
-	f, err := NewFormatter("json")
+	f, err := NewFormatter("json", FormatOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -243,7 +346,7 @@ func TestJsonFormatWriteError(t *testing.T) {
 // the shared sample: every promised key present in every entry, the
 // values of a few entries, and no null anywhere: empty lists are [].
 func TestJSONFormatReadBack(t *testing.T) {
-	f, err := NewFormatter("json")
+	f, err := NewFormatter("json", FormatOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -269,7 +372,7 @@ func TestJSONFormatReadBack(t *testing.T) {
 		byPath[path] = file
 	}
 
-	keys := []string{"path", "license_file", "matches", "truncated", "binary", "not_regular", "error"}
+	keys := []string{"path", "license_file", "matches", "inherited", "truncated", "binary", "not_regular", "error"}
 	for path, file := range byPath {
 		for _, key := range keys {
 			if _, ok := file[key]; !ok {
@@ -312,5 +415,111 @@ func TestJSONFormatReadBack(t *testing.T) {
 
 	if e := byPath["unreadable.go"]["error"]; e != "permission denied" {
 		t.Errorf("unreadable.go error = %v, want the read error", e)
+	}
+}
+
+// TestJsonFormatInherited checks the "inherited" key of the JSON
+// format: one entry per licence file the file inherits from, always
+// present and [] when there is none, and the same bytes with or without
+// the Inherit option.
+func TestJsonFormatInherited(t *testing.T) {
+	results := []FileResult{
+		inheritLicence("LICENSE", "MIT"),
+		inheritPlain("a.go"),
+		inheritPlain("plain.txt"),
+	}
+	report := NewReport(results)
+
+	var buf bytes.Buffer
+	f, err := NewFormatter("json", FormatOptions{Inherit: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Format(&buf, report); err != nil {
+		t.Fatal(err)
+	}
+	withOption := buf.String()
+
+	buf.Reset()
+	f, err = NewFormatter("json", FormatOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Format(&buf, report); err != nil {
+		t.Fatal(err)
+	}
+	if buf.String() != withOption {
+		t.Errorf("json differs with and without the Inherit option:\n%q\n%q", withOption, buf.String())
+	}
+
+	want := `[
+  {
+    "path": "LICENSE",
+    "license_file": true,
+    "matches": [
+      {
+        "license_ids": [
+          "MIT"
+        ],
+        "score": 96.7,
+        "method": "Keyword"
+      }
+    ],
+    "inherited": [],
+    "truncated": false,
+    "binary": false,
+    "not_regular": false,
+    "error": ""
+  },
+  {
+    "path": "a.go",
+    "license_file": false,
+    "matches": [],
+    "inherited": [
+      {
+        "path": "LICENSE",
+        "matches": [
+          {
+            "license_ids": [
+              "MIT"
+            ],
+            "score": 96.7,
+            "method": "Keyword"
+          }
+        ]
+      }
+    ],
+    "truncated": false,
+    "binary": false,
+    "not_regular": false,
+    "error": ""
+  },
+  {
+    "path": "plain.txt",
+    "license_file": false,
+    "matches": [],
+    "inherited": [
+      {
+        "path": "LICENSE",
+        "matches": [
+          {
+            "license_ids": [
+              "MIT"
+            ],
+            "score": 96.7,
+            "method": "Keyword"
+          }
+        ]
+      }
+    ],
+    "truncated": false,
+    "binary": false,
+    "not_regular": false,
+    "error": ""
+  }
+]
+`
+	if withOption != want {
+		t.Errorf("json format =\n%s\nwant\n%s", withOption, want)
 	}
 }

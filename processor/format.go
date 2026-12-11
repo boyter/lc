@@ -28,21 +28,33 @@ type Report struct {
 	Results []FileResult
 }
 
-// NewReport returns a Report over results, copying the slice and sorting
-// it by Path. The caller's slice is left untouched.
+// NewReport returns a Report over results, copying the slice, sorting it
+// by Path and working out, on the copy, which licences each file
+// inherits from the licence files around it. The caller's slice is left
+// untouched.
 func NewReport(results []FileResult) Report {
 	copied := slices.Clone(results)
 	slices.SortFunc(copied, func(a, b FileResult) int {
 		return strings.Compare(a.Path, b.Path)
 	})
+	computeInherited(copied)
 	return Report{Results: copied}
+}
+
+// FormatOptions holds the options a Formatter is built with. The JSON
+// and CSV formats always carry the inherited licences; only the tabular
+// format changes.
+type FormatOptions struct {
+	// Inherit shows the licence each file inherits from its folder as
+	// an extra column in the table.
+	Inherit bool
 }
 
 // formatList is the one place that lists the output formats, in the order
 // they are offered. Adding a format means a new file and one line here.
 var formatList = []struct {
 	name string
-	open func() Formatter
+	open func(FormatOptions) Formatter
 }{
 	{"tabular", newTabularFormatter},
 	{"json", newJSONFormatter},
@@ -60,12 +72,13 @@ func FormatNames() []string {
 	return names
 }
 
-// NewFormatter returns a Formatter for the named format, ignoring letter
-// case. It returns an error naming the valid formats when name is unknown.
-func NewFormatter(name string) (Formatter, error) {
+// NewFormatter returns a Formatter for the named format with the given
+// options, ignoring letter case. It returns an error naming the valid
+// formats when name is unknown.
+func NewFormatter(name string, options FormatOptions) (Formatter, error) {
 	for _, f := range formatList {
 		if strings.EqualFold(f.name, name) {
-			return f.open(), nil
+			return f.open(options), nil
 		}
 	}
 	return nil, fmt.Errorf("unknown format %q, valid formats: %s", name, strings.Join(FormatNames(), ", "))

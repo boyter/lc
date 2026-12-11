@@ -10,30 +10,32 @@ import (
 	"testing"
 )
 
-const wantCsvSample = `path,licenses,confidence,license_file,truncated,binary,not_regular,error
-COPYING,,,true,false,false,false,
-"a,b.txt",Apache-2.0,100.0,false,false,false,false,
-bin.dat,,,false,false,true,false,
-cut.go,MIT,100.0,false,true,false,false,
-cutlong.txt,,,false,true,false,false,
-gpl.txt,GPL-3.0|GPL-3.0-or-later,100.0,true,false,false,false,
-multi.txt,MIT; JSON,96.7; 94.4,true,false,false,false,
-pipe,,,false,false,false,true,
-plain.txt,,,false,false,false,false,
-"quote""x.txt",Unknown,93.5,false,false,false,false,
-spdx.go,MIT,100.0,false,false,false,false,
-unreadable.go,,,false,false,false,false,permission denied
+const wantCsvSample = `path,licenses,confidence,license_file,truncated,binary,not_regular,inherited_licenses,inherited_from,error
+COPYING,,,true,false,false,false,,,
+"a,b.txt",Apache-2.0,100.0,false,false,false,false,,,
+bin.dat,,,false,false,true,false,,,
+cut.go,MIT,100.0,false,true,false,false,,,
+cutlong.txt,,,false,true,false,false,GPL-3.0|GPL-3.0-or-later; MIT; JSON; MIT,"gpl.txt; multi.txt; multi.txt; weird
+name.go",
+gpl.txt,GPL-3.0|GPL-3.0-or-later,100.0,true,false,false,false,,,
+multi.txt,MIT; JSON,96.7; 94.4,true,false,false,false,,,
+pipe,,,false,false,false,true,,,
+plain.txt,,,false,false,false,false,GPL-3.0|GPL-3.0-or-later; MIT; JSON; MIT,"gpl.txt; multi.txt; multi.txt; weird
+name.go",
+"quote""x.txt",Unknown,93.5,false,false,false,false,,,
+spdx.go,MIT,100.0,false,false,false,false,,,
+unreadable.go,,,false,false,false,false,,,permission denied
 "weird
-name.go",MIT,80.0,true,false,false,false,
+name.go",MIT,80.0,true,false,false,false,,,
 `
 
-const wantCsvEmpty = `path,licenses,confidence,license_file,truncated,binary,not_regular,error
+const wantCsvEmpty = `path,licenses,confidence,license_file,truncated,binary,not_regular,inherited_licenses,inherited_from,error
 `
 
 // TestCsvFormat checks the csv format against the exact output the
 // shared sample results must produce.
 func TestCsvFormat(t *testing.T) {
-	f, err := NewFormatter("csv")
+	f, err := NewFormatter("csv", FormatOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +51,7 @@ func TestCsvFormat(t *testing.T) {
 // TestCsvFormatEmpty checks the csv format for an empty report, the
 // empty directory case.
 func TestCsvFormatEmpty(t *testing.T) {
-	f, err := NewFormatter("csv")
+	f, err := NewFormatter("csv", FormatOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +66,7 @@ func TestCsvFormatEmpty(t *testing.T) {
 
 // TestCsvFormatWriteError checks a failing writer is reported.
 func TestCsvFormatWriteError(t *testing.T) {
-	f, err := NewFormatter("csv")
+	f, err := NewFormatter("csv", FormatOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +81,7 @@ func TestCsvFormatWriteError(t *testing.T) {
 // particular that file names with a comma, a quote and a newline survive
 // the round trip.
 func TestCSVFormatReadBack(t *testing.T) {
-	f, err := NewFormatter("csv")
+	f, err := NewFormatter("csv", FormatOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,22 +96,78 @@ func TestCSVFormatReadBack(t *testing.T) {
 	}
 
 	want := [][]string{
-		{"path", "licenses", "confidence", "license_file", "truncated", "binary", "not_regular", "error"},
-		{"COPYING", "", "", "true", "false", "false", "false", ""},
-		{"a,b.txt", "Apache-2.0", "100.0", "false", "false", "false", "false", ""},
-		{"bin.dat", "", "", "false", "false", "true", "false", ""},
-		{"cut.go", "MIT", "100.0", "false", "true", "false", "false", ""},
-		{"cutlong.txt", "", "", "false", "true", "false", "false", ""},
-		{"gpl.txt", "GPL-3.0|GPL-3.0-or-later", "100.0", "true", "false", "false", "false", ""},
-		{"multi.txt", "MIT; JSON", "96.7; 94.4", "true", "false", "false", "false", ""},
-		{"pipe", "", "", "false", "false", "false", "true", ""},
-		{"plain.txt", "", "", "false", "false", "false", "false", ""},
-		{`quote"x.txt`, "Unknown", "93.5", "false", "false", "false", "false", ""},
-		{"spdx.go", "MIT", "100.0", "false", "false", "false", "false", ""},
-		{"unreadable.go", "", "", "false", "false", "false", "false", "permission denied"},
-		{"weird\nname.go", "MIT", "80.0", "true", "false", "false", "false", ""},
+		{"path", "licenses", "confidence", "license_file", "truncated", "binary", "not_regular", "inherited_licenses", "inherited_from", "error"},
+		{"COPYING", "", "", "true", "false", "false", "false", "", "", ""},
+		{"a,b.txt", "Apache-2.0", "100.0", "false", "false", "false", "false", "", "", ""},
+		{"bin.dat", "", "", "false", "false", "true", "false", "", "", ""},
+		{"cut.go", "MIT", "100.0", "false", "true", "false", "false", "", "", ""},
+		{"cutlong.txt", "", "", "false", "true", "false", "false", "GPL-3.0|GPL-3.0-or-later; MIT; JSON; MIT", "gpl.txt; multi.txt; multi.txt; weird\nname.go", ""},
+		{"gpl.txt", "GPL-3.0|GPL-3.0-or-later", "100.0", "true", "false", "false", "false", "", "", ""},
+		{"multi.txt", "MIT; JSON", "96.7; 94.4", "true", "false", "false", "false", "", "", ""},
+		{"pipe", "", "", "false", "false", "false", "true", "", "", ""},
+		{"plain.txt", "", "", "false", "false", "false", "false", "GPL-3.0|GPL-3.0-or-later; MIT; JSON; MIT", "gpl.txt; multi.txt; multi.txt; weird\nname.go", ""},
+		{`quote"x.txt`, "Unknown", "93.5", "false", "false", "false", "false", "", "", ""},
+		{"spdx.go", "MIT", "100.0", "false", "false", "false", "false", "", "", ""},
+		{"unreadable.go", "", "", "false", "false", "false", "false", "", "", "permission denied"},
+		{"weird\nname.go", "MIT", "80.0", "true", "false", "false", "false", "", "", ""},
 	}
 	if !slices.EqualFunc(rows, want, func(a, b []string) bool { return slices.Equal(a, b) }) {
 		t.Errorf("CSV read back as\n%q\nwant\n%q", rows, want)
+	}
+}
+
+// TestCsvFormatInherited checks the two inherited columns of the CSV
+// format: the licences and the licence files they come from, joined
+// with "; " like the licenses column.
+func TestCsvFormatInherited(t *testing.T) {
+	results := []FileResult{
+		inheritLicence("LICENSE", "MIT"),
+		inheritLicence("LICENSE-APACHE", "Apache-2.0", "Apache-2.0"), // two ids, joined with "|"
+		inheritPlain("a.go"),
+	}
+	f, err := NewFormatter("csv", FormatOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	if err := f.Format(&buf, NewReport(results)); err != nil {
+		t.Fatal(err)
+	}
+	// Sorted by path in plain byte order: "LICENSE" and "LICENSE-APACHE"
+	// before "a.go".
+	want := "path,licenses,confidence,license_file,truncated,binary,not_regular,inherited_licenses,inherited_from,error\n" +
+		"LICENSE,MIT,96.7,true,false,false,false,,,\n" +
+		"LICENSE-APACHE,Apache-2.0|Apache-2.0,96.7,true,false,false,false,,,\n" +
+		"a.go,,,false,false,false,false,MIT; Apache-2.0|Apache-2.0,LICENSE; LICENSE-APACHE,\n"
+	if buf.String() != want {
+		t.Errorf("csv format =\n%q\nwant\n%q", buf.String(), want)
+	}
+}
+
+// TestCsvFormatInheritedAllMatches checks that every match of an
+// inherited licence file gets its own entry in inherited_licenses and
+// its path repeated in inherited_from, so both columns have the same
+// number of entries.
+func TestCsvFormatInheritedAllMatches(t *testing.T) {
+	results := []FileResult{
+		{Path: "LICENSE", Detection: Detection{LicenceFile: true, Matches: []Match{
+			{LicenseIDs: []string{"MIT"}, Score: 96.7, Method: MatchTypeKeyword},
+			{LicenseIDs: []string{"JSON"}, Score: 94.4, Method: MatchTypeVector},
+		}}},
+		inheritPlain("a.go"),
+	}
+	f, err := NewFormatter("csv", FormatOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	if err := f.Format(&buf, NewReport(results)); err != nil {
+		t.Fatal(err)
+	}
+	want := "path,licenses,confidence,license_file,truncated,binary,not_regular,inherited_licenses,inherited_from,error\n" +
+		"LICENSE,MIT; JSON,96.7; 94.4,true,false,false,false,,,\n" +
+		"a.go,,,false,false,false,false,MIT; JSON,LICENSE; LICENSE,\n"
+	if buf.String() != want {
+		t.Errorf("csv format =\n%q\nwant\n%q", buf.String(), want)
 	}
 }

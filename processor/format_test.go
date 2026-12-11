@@ -55,17 +55,19 @@ func emptyReport() Report {
 	return NewReport(nil)
 }
 
-// TestNewFormatter checks every name is accepted in any case and a bad
-// name is rejected with the list of valid formats.
+// TestNewFormatter checks every name is accepted in any case and with
+// any options, and a bad name is rejected with the list of valid formats.
 func TestNewFormatter(t *testing.T) {
-	for _, name := range FormatNames() {
-		for _, variant := range []string{name, strings.ToUpper(name), strings.ToTitle(name)} {
-			if _, err := NewFormatter(variant); err != nil {
-				t.Errorf("NewFormatter(%q): %v", variant, err)
+	for _, options := range []FormatOptions{{}, {Inherit: true}} {
+		for _, name := range FormatNames() {
+			for _, variant := range []string{name, strings.ToUpper(name), strings.ToTitle(name)} {
+				if _, err := NewFormatter(variant, options); err != nil {
+					t.Errorf("NewFormatter(%q, %v): %v", variant, options, err)
+				}
 			}
 		}
 	}
-	_, err := NewFormatter("nonsense")
+	_, err := NewFormatter("nonsense", FormatOptions{})
 	want := `unknown format "nonsense", valid formats: tabular, json, csv, summary`
 	if err == nil || err.Error() != want {
 		t.Errorf("NewFormatter error = %v, want %q", err, want)
