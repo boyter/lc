@@ -11,18 +11,7 @@ import (
 var Version = "2.0.0 alpha"
 
 // Set by user as command line arguments
-var PossibleLicenceFiles = ""
-var DirFilePaths []string
-var PathBlacklist = ""
-
-var FileOutput = ""
-var ExtentionBlacklist = ""
 var MaxSize = 50_000
-var DocumentName = ""
-var PackageName = ""
-var DocumentNamespace = ""
-var Debug = false
-var Trace = false
 
 var IncludeBinaryFiles = false
 var IgnoreIgnoreFile = false
@@ -33,7 +22,6 @@ var Format = ""
 
 type Process struct {
 	Directory string // What directory are we searching
-	FindRoot  bool
 }
 
 func NewProcess(directory string) Process {

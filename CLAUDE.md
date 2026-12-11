@@ -32,7 +32,6 @@ This builds `assets/database/`, produces `database_keywords.json`, then `go gene
 **`processor/` package** (active v2 code):
 - `processor.go` — Orchestrator: walks files via `gocodewalker`, reads content (max 100KB), routes through detection pipeline
 - `detector_spdx.go` — Parses `SPDX-License-Identifier:` headers from source files (100% confidence)
-- `detector_license.go` — Detects licenses in dedicated license files (LICENSE, COPYING, etc.) using filename regex matching
 - `guesser.go` — `LicenceGuesser` interface and framework; two instances: common licenses (fast path) and full database
 - `guesser_keyword.go` — Keyword-based license detection using Aho-Corasick
 - `guesser_vectorspace.go` — TF-IDF vector space similarity matching

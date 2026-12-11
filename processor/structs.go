@@ -16,8 +16,9 @@ type License struct {
 	MatchType       string            // indicates how this license match was made
 }
 
-// IdentifiedLicense
-type IdentifiedLicense struct {
-	LicenseId       string  `json:"licenseId"`
-	ScorePercentage float64 `json:"scorePercentage"` // this is used so we don't have a new struct
+// Represents a record of the JSON database, used by the database builder
+type LicenseData struct {
+	LicenseTexts []string `json:"licenseTexts"` // examples of text that we have for these licences
+	LicenseIds   []string `json:"licenseIds"`   // SPDX ids where licences are considered identical
+	Keywords     []string `json:"keywords"`     // keywords that are unique and can be used to identify this group of licences
 }
