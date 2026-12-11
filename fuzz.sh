@@ -20,6 +20,7 @@ TARGETS=(
 	FuzzLcCleanText
 	FuzzSpdxDetect
 	FuzzSpdxDetectBuiltLine
+	FuzzSpdxExpression
 	FuzzIsLicenceFile
 	FuzzIsBinary
 	FuzzJaccardSimilarity

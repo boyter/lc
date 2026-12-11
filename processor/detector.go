@@ -22,6 +22,10 @@ type Detection struct {
 	LicenceFile bool
 	// Matches holds what was found, empty when nothing matched.
 	Matches []Match
+	// Expressions holds the parsed SPDX-License-Identifier expressions
+	// found in the file, one per line, in order. Only files checked for
+	// SPDX lines get any.
+	Expressions []Expression
 }
 
 // Detector runs licence detection on file contents. One Detector loads the
@@ -53,15 +57,26 @@ func (d *Detector) Detect(filename string, content []byte) Detection {
 
 	if !licenceFile {
 		// not a licence file, so look for SPDX markers only
+		expressions := (&SpdxDetector{}).SpdxDetect(string(content))
 		var matches []Match
-		for _, id := range (&SpdxDetector{}).SpdxDetect(string(content)) {
-			matches = append(matches, Match{
-				LicenseIDs: []string{id},
-				Score:      100,
-				Method:     MatchTypeSpdx,
-			})
+		seen := map[string]bool{}
+		for _, expr := range expressions {
+			// One match per known licence id across all the
+			// expressions, once each, in order. Unknown ids are
+			// shown in Expressions only.
+			for _, id := range expr.Licenses {
+				if !id.Known || seen[id.ID] {
+					continue
+				}
+				seen[id.ID] = true
+				matches = append(matches, Match{
+					LicenseIDs: []string{id.ID},
+					Score:      100,
+					Method:     MatchTypeSpdx,
+				})
+			}
 		}
-		return Detection{Matches: matches}
+		return Detection{Matches: matches, Expressions: expressions}
 	}
 
 	// Guess against the common database first, and only use the full one

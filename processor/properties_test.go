@@ -23,23 +23,25 @@ func TestSpdxDetectKnownIdsNoDuplicates(t *testing.T) {
 }
 
 // TestSpdxDetectEveryKnownId loops over every id in spdxLicenseIds and
-// checks each one is found on a well-formed SPDX line. It deliberately
-// does not test the known bug where an empty SPDX line takes its id from
-// the next line; that is fixed later.
+// checks each one is found, in SPDX's spelling, on a well-formed SPDX
+// line.
 func TestSpdxDetectEveryKnownId(t *testing.T) {
 	detector := &SpdxDetector{}
 	for _, id := range spdxLicenseIds {
 		results := detector.SpdxDetect("SPDX-License-Identifier: " + id + "\n")
-		found := false
-		for _, got := range results {
-			if got == id {
-				found = true
-				break
-			}
+		if len(results) != 1 || len(results[0].Licenses) != 1 || results[0].Licenses[0].ID != id {
+			t.Fatalf("id %q on a well-formed SPDX line was not found, got %+v", id, results)
 		}
-		if !found {
-			t.Fatalf("id %q on a well-formed SPDX line was not found, got %v", id, results)
-		}
+	}
+}
+
+// TestSpdxExpressionProperties runs the parser properties over the fixed
+// example inputs: parsing never panics (a failure would be here) and the
+// normalised text is stable under parsing again.
+func TestSpdxExpressionProperties(t *testing.T) {
+	inputs := append(spdxTextInput(), spdxExpressionSeeds()...)
+	for _, in := range inputs {
+		checkSpdxExpressionProperties(t, in)
 	}
 }
 

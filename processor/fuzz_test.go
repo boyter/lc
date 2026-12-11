@@ -51,12 +51,6 @@ func FuzzSpdxDetectBuiltLine(f *testing.F) {
 	f.Add("\x80\x81\xff invalid utf8 before the marker\n")
 	f.Add(string([]byte{0, 1}))
 	f.Add(strings.Repeat("x", 3000))
-	// A prefix that ends exactly on the marker. SpdxDetect has a known bug
-	// (covered by plan 2.3): the \s+ after the marker also matches line
-	// breaks, so an empty marker takes its id from the NEXT line. The target
-	// appends "x\n" so the marker inside the prefix can never swallow the
-	// well-formed line below it. This guard should go when the bug is fixed.
-	f.Add("SPDX-License-Identifier:")
 
 	detector := &SpdxDetector{}
 
@@ -74,13 +68,26 @@ func FuzzSpdxDetectBuiltLine(f *testing.F) {
 		content := prefix + "x\nSPDX-License-Identifier: " + id + "\n"
 		results := detector.SpdxDetect(content)
 
-		for _, got := range results {
-			if got == id {
-				return
+		for _, expr := range results {
+			for _, got := range expr.Licenses {
+				if got.ID == id {
+					return
+				}
 			}
 		}
 		t.Fatalf("id %q on a well-formed SPDX line was not found (prefix %q), got %v", id, prefix, results)
 	})
+}
+
+// FuzzSpdxExpression fuzzes the expression parser directly: it must
+// never panic, and the normalised text must survive being parsed again
+// (checkSpdxExpressionProperties in testhelpers_test.go).
+func FuzzSpdxExpression(f *testing.F) {
+	for _, in := range spdxExpressionSeeds() {
+		f.Add(in)
+	}
+
+	f.Fuzz(func(t *testing.T, in string) { checkSpdxExpressionProperties(t, in) })
 }
 
 func FuzzIsLicenceFile(f *testing.F) {

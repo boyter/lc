@@ -55,6 +55,15 @@ var knownSpdxIds = sync.OnceValue(func() map[string]bool {
 	return ids
 })
 
+// knownSpdxExceptions is the set of exception ids SpdxDetect may return.
+var knownSpdxExceptions = sync.OnceValue(func() map[string]bool {
+	ids := make(map[string]bool, len(spdxExceptionIds))
+	for _, id := range spdxExceptionIds {
+		ids[id] = true
+	}
+	return ids
+})
+
 // cleanedTextRe is the only thing LcCleanText output may contain: runs of
 // a-z and 0-9 separated by single spaces, nothing at either end.
 var cleanedTextRe = regexp.MustCompile(`^[a-z0-9]+( [a-z0-9]+)*$`)
@@ -112,21 +121,109 @@ func spdxTextInput() []string {
 	}
 }
 
-// checkSpdxResults checks that every id SpdxDetect returned is a known
-// id and that none is repeated.
-func checkSpdxResults(t *testing.T, in string, results []string) {
+// spdxExpressionSeeds are fixed expression texts for the parser's
+// property test and fuzz target.
+func spdxExpressionSeeds() []string {
+	return []string{
+		"",
+		"MIT",
+		"MIT OR Apache-2.0",
+		"MIT AND (Apache-2.0 OR GPL-2.0)",
+		"(MIT OR Apache-2.0)",
+		"GPL-2.0+",
+		"GPL-2.0 WITH Classpath-exception-2.0",
+		"mit with classpath-exception-2.0",
+		"LicenseRef-x",
+		"DocumentRef-foo:LicenseRef-bar",
+		"FOO-Bar OR MIT",
+		"(MIT OR Apache-2.0",
+		"MIT AND )",
+		"MIT unlicense gpl-2.0",
+		"(((((MIT)))))",
+		strings.Repeat("(", 60) + "MIT" + strings.Repeat(")", 60),
+		"MIT OR " + strings.Repeat("A ", 600),
+	}
+}
+
+// checkSpdxResults checks the expressions SpdxDetect returned: each has
+// text, the text survives being parsed again unchanged, no id is
+// repeated inside one expression, and every id claimed known really is
+// known. Unknown ids are allowed: they are reported, marked unknown.
+func checkSpdxResults(t *testing.T, in string, results []Expression) {
 	t.Helper()
 
-	known := knownSpdxIds()
+	knownLicenses := knownSpdxIds()
+	knownExceptions := knownSpdxExceptions()
+	for _, expr := range results {
+		checkSpdxExpression(t, in, expr)
+
+		again := parseSpdxExpression(expr.Text)
+		if again.Text != expr.Text || again.Malformed != expr.Malformed {
+			t.Fatalf("SpdxDetect(%q): parsing the text %q again gave %q (malformed %v, was %v)",
+				in, expr.Text, again.Text, again.Malformed, expr.Malformed)
+		}
+
+		checkSpdxExpressionIDs(t, in, "license", expr.Licenses, knownLicenses)
+		checkSpdxExpressionIDs(t, in, "exception", expr.Exceptions, knownExceptions)
+	}
+}
+
+// checkSpdxExpression checks one parsed expression in isolation.
+func checkSpdxExpression(t *testing.T, in string, expr Expression) {
+	t.Helper()
+
+	if expr.Text == "" {
+		t.Fatalf("SpdxDetect(%q) returned an expression with no text", in)
+	}
+	if !expr.Malformed {
+		// A well-formed expression is normalised: single spaces, ids in
+		// SPDX's spelling, nothing at either end.
+		if expr.Text != collapseSpdxWhitespace(expr.Text) {
+			t.Fatalf("SpdxDetect(%q): text %q is not normalised", in, expr.Text)
+		}
+	}
+}
+
+// checkSpdxExpressionIDs checks one list of ids from an expression: no
+// id is repeated, and every id marked known is in the given set or is a
+// LicenseRef reference.
+func checkSpdxExpressionIDs(t *testing.T, in string, kind string, ids []ExpressionID, known map[string]bool) {
+	t.Helper()
+
 	seen := map[string]bool{}
-	for _, id := range results {
-		if !known[id] {
-			t.Fatalf("SpdxDetect(%q) returned unknown id %q", in, id)
+	for _, id := range ids {
+		if id.ID == "" {
+			t.Fatalf("SpdxDetect(%q) returned an empty %s id", in, kind)
 		}
-		if seen[id] {
-			t.Fatalf("SpdxDetect(%q) returned duplicate id %q", in, id)
+		if id.Known && !known[id.ID] && !isKnownSpdxLicenseRef(id.ID) {
+			t.Fatalf("SpdxDetect(%q) claims unknown %s id %q is known", in, kind, id.ID)
 		}
-		seen[id] = true
+		if seen[id.ID] {
+			t.Fatalf("SpdxDetect(%q) returned duplicate %s id %q", in, kind, id.ID)
+		}
+		seen[id.ID] = true
+	}
+}
+
+// checkSpdxExpressionProperties parses arbitrary text and checks the
+// result is stable: parsing its own text again gives the same text and
+// the same malformed flag. Used by the property tests and the fuzz
+// target for the parser.
+func checkSpdxExpressionProperties(t *testing.T, in string) {
+	t.Helper()
+
+	expr := parseSpdxExpression(in)
+	if expr.Text == "" {
+		return
+	}
+	checkSpdxExpression(t, in, expr)
+	checkSpdxExpressionIDs(t, in, "license", expr.Licenses, knownSpdxIds())
+	checkSpdxExpressionIDs(t, in, "exception", expr.Exceptions, knownSpdxExceptions())
+
+	again := parseSpdxExpression(expr.Text)
+	if again.Text != expr.Text || again.Malformed != expr.Malformed {
+		t.Fatalf("parseSpdxExpression(%q) gave %q (malformed %v, was %v)",
+			in, again.Text, again.Malformed, expr.Malformed)
 	}
 }
 
