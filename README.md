@@ -50,7 +50,7 @@ export PATH=$PATH:$(go env GOPATH)/bin
 then to install
 
 ```
-$ go install
+$ go install github.com/boyter/lc/v2@latest
 ```
 
 

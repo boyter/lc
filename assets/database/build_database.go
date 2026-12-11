@@ -5,7 +5,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/boyter/lc/processor"
+	"github.com/boyter/lc/v2/processor"
 	"os"
 	"path/filepath"
 	"sort"

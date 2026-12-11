@@ -1,4 +1,4 @@
-module github.com/boyter/lc
+module github.com/boyter/lc/v2
 
 go 1.20
 
