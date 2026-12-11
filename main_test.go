@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -108,16 +109,16 @@ func checkResult(t *testing.T, stdout, stderr string, path string) {
 	}
 }
 
-// checkPathLine checks stdout reports the given path on a line of its
-// own, exactly as given: not absolute, no "./" prefix.
+// checkPathLine checks stdout reports the given path as a row of the
+// tabular table, exactly as given: not absolute, no "./" prefix.
 func checkPathLine(t *testing.T, stdout, path string) {
 	t.Helper()
 	for _, line := range strings.Split(stdout, "\n") {
-		if line == path {
+		if fields := strings.Fields(line); len(fields) > 0 && fields[0] == path {
 			return
 		}
 	}
-	t.Errorf("stdout %q has no line exactly %q", stdout, path)
+	t.Errorf("stdout %q has no row for %q", stdout, path)
 }
 
 // TestLCNoArguments checks lc with no arguments scans the working
@@ -245,18 +246,23 @@ func newFlagTree(t *testing.T) string {
 	return root
 }
 
-// reportedPaths returns the paths lc reported in stdout, sorted. The scan
-// runs in parallel, so the results are not printed in a fixed order, and
-// tests compare the sorted list of paths rather than the output itself.
+// reportedPaths returns the paths lc reported in the tabular stdout,
+// sorted. tabwriter aligns with spaces, so a row is whitespace-separated
+// and the path, with no spaces of its own in these trees, is the first
+// field. The scan runs in parallel, but the report is sorted by path,
+// and tests compare the list of paths rather than the output itself.
 func reportedPaths(stdout string) []string {
 	paths := []string{}
 	for _, line := range strings.Split(stdout, "\n") {
-		// Each result is the path on its own line followed by its
-		// indented " Licence: ..." lines.
-		if line == "" || strings.HasPrefix(line, " ") {
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
 			continue
 		}
-		paths = append(paths, line)
+		// The header and the counts line are not rows.
+		if fields[0] == "Path" || strings.Contains(line, " files checked, ") {
+			continue
+		}
+		paths = append(paths, fields[0])
 	}
 	slices.Sort(paths)
 	return paths
@@ -369,7 +375,7 @@ func TestLCFormatFlag(t *testing.T) {
 	if !strings.Contains(stderr, `unknown format "nonsense"`) {
 		t.Errorf("stderr %q does not name the bad format", stderr)
 	}
-	if !strings.Contains(stderr, "valid formats: tabular") {
+	if !strings.Contains(stderr, "valid formats: tabular, json, csv, summary") {
 		t.Errorf("stderr %q does not list the valid formats", stderr)
 	}
 	if stdout != "" {
@@ -456,5 +462,154 @@ func TestLCMaxSizeMissesMarker(t *testing.T) {
 	}
 	if strings.Contains(stdout, "far.txt") || strings.Contains(stdout, "MIT") {
 		t.Errorf("stdout %q reports a marker past the limit", stdout)
+	}
+}
+
+// TestLCJSONEmptyDirectory checks -f json on an empty directory prints
+// exactly "[]", so it can be piped into jq.
+func TestLCJSONEmptyDirectory(t *testing.T) {
+	root := t.TempDir()
+
+	stdout, stderr, code := runLC(t, root, "-f", "json")
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr %q", code, stderr)
+	}
+	if stdout != "[]\n" {
+		t.Errorf("stdout = %q, want \"[]\\n\"", stdout)
+	}
+	if stderr != "" {
+		t.Errorf("stderr = %q, want empty", stderr)
+	}
+}
+
+// TestLCJSONOutputReadBack checks the json output can be read back and
+// describes what was found.
+func TestLCJSONOutputReadBack(t *testing.T) {
+	root := newTestTree(t)
+
+	stdout, stderr, code := runLC(t, root, "-f", "json")
+	if code != 0 || stderr != "" {
+		t.Fatalf("exit code = %d, stderr %q", code, stderr)
+	}
+
+	var files []struct {
+		Path        string `json:"path"`
+		LicenseFile bool   `json:"license_file"`
+		Matches     []struct {
+			LicenseIDs []string `json:"license_ids"`
+			Score      float64  `json:"score"`
+			Method     string   `json:"method"`
+		} `json:"matches"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &files); err != nil {
+		t.Fatalf("stdout is not valid JSON: %v\n%s", err, stdout)
+	}
+
+	byPath := make(map[string]int, len(files))
+	for i, f := range files {
+		byPath[f.Path] = i
+	}
+	i, ok := byPath[filepath.Join("sub", "b.go")]
+	if !ok {
+		t.Fatalf("stdout %q has no entry for sub/b.go", stdout)
+	}
+	got := files[i]
+	if got.LicenseFile || len(got.Matches) != 1 ||
+		len(got.Matches[0].LicenseIDs) != 1 || got.Matches[0].LicenseIDs[0] != "MIT" ||
+		got.Matches[0].Score != 100 || got.Matches[0].Method != "SPDX" {
+		t.Errorf("sub/b.go entry = %+v, want one MIT SPDX match", got)
+	}
+}
+
+// TestLCOutputFileTwiceIdentical checks -o writes the results to a file,
+// that a second run into the same file inside the scanned directory gives
+// identical bytes, and that the output file never lists itself.
+func TestLCOutputFileTwiceIdentical(t *testing.T) {
+	root := newTestTree(t)
+	out := filepath.Join(root, "out.json")
+
+	var first []byte
+	for run := 1; run <= 2; run++ {
+		stdout, stderr, code := runLC(t, root, "-f", "json", "-o", out)
+		if code != 0 || stderr != "" || stdout != "" {
+			t.Fatalf("run %d: exit code = %d, stdout %q, stderr %q", run, code, stdout, stderr)
+		}
+		got, err := os.ReadFile(out)
+		if err != nil {
+			t.Fatalf("run %d: %v", run, err)
+		}
+		if run == 1 {
+			first = got
+			continue
+		}
+		if !bytes.Equal(got, first) {
+			t.Errorf("second run wrote different bytes:\nfirst  %q\nsecond %q", first, got)
+		}
+	}
+	if strings.Contains(string(first), "out.json") {
+		t.Errorf("results list the output file itself: %q", first)
+	}
+}
+
+// TestLCOutputNamingAnArgument checks -o naming a path to check is bad
+// usage: exit 2 and the file is left untouched.
+func TestLCOutputNamingAnArgument(t *testing.T) {
+	root := newTestTree(t)
+	out := filepath.Join(root, "keep.txt")
+	if err := os.WriteFile(out, []byte("old content"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	stdout, stderr, code := runLC(t, root, "-f", "json", "-o", out, out)
+	if code != 2 {
+		t.Errorf("exit code = %d, want 2 for -o naming an argument", code)
+	}
+	if !strings.Contains(stderr, "also a path to check") {
+		t.Errorf("stderr %q does not explain the problem", stderr)
+	}
+	if stdout != "" {
+		t.Errorf("stdout %q is not empty", stdout)
+	}
+	got, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "old content" {
+		t.Errorf("output file was overwritten with %q, want it untouched", got)
+	}
+}
+
+// TestLCOutputMissingFolder checks -o into a folder that does not exist
+// is bad usage: exit 2 before anything is scanned.
+func TestLCOutputMissingFolder(t *testing.T) {
+	root := newTestTree(t)
+	out := filepath.Join(root, "no-such-folder", "out.json")
+
+	stdout, stderr, code := runLC(t, root, "-o", out)
+	if code != 2 {
+		t.Errorf("exit code = %d, want 2 for -o into a missing folder", code)
+	}
+	if !strings.Contains(stderr, "does not exist") {
+		t.Errorf("stderr %q does not explain the problem", stderr)
+	}
+	if stdout != "" {
+		t.Errorf("stdout %q is not empty", stdout)
+	}
+}
+
+// TestLCOutputDirectory checks -o naming a directory is bad usage:
+// exit 2.
+func TestLCOutputDirectory(t *testing.T) {
+	root := newTestTree(t)
+
+	stdout, stderr, code := runLC(t, root, "-o", filepath.Join(root, "sub"))
+	if code != 2 {
+		t.Errorf("exit code = %d, want 2 for -o naming a directory", code)
+	}
+	if !strings.Contains(stderr, "is a directory") {
+		t.Errorf("stderr %q does not explain the problem", stderr)
+	}
+	if stdout != "" {
+		t.Errorf("stdout %q is not empty", stdout)
 	}
 }

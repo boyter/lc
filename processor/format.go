@@ -1,0 +1,175 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package processor
+
+import (
+	"bytes"
+	"fmt"
+	"io"
+	"slices"
+	"strconv"
+	"strings"
+	"text/tabwriter"
+	"unicode/utf8"
+)
+
+// Formatter writes a Report to an io.Writer in one output format.
+// Implementations must return every write error they see, including
+// errors a buffered writer only reports on flush.
+type Formatter interface {
+	// Format writes the whole report to w.
+	Format(w io.Writer, report Report) error
+}
+
+// Report is the set of results of one run, which a Formatter writes.
+type Report struct {
+	// Results holds one entry per file scanned, sorted by Path in plain
+	// byte order so two runs can be compared byte for byte.
+	Results []FileResult
+}
+
+// NewReport returns a Report over results, copying the slice and sorting
+// it by Path. The caller's slice is left untouched.
+func NewReport(results []FileResult) Report {
+	copied := slices.Clone(results)
+	slices.SortFunc(copied, func(a, b FileResult) int {
+		return strings.Compare(a.Path, b.Path)
+	})
+	return Report{Results: copied}
+}
+
+// formatList is the one place that lists the output formats, in the order
+// they are offered. Adding a format means a new file and one line here.
+var formatList = []struct {
+	name string
+	open func() Formatter
+}{
+	{"tabular", newTabularFormatter},
+	{"json", newJSONFormatter},
+	{"csv", newCSVFormatter},
+	{"summary", newSummaryFormatter},
+}
+
+// FormatNames returns the names of the known output formats, in the order
+// they are offered on the command line. The result is a copy.
+func FormatNames() []string {
+	names := make([]string, 0, len(formatList))
+	for _, f := range formatList {
+		names = append(names, f.name)
+	}
+	return names
+}
+
+// NewFormatter returns a Formatter for the named format, ignoring letter
+// case. It returns an error naming the valid formats when name is unknown.
+func NewFormatter(name string) (Formatter, error) {
+	for _, f := range formatList {
+		if strings.EqualFold(f.name, name) {
+			return f.open(), nil
+		}
+	}
+	return nil, fmt.Errorf("unknown format %q, valid formats: %s", name, strings.Join(FormatNames(), ", "))
+}
+
+// writeAligned writes an aligned table to w. build writes tab-separated
+// cells to the tabwriter it is given; the tabwriter may write out before
+// Flush as soon as a line ends a column, so the output is collected in a
+// buffer and written to w in one Write whose error is returned. The
+// trailing padding spaces the tabwriter adds to the last cell of a line
+// are stripped, so a line is only as long as its content.
+func writeAligned(w io.Writer, build func(tw *tabwriter.Writer)) error {
+	var buf bytes.Buffer
+	tw := tabwriter.NewWriter(&buf, 0, 0, 2, ' ', 0)
+	build(tw)
+	// The tabwriter writes into a bytes.Buffer, which cannot fail, so
+	// this Flush only completes the aligned text in buf.
+	_ = tw.Flush()
+	var out strings.Builder
+	lines := strings.Split(buf.String(), "\n")
+	for i, line := range lines {
+		if i > 0 {
+			out.WriteByte('\n')
+		}
+		out.WriteString(strings.TrimRight(line, " "))
+	}
+	_, err := w.Write([]byte(out.String()))
+	return err
+}
+
+// checked reports whether a file could be examined: it was readable, it is
+// a regular file and it was not skipped as binary.
+func checked(r FileResult) bool {
+	return r.Err == nil && !r.Binary && !r.NotRegular
+}
+
+// found reports whether anything was found in the file.
+func found(r FileResult) bool {
+	return len(r.Matches) > 0
+}
+
+// firstLicenseID returns the first id of a match, "Unknown" when there is
+// none, matching what has always been printed.
+func firstLicenseID(x Match) string {
+	if len(x.LicenseIDs) > 0 {
+		return x.LicenseIDs[0]
+	}
+	return "Unknown"
+}
+
+// confidence formats the score of a match for the screen: one decimal
+// place, and exactly "100%" for an SPDX match, as has always been printed.
+func confidence(m Match) string {
+	if m.Method == MatchTypeSpdx {
+		return "100%"
+	}
+	return fmt.Sprintf("%.1f%%", m.Score)
+}
+
+// safePath returns p for printing, quoted with strconv.Quote when it
+// holds anything a terminal could act on or is not valid UTF-8, so a
+// hostile file name cannot send escape codes to the screen.
+func safePath(p string) string {
+	if !utf8.ValidString(p) {
+		return strconv.Quote(p)
+	}
+	for _, r := range p {
+		if !strconv.IsPrint(r) {
+			return strconv.Quote(p)
+		}
+	}
+	return p
+}
+
+// summaryLine returns the last line of the tabular and summary formats:
+// how many files were checked, how many had no licence found and, when
+// any checked file was cut short, how many were.
+func summaryLine(results []FileResult) string {
+	n, m, k := 0, 0, 0
+	for _, r := range results {
+		if !checked(r) {
+			continue
+		}
+		n++
+		if !found(r) {
+			m++
+		}
+		if r.Truncated {
+			k++
+		}
+	}
+	line := fmt.Sprintf("%s checked, %s with no licence found",
+		plural(n, "file", "files"), plural(m, "file", "files"))
+	if k > 0 {
+		line += fmt.Sprintf(", %d cut short", k)
+	}
+	return line
+}
+
+// plural returns "one" or "many" of a noun: plural(1, "file", "files") is
+// "1 file", plural(2, "file", "files") is "2 files".
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return "1 " + one
+	}
+	return fmt.Sprintf("%d %s", n, many)
+}

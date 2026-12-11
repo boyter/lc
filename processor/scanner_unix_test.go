@@ -67,8 +67,8 @@ func TestScanNamedPipeInDirectory(t *testing.T) {
 }
 
 // TestScanPipeNamedLicense prints nothing checks a pipe called LICENSE is
-// marked NotRegular and PrintText writes nothing for it, not even
-// "unable to identify": it was never read.
+// marked NotRegular and the tabular format writes no row for it, not even
+// "unidentified": it was never read.
 func TestScanPipeNamedLicense(t *testing.T) {
 	dir := t.TempDir()
 	pipe := mkfifo(t, dir, "LICENSE")
@@ -82,11 +82,15 @@ func TestScanPipeNamedLicense(t *testing.T) {
 		t.Fatalf("LICENSE pipe = %+v, want NotRegular and no error", r)
 	}
 	var out bytes.Buffer
-	if err := PrintText(&out, r); err != nil {
+	f, err := NewFormatter("tabular")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if out.Len() != 0 {
-		t.Errorf("PrintText wrote %q for a pipe named LICENSE, want nothing", out.String())
+	if err := f.Format(&out, NewReport([]FileResult{r})); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out.String(), "LICENSE") {
+		t.Errorf("tabular wrote %q for a pipe named LICENSE, want no row", out.String())
 	}
 }
 
