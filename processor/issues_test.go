@@ -50,8 +50,7 @@ func TestOldBugReports(t *testing.T) {
 			name: "issue-36-mit-two-copyright-lines", issue: 36,
 			file: "issue-36-mit-two-copyright.txt", filename: "LICENSE",
 			mustReport: []string{"MIT"}, notReported: []string{"JSON"}, only: true,
-			// Reported as MIT 91.6% and also JSON 90.5%: plan 2.5.
-			knownFailure: "2.5",
+			knownFailure: "",
 		},
 		{
 			name: "issue-38-celt-with-copyright", issue: 38,
@@ -104,8 +103,7 @@ func TestOldBugReports(t *testing.T) {
 			name: "mit-single-copyright-control", issue: 0,
 			file: "mit-single-copyright.txt", filename: "LICENSE",
 			mustReport: []string{"MIT"}, notReported: []string{"JSON"}, only: true,
-			// Reported as MIT 91.6% and also JSON 90.5%: plan 2.5.
-			knownFailure: "2.5",
+			knownFailure: "",
 		},
 		{
 			// Control: the real JSON licence, taken from its SPDX
@@ -113,8 +111,7 @@ func TestOldBugReports(t *testing.T) {
 			name: "json-licence-control", issue: 0,
 			file: "json-licence", filename: "LICENSE",
 			mustReport: []string{"JSON"}, only: true,
-			// Reported as JSON 100% and also MIT 94.1%: plan 2.5.
-			knownFailure: "2.5",
+			knownFailure: "",
 		},
 	}
 

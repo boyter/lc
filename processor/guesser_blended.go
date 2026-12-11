@@ -2,6 +2,8 @@
 
 package processor
 
+import "strings"
+
 // GuessLicense tries to guess the licence for this content based on whatever heuristics are set on the
 // guesser itself, note that this is a multi stage approach where it mixes each one together
 func (l *LicenceGuesser) GuessLicense(content []byte) []License {
@@ -33,7 +35,7 @@ func (l *LicenceGuesser) GuessLicense(content []byte) []License {
 		}
 
 		fcommon := l.filterByPercentage(common)
-		return fcommon
+		return dropMITOrJSON(content, fcommon)
 	}
 
 	return nil
@@ -49,4 +51,34 @@ func (l *LicenceGuesser) filterByPercentage(keyWordGuessLicence []License) []Lic
 	}
 
 	return filteredKeywordGuessLicence
+}
+
+// dropMITOrJSON applies the issue #36 fix, brought back from v1. The
+// JSON licence is MIT plus "The Software shall be used for Good, not Evil.",
+// so without this rule every MIT file is also reported as JSON. If the
+// content does not contain the "not evil" sentence it cannot be the JSON
+// licence, so JSON matches are dropped; if it does, MIT is the redundant
+// one and is dropped, but only when some match carries the JSON licence,
+// so a file is never left with no licence at all. Order and scores are
+// otherwise untouched.
+func dropMITOrJSON(content []byte, matches []License) []License {
+	notEvil := strings.Contains(LcCleanText(string(content)), "not evil")
+	hasJSON := false
+	for _, m := range matches {
+		if ContainsString(m.LicenseIds, []string{"JSON"}) {
+			hasJSON = true
+			break
+		}
+	}
+	filtered := make([]License, 0, len(matches))
+	for _, m := range matches {
+		if notEvil && hasJSON && ContainsString(m.LicenseIds, []string{"MIT"}) {
+			continue
+		}
+		if !notEvil && ContainsString(m.LicenseIds, []string{"JSON"}) {
+			continue
+		}
+		filtered = append(filtered, m)
+	}
+	return filtered
 }
