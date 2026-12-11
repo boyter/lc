@@ -25,6 +25,7 @@ func main() {
 			"Ben Boyter <ben@boyter.org>",
 		Version: processor.Version,
 		Run: func(cmd *cobra.Command, args []string) {
+			options.Paths = args
 			scanner, err := processor.NewScanner(options)
 			if err != nil {
 				fmt.Fprintln(os.Stderr, err)

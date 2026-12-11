@@ -4,17 +4,22 @@ package processor
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"io/fs"
 	"os"
+	"path/filepath"
 
 	"github.com/boyter/gocodewalker"
 )
 
-// Options holds everything the scanner was configured with. Directory says
-// what to scan; the rest mirror the command line flags and are not acted on
-// yet.
+// Options holds everything the scanner was configured with. Paths says what
+// to scan; the rest mirror the command line flags and are not acted on yet.
 type Options struct {
-	// Directory is what to scan, "." when empty.
-	Directory string
+	// Paths is what to scan, "." when empty: each entry is a directory or a
+	// single file. A file is always scanned, whatever the ignore, hidden and
+	// extension rules say.
+	Paths []string
 
 	// IncludeBinaryFiles is set by the --binary flag.
 	// Not yet applied: plan 1.3.
@@ -59,9 +64,6 @@ type Scanner struct {
 
 // NewScanner checks the options and loads the licence data once.
 func NewScanner(options Options) (*Scanner, error) {
-	if options.Directory == "" {
-		options.Directory = "."
-	}
 	detector, err := NewDetector()
 	if err != nil {
 		return nil, err
@@ -69,18 +71,87 @@ func NewScanner(options Options) (*Scanner, error) {
 	return &Scanner{Options: options, detector: detector}, nil
 }
 
-// Scan walks the directory, reads each file, detects licences in it and calls
-// emit once per file, including files with no match and files that were
-// skipped as binary or could not be read. emit is never called twice at once
-// and is never called after Scan returns.
+// Scan walks the paths in Options.Paths and detects licences in every file
+// it finds, calling emit once per file. A directory is walked with the
+// usual ignore rules; anything else named (including a symlink to a file,
+// and a file that is ignored, hidden or of an excluded extension) is
+// scanned directly. Each file is emitted at most once, even when it is
+// reached through two paths, such as "lc dir dir/a.go". Paths that could
+// not be examined are collected and returned joined at the end, after
+// everything else has been scanned; the message carries the path as it was
+// given.
 //
 // When ctx is cancelled the walk stops as soon as it can, the file queue is
 // drained so nothing leaks, emit stops being called and ctx.Err() is
-// returned. Otherwise the error from the walk is returned.
+// returned. Otherwise the joined errors, if any, are returned.
 func (s *Scanner) Scan(ctx context.Context, emit func(FileResult)) error {
+	paths := s.Options.Paths
+	if len(paths) == 0 {
+		paths = []string{"."}
+	}
+
+	// seen holds the absolute cleaned path of every file already emitted, so
+	// a file reached twice is reported once. Symlinks are not resolved: two
+	// arguments naming the same file, such as the "lc dir dir/a.go" example
+	// in the Scan documentation above, are still deduplicated, and that is
+	// all it takes.
+	seen := make(map[string]bool)
+	newFile := func(cleaned string) bool {
+		abs, err := filepath.Abs(cleaned)
+		if err != nil {
+			abs = cleaned
+		}
+		if seen[abs] {
+			return false
+		}
+		seen[abs] = true
+		return true
+	}
+
+	var dirs []string
+	var pathErrors []error
+
+	for _, p := range paths {
+		if p == "" {
+			pathErrors = append(pathErrors, errors.New("empty path"))
+			continue
+		}
+		cleaned := filepath.Clean(p)
+		info, err := os.Stat(cleaned)
+		if err != nil {
+			// Report the cause without the path repeated inside it.
+			var pathErr *fs.PathError
+			if errors.As(err, &pathErr) {
+				err = pathErr.Err
+			}
+			pathErrors = append(pathErrors, fmt.Errorf("%s: %w", p, err))
+			continue
+		}
+		if info.IsDir() {
+			// Only directories go to gocodewalker; duplicate files inside a
+			// directory are dropped when they come out of the queue.
+			dirs = append(dirs, cleaned)
+			continue
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if !newFile(cleaned) {
+			continue
+		}
+		emit(s.scanFile(cleaned, filepath.Base(cleaned)))
+	}
+
+	if len(dirs) == 0 {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return errors.Join(pathErrors...)
+	}
+
 	fileListQueue := make(chan *gocodewalker.File, 1000)
 
-	fileWalker := gocodewalker.NewFileWalker(s.Options.Directory, fileListQueue)
+	fileWalker := gocodewalker.NewParallelFileWalker(dirs, fileListQueue)
 	fileWalker.IgnoreGitIgnore = false
 	fileWalker.IgnoreIgnoreFile = false
 
@@ -107,13 +178,17 @@ func (s *Scanner) Scan(ctx context.Context, emit func(FileResult)) error {
 			cancelled = true
 			continue
 		}
+		if !newFile(f.Location) {
+			continue
+		}
 		emit(s.scanFile(f.Location, f.Filename))
 	}
 
 	if cancelled || ctx.Err() != nil {
 		return ctx.Err()
 	}
-	return <-walkErr
+	pathErrors = append(pathErrors, <-walkErr)
+	return errors.Join(pathErrors...)
 }
 
 // scanFile reads one file and detects licences in it.
