@@ -195,11 +195,9 @@ func FuzzIsBinary(f *testing.F) {
 	f.Add([]byte{0x80, 0x81, 0xff, 0xfe})
 	f.Add([]byte(string([]byte{0xff, 0xfe, 0x00, 0x00}) + strings.Repeat("a", 1000)))
 
-	process := &Process{}
-
 	f.Fuzz(func(t *testing.T, in []byte) {
 		want := bytes.IndexByte(in, 0) != -1
-		got := process.isBinary(in)
+		got := isBinary(in)
 		if got != want {
 			t.Fatalf("isBinary(%q) = %v, want %v", in, got, want)
 		}

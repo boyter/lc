@@ -13,7 +13,11 @@ func NewLicenceGuesser(keyword bool, vectorspace bool) LicenceGuesser {
 	l := LicenceGuesser{}
 	l.keyword = keyword
 	l.vectorspace = vectorspace
-	l.LoadDatabase()
+	// Keep the signature without an error for compatibility: the embedded
+	// database is valid, and if it ever fails to load the guesser simply
+	// finds nothing. NewDetector uses loadDatabase directly so it can
+	// report the failure.
+	_ = l.loadDatabase()
 	l.UseFullDatabase = false
 	l.cutoffPercentage = 60
 	return l
@@ -30,12 +34,22 @@ type LicenceGuesser struct {
 
 // LoadDatabase will initialize the database values and should only be called once such as in an init
 func (l *LicenceGuesser) LoadDatabase() {
+	_ = l.loadDatabase()
+}
+
+// loadDatabase loads the embedded database, returning any decoding error
+func (l *LicenceGuesser) loadDatabase() error {
 	if len(l.Database) != 0 {
-		return
+		return nil
 	}
 
-	data, _ := base64.StdEncoding.DecodeString(database_keywords)
-	_ = json.Unmarshal(data, &l.Database)
+	data, err := base64.StdEncoding.DecodeString(database_keywords)
+	if err != nil {
+		return err
+	}
+	if err := json.Unmarshal(data, &l.Database); err != nil {
+		return err
+	}
 
 	// Load smaller faster database for checking most common licenses
 	common := []string{
@@ -105,4 +119,5 @@ func (l *LicenceGuesser) LoadDatabase() {
 			}
 		}
 	}
+	return nil
 }

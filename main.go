@@ -3,9 +3,11 @@
 package main
 
 import (
+	"fmt"
+	"os"
+
 	"github.com/boyter/lc/v2/processor"
 	"github.com/spf13/cobra"
-	"os"
 )
 
 //go:generate go run scripts/include.go
@@ -14,6 +16,8 @@ func main() {
 	//pprof.StartCPUProfile(f)
 	//defer pprof.StopCPUProfile()
 
+	var options processor.Options
+
 	rootCmd := &cobra.Command{
 		Use: "lc [flags] [files or directories]",
 		Long: "Check directory/file for licenses and list what license(s) a file is under.\n" +
@@ -21,47 +25,58 @@ func main() {
 			"Ben Boyter <ben@boyter.org>",
 		Version: processor.Version,
 		Run: func(cmd *cobra.Command, args []string) {
-			// process here
-			process := processor.NewProcess(".")
-			process.StartProcess()
+			scanner, err := processor.NewScanner(options)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
+			err = scanner.Scan(cmd.Context(), func(result processor.FileResult) {
+				if err := processor.PrintText(os.Stdout, result); err != nil {
+					fmt.Fprintln(os.Stderr, err)
+				}
+			})
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
 		},
 	}
 
 	flags := rootCmd.PersistentFlags()
 
 	flags.BoolVar(
-		&processor.IncludeBinaryFiles,
+		&options.IncludeBinaryFiles,
 		"binary",
 		false,
 		"set to disable binary file detection",
 	)
 	flags.BoolVar(
-		&processor.IgnoreIgnoreFile,
+		&options.IgnoreIgnoreFile,
 		"no-ignore",
 		false,
 		"disables .ignore file logic",
 	)
 	flags.BoolVar(
-		&processor.IgnoreGitIgnore,
+		&options.IgnoreGitIgnore,
 		"no-gitignore",
 		false,
 		"disables .gitignore file logic",
 	)
 	flags.BoolVar(
-		&processor.IncludeHidden,
+		&options.IncludeHidden,
 		"hidden",
 		false,
 		"include hidden files",
 	)
 	flags.StringSliceVarP(
-		&processor.AllowListExtensions,
+		&options.AllowListExtensions,
 		"include-ext",
 		"i",
 		[]string{},
 		"limit to file extensions case sensitive [comma separated list: e.g. go,java,js,C,cpp]",
 	)
 	flags.StringVarP(
-		&processor.Format,
+		&options.Format,
 		"format",
 		"f",
 		"tabular",
