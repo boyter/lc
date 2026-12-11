@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -48,7 +49,8 @@ func TestScanEmitsOncePerFile(t *testing.T) {
 	licence := scanFile(t, dir, "LICENSE", []byte(mitLicenceText))
 	noMatch := scanFile(t, dir, "COPYING", []byte("This file is about cheese.\n"))
 	binary := scanFile(t, dir, "bin.dat", []byte("binary\x00data\n// SPDX-License-Identifier: MIT\n"))
-	// The SPDX marker is past byte 100,000, which Scan must not look at.
+	// The SPDX marker is past the default limit of 100,000 bytes, which
+	// Scan must not look at, and the file is cut short at that limit.
 	truncated := scanFile(t, dir, "big.txt",
 		append([]byte(strings.Repeat("x", 100_000)), []byte("// SPDX-License-Identifier: MIT\n")...))
 
@@ -119,8 +121,8 @@ func TestScanEmitsOncePerFile(t *testing.T) {
 	if r := got[binary]; !r.Binary || r.Err != nil || len(r.Matches) != 0 {
 		t.Errorf("bin.dat = %+v, want Binary and nothing else", r)
 	}
-	if r := got[truncated]; r.Binary || r.Err != nil || len(r.Matches) != 0 {
-		t.Errorf("big.txt = %+v, want no matches, the SPDX line is past 100,000 bytes", r)
+	if r := got[truncated]; r.Binary || r.Err != nil || !r.Truncated || len(r.Matches) != 0 {
+		t.Errorf("big.txt = %+v, want Truncated and no matches, the SPDX line is past 100,000 bytes", r)
 	}
 	if unreadable != "" {
 		if r := got[unreadable]; r.Err == nil {
@@ -463,6 +465,182 @@ func TestScanSymlinkArguments(t *testing.T) {
 	}
 }
 
+// scanResults runs Scan and returns every emitted result by path, plus
+// the error.
+func scanResults(t *testing.T, scanner *Scanner) (map[string]FileResult, error) {
+	t.Helper()
+	byPath := map[string]FileResult{}
+	err := scanner.Scan(context.Background(), func(r FileResult) { byPath[r.Path] = r })
+	return byPath, err
+}
+
+// TestScanUnreadableFile checks a file that cannot be read is emitted
+// with an error, the rest of the directory is still scanned, and Scan
+// itself returns no error: the file-level error travels in the result.
+func TestScanUnreadableFile(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("running as root, chmod 0o000 does not make a file unreadable")
+	}
+	dir := t.TempDir()
+	good := scanFile(t, dir, "a.go", []byte("// SPDX-License-Identifier: MIT\n"))
+	bad := scanFile(t, dir, "unreadable.go", []byte("// SPDX-License-Identifier: MIT\n"))
+	if err := os.Chmod(bad, 0o000); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := scanResults(t, newTestScanner(t, dir))
+	if err != nil {
+		t.Errorf("Scan error = %v, want nil: the file error travels in the result", err)
+	}
+	if len(got) != 2 {
+		t.Errorf("emitted %d files, want 2", len(got))
+	}
+	if r := got[good]; r.Err != nil || r.NotRegular || len(r.Matches) != 1 {
+		t.Errorf("a.go = %+v, want one MIT match and no error", r)
+	}
+	if r := got[bad]; r.Err == nil || r.NotRegular || r.Binary || len(r.Matches) != 0 {
+		t.Errorf("unreadable.go = %+v, want a read error and nothing else", r)
+	}
+}
+
+// TestScanUnreadableDirectory checks a directory that cannot be walked is
+// reported exactly once, in the form "path: reason" with the path once,
+// while the siblings are still scanned.
+func TestScanUnreadableDirectory(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("running as root, chmod 0o000 does not make a directory unreadable")
+	}
+	dir := t.TempDir()
+	good := scanFile(t, dir, "a.go", []byte("// SPDX-License-Identifier: MIT\n"))
+	bad := filepath.Join(dir, "locked")
+	if err := os.Mkdir(bad, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	scanFile(t, bad, "b.go", []byte("// SPDX-License-Identifier: MIT\n"))
+	if err := os.Chmod(bad, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	// t.TempDir cannot remove a directory it cannot read, so make it
+	// readable again for the cleanup.
+	t.Cleanup(func() { _ = os.Chmod(bad, 0o755) })
+
+	got, err := scanResults(t, newTestScanner(t, dir))
+	if err == nil {
+		t.Fatal("Scan returned no error for an unreadable directory")
+	}
+	if n := strings.Count(err.Error(), bad); n != 1 {
+		t.Errorf("unreadable directory named %d times in %q, want once", n, err)
+	}
+	if len(got) != 1 || got[good].Err != nil {
+		t.Errorf("results = %+v, want a.go scanned", got)
+	}
+}
+
+// TestScanMaxSize checks MaxSize: a marker just inside the limit is
+// found, one just outside is not, a file exactly at the limit is not
+// Truncated and one byte more is, and 0 means DefaultMaxSize.
+func TestScanMaxSize(t *testing.T) {
+	const maxSize = 100
+	const marker = "// SPDX-License-Identifier: MIT\n"
+	dir := t.TempDir()
+
+	inside := scanFile(t, dir, "inside.txt",
+		append([]byte(strings.Repeat("x", maxSize-len(marker))), []byte(marker)...))
+	outside := scanFile(t, dir, "outside.txt",
+		append([]byte(strings.Repeat("x", maxSize)), []byte(marker)...))
+	exact := scanFile(t, dir, "exact.txt", []byte(strings.Repeat("x", maxSize)))
+	over := scanFile(t, dir, "over.txt", []byte(strings.Repeat("x", maxSize+1)))
+
+	scanner := &Scanner{Options: Options{Paths: []string{dir}, MaxSize: maxSize}, detector: testDetector()}
+	got, err := scanResults(t, scanner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := got[inside]; r.Truncated || len(r.Matches) != 1 || r.Matches[0].LicenseIDs[0] != "MIT" {
+		t.Errorf("inside.txt = %+v, want the marker found and not Truncated", r)
+	}
+	if r := got[outside]; !r.Truncated || len(r.Matches) != 0 {
+		t.Errorf("outside.txt = %+v, want Truncated and no match", r)
+	}
+	if r := got[exact]; r.Truncated {
+		t.Errorf("exact.txt = %+v, want not Truncated at exactly the limit", r)
+	}
+	if r := got[over]; !r.Truncated {
+		t.Errorf("over.txt = %+v, want Truncated one byte over the limit", r)
+	}
+
+	// 0 means DefaultMaxSize.
+	insideDefault := scanFile(t, dir, "inside-default.txt",
+		append([]byte(strings.Repeat("x", int(DefaultMaxSize)-len(marker))), []byte(marker)...))
+	outsideDefault := scanFile(t, dir, "outside-default.txt",
+		append([]byte(strings.Repeat("x", int(DefaultMaxSize))), []byte(marker)...))
+
+	scanner = &Scanner{Options: Options{Paths: []string{dir}}, detector: testDetector()}
+	got, err = scanResults(t, scanner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := got[insideDefault]; r.Truncated || len(r.Matches) != 1 {
+		t.Errorf("inside-default.txt = %+v, want the marker found at the default limit", r)
+	}
+	if r := got[outsideDefault]; !r.Truncated || len(r.Matches) != 0 {
+		t.Errorf("outside-default.txt = %+v, want Truncated past the default limit", r)
+	}
+}
+
+// TestScanSymlinkProblemsWhileWalking checks what is found while walking
+// and cannot be read is marked NotRegular and is not an error: a broken
+// symlink, a symlink loop, and a symlink to a directory, which is not
+// followed. A good file beside them is still scanned.
+func TestScanSymlinkProblemsWhileWalking(t *testing.T) {
+	dir := t.TempDir()
+	good := scanFile(t, dir, "a.go", []byte("// SPDX-License-Identifier: MIT\n"))
+	real := scanFile(t, dir, "real/b.go", []byte("// SPDX-License-Identifier: MIT\n"))
+
+	broken := filepath.Join(dir, "broken")
+	if err := os.Symlink(filepath.Join(dir, "nowhere"), broken); err != nil {
+		t.Skipf("symlinks are not supported here: %v", err)
+	}
+	loop := filepath.Join(dir, "loop")
+	if err := os.Symlink(loop, loop); err != nil {
+		t.Skipf("symlinks are not supported here: %v", err)
+	}
+	dirLink := filepath.Join(dir, "dirlink")
+	if err := os.Symlink(filepath.Join(dir, "real"), dirLink); err != nil {
+		t.Skipf("symlinks are not supported here: %v", err)
+	}
+
+	got, err := scanResults(t, newTestScanner(t, dir))
+	if err != nil {
+		t.Errorf("Scan error = %v, want nil: unreadable symlinks are not errors", err)
+	}
+	for _, p := range []string{broken, loop, dirLink} {
+		if r := got[p]; !r.NotRegular || r.Err != nil {
+			t.Errorf("%s = %+v, want NotRegular and no error", filepath.Base(p), r)
+		}
+	}
+	if r := got[good]; r.NotRegular || r.Err != nil || len(r.Matches) != 1 {
+		t.Errorf("a.go = %+v, want one MIT match", r)
+	}
+	if r := got[real]; r.NotRegular || r.Err != nil || len(r.Matches) != 1 {
+		t.Errorf("real/b.go = %+v, want one MIT match", r)
+	}
+}
+
+// TestScanFileMissingPathIsError calls scanFile directly on a path that
+// does not exist. A vanished plain file is an error, not NotRegular: only
+// symlinks are skipped.
+func TestScanFileMissingPathIsError(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "gone.go")
+	r := newTestScanner(t).scanFile(missing, "gone.go")
+	if !errors.Is(r.Err, fs.ErrNotExist) {
+		t.Errorf("scanFile(%s).Err = %v, want fs.ErrNotExist", missing, r.Err)
+	}
+	if r.NotRegular {
+		t.Errorf("scanFile(%s).NotRegular = true, want false", missing)
+	}
+}
+
 // TestIsBinaryStandalone covers the plain isBinary function.
 func TestIsBinaryStandalone(t *testing.T) {
 	if isBinary([]byte{0}) != true {
@@ -783,5 +961,26 @@ func TestScanNamedFilesIgnoreEveryOption(t *testing.T) {
 		if r.Binary || r.Err != nil || len(r.Matches) != 1 || r.Matches[0].LicenseIDs[0] != "MIT" {
 			t.Errorf("%s = %+v, want one MIT match and neither Binary nor an error", filepath.Base(path), r)
 		}
+	}
+}
+
+// TestScanMaxSizeAtMaxInt64 checks MaxSize of math.MaxInt64 does not
+// overflow when the extra byte is asked for: the licence is still found
+// and the file is not marked Truncated.
+func TestScanMaxSizeAtMaxInt64(t *testing.T) {
+	dir := t.TempDir()
+	licence := scanFile(t, dir, "a.go", []byte("// SPDX-License-Identifier: MIT\n\npackage a\n"))
+
+	scanner := &Scanner{Options: Options{Paths: []string{dir}, MaxSize: math.MaxInt64}, detector: testDetector()}
+	got, err := scanResults(t, scanner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := got[licence]
+	if r.Err != nil || r.Truncated {
+		t.Errorf("LICENSE = %+v, want no error and not Truncated", r)
+	}
+	if len(r.Matches) != 1 || r.Matches[0].LicenseIDs[0] != "MIT" {
+		t.Errorf("LICENSE = %+v, want one MIT match", r)
 	}
 }

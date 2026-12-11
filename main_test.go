@@ -363,8 +363,8 @@ func TestLCFormatFlag(t *testing.T) {
 	checkPaths(t, stdout, "a.go", "other.txt", filepath.Join("sub", "b.go"), filepath.Join("vendor", "d.go"))
 
 	stdout, stderr, code = runLC(t, root, "-f", "nonsense")
-	if code == 0 {
-		t.Errorf("-f nonsense exited 0, want non-zero")
+	if code != 2 {
+		t.Errorf("-f nonsense exited %d, want 2 for bad usage", code)
 	}
 	if !strings.Contains(stderr, `unknown format "nonsense"`) {
 		t.Errorf("stderr %q does not name the bad format", stderr)
@@ -374,5 +374,87 @@ func TestLCFormatFlag(t *testing.T) {
 	}
 	if stdout != "" {
 		t.Errorf("stdout %q is not empty, a bad format should fail before any output", stdout)
+	}
+}
+
+// TestLCUnreadableFile checks a file that cannot be read makes the exit
+// code 1, is named exactly once on stderr, and the rest is still
+// reported on stdout.
+func TestLCUnreadableFile(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("running as root, chmod 0o000 does not make a file unreadable")
+	}
+	root := newTestTree(t)
+	bad := filepath.Join(root, "unreadable.go")
+	if err := os.WriteFile(bad, []byte("// SPDX-License-Identifier: MIT\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(bad, 0o000); err != nil {
+		t.Fatal(err)
+	}
+
+	stdout, stderr, code := runLC(t, root, root)
+	if code != 1 {
+		t.Errorf("exit code = %d, want 1 (stderr %q)", code, stderr)
+	}
+	if n := strings.Count(stderr, bad); n != 1 {
+		t.Errorf("unreadable file named %d times on stderr %q, want once", n, stderr)
+	}
+	checkPaths(t, stdout, filepath.Join(root, "a.go"), filepath.Join(root, "sub", "b.go"))
+	if strings.Contains(stdout, "unreadable.go") {
+		t.Errorf("stdout %q reports the unreadable file", stdout)
+	}
+}
+
+// TestLCUnknownFlag checks an unknown flag is bad usage: exit 2 with
+// cobra's own error text.
+func TestLCUnknownFlag(t *testing.T) {
+	root := newTestTree(t)
+
+	stdout, stderr, code := runLC(t, root, "--no-such-flag")
+	if code != 2 {
+		t.Errorf("exit code = %d, want 2 for an unknown flag", code)
+	}
+	if !strings.Contains(stderr, "unknown flag") {
+		t.Errorf("stderr %q does not carry cobra's unknown flag text", stderr)
+	}
+	if stdout != "" {
+		t.Errorf("stdout %q is not empty", stdout)
+	}
+}
+
+// TestLCMaxSizeZero checks --max-size 0 is bad usage: exit 2.
+func TestLCMaxSizeZero(t *testing.T) {
+	root := newTestTree(t)
+
+	stdout, stderr, code := runLC(t, root, "--max-size", "0")
+	if code != 2 {
+		t.Errorf("exit code = %d, want 2 for --max-size 0", code)
+	}
+	if !strings.Contains(stderr, "--max-size") {
+		t.Errorf("stderr %q does not mention --max-size", stderr)
+	}
+	if stdout != "" {
+		t.Errorf("stdout %q is not empty", stdout)
+	}
+}
+
+// TestLCMaxSizeMissesMarker checks --max-size cuts files short: a marker
+// at byte 50 is not found with --max-size 10, and that is not an error.
+func TestLCMaxSizeMissesMarker(t *testing.T) {
+	root := newTestTree(t)
+	far := filepath.Join(root, "far.txt")
+	if err := os.WriteFile(far,
+		append([]byte(strings.Repeat("x", 50)), []byte("// SPDX-License-Identifier: MIT\n")...),
+		0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	stdout, stderr, code := runLC(t, root, "--max-size", "10")
+	if code != 0 {
+		t.Errorf("exit code = %d, want 0 (stderr %q)", code, stderr)
+	}
+	if strings.Contains(stdout, "far.txt") || strings.Contains(stdout, "MIT") {
+		t.Errorf("stdout %q reports a marker past the limit", stdout)
 	}
 }

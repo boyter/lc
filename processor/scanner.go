@@ -6,11 +6,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/boyter/gocodewalker"
 )
@@ -22,6 +24,11 @@ type Options struct {
 	// single file. A file is always scanned, whatever the ignore, hidden,
 	// excluded directory and extension rules say.
 	Paths []string
+
+	// MaxSize is how many bytes of each file are checked. Only the first
+	// MaxSize bytes are read; a file longer than that is marked Truncated.
+	// Zero means DefaultMaxSize.
+	MaxSize int64
 
 	// IncludeBinaryFiles is set by the --binary flag. When false, a file
 	// containing a null byte is skipped as binary and not detected in.
@@ -58,12 +65,21 @@ type FileResult struct {
 	Detection
 	// Binary is true when the file was skipped as binary.
 	Binary bool
-	// Err is set when the file could not be read.
+	// Err is set when the file could not be read. The path is not
+	// repeated inside it: it is in Path.
 	Err error
+	// Truncated is true when the file is longer than MaxSize, so only
+	// its start was checked.
+	Truncated bool
+	// NotRegular is true when the file was not read because it is not a
+	// regular file: a pipe, socket, device, directory behind a symlink,
+	// or broken symlink.
+	NotRegular bool
 }
 
-// maxDetectBytes is how much of each file is handed to Detect.
-const maxDetectBytes = 100_000
+// DefaultMaxSize is how many bytes of each file are checked when
+// Options.MaxSize is not set.
+const DefaultMaxSize int64 = 100_000
 
 // Scanner walks a directory, reads files and detects licences in them.
 type Scanner struct {
@@ -129,17 +145,19 @@ func (s *Scanner) Scan(ctx context.Context, emit func(FileResult)) error {
 		info, err := os.Stat(cleaned)
 		if err != nil {
 			// Report the cause without the path repeated inside it.
-			var pathErr *fs.PathError
-			if errors.As(err, &pathErr) {
-				err = pathErr.Err
-			}
-			pathErrors = append(pathErrors, fmt.Errorf("%s: %w", p, err))
+			pathErrors = append(pathErrors, fmt.Errorf("%s: %w", p, errCause(err)))
 			continue
 		}
 		if info.IsDir() {
 			// Only directories go to gocodewalker; duplicate files inside a
 			// directory are dropped when they come out of the queue.
 			dirs = append(dirs, cleaned)
+			continue
+		}
+		if !info.Mode().IsRegular() {
+			// A pipe, socket or device named on the command line would
+			// hang if read, so it is refused like a missing path.
+			pathErrors = append(pathErrors, fmt.Errorf("%s: not a regular file", p))
 			continue
 		}
 		if ctx.Err() != nil {
@@ -169,6 +187,23 @@ func (s *Scanner) Scan(ctx context.Context, emit func(FileResult)) error {
 	// the same sense as our flags.
 	fileWalker.IgnoreGitModules = true
 	fileWalker.ExcludeDirectory = excludedDirectories(s.Options)
+
+	// Directory errors are recorded and the walk carries on. The handler
+	// runs on the walking goroutines, so it needs the mutex. The path is
+	// named once: errCause strips it from the inner error.
+	var walkErrorsMu sync.Mutex
+	var walkErrors []error
+	fileWalker.SetErrorHandler(func(err error) bool {
+		walkErrorsMu.Lock()
+		defer walkErrorsMu.Unlock()
+		if path := pathOf(err); path != "" {
+			walkErrors = append(walkErrors, fmt.Errorf("%s: %w", path, errCause(err)))
+		} else {
+			walkErrors = append(walkErrors, err)
+		}
+		// true: the walk continues past this directory.
+		return true
+	})
 
 	// Terminate the walk when the context is cancelled. The done channel
 	// makes this goroutine exit as soon as Scan finishes without leaking.
@@ -205,26 +240,93 @@ func (s *Scanner) Scan(ctx context.Context, emit func(FileResult)) error {
 	if cancelled || ctx.Err() != nil {
 		return ctx.Err()
 	}
+	walkErrorsMu.Lock()
+	pathErrors = append(pathErrors, walkErrors...)
+	walkErrorsMu.Unlock()
+	// Collect the walker's error here. The handler always continues, so
+	// it is nil unless the walk was terminated above.
 	pathErrors = append(pathErrors, <-walkErr)
 	return errors.Join(pathErrors...)
 }
 
-// scanFile reads one file and detects licences in it.
+// pathOf returns the path held in an *fs.PathError, or "" when there is
+// none.
+func pathOf(err error) string {
+	var pathErr *fs.PathError
+	if errors.As(err, &pathErr) {
+		return pathErr.Path
+	}
+	return ""
+}
+
+// errCause reports why something failed without the path repeated inside
+// it: the inner error of an *fs.PathError, which errors.Is still sees.
+func errCause(err error) error {
+	var pathErr *fs.PathError
+	if errors.As(err, &pathErr) {
+		return pathErr.Err
+	}
+	return err
+}
+
+// scanFile reads one file, at most Options.MaxSize bytes of it, and
+// detects licences in what was read. Anything that is not a regular file
+// is marked NotRegular and never opened: reading a pipe or a device can
+// hang forever.
 func (s *Scanner) scanFile(location string, filename string) FileResult {
 	result := FileResult{Path: location}
 
-	data, err := os.ReadFile(location)
+	info, err := os.Stat(location)
 	if err != nil {
-		result.Err = err
+		// A missing file or a symlink loop is skipped only when Lstat
+		// confirms the path is a symlink. Otherwise, such as a file
+		// deleted during the scan, it is an error.
+		if errors.Is(err, fs.ErrNotExist) || isLoopError(err) {
+			if li, lerr := os.Lstat(location); lerr == nil && li.Mode()&os.ModeSymlink != 0 {
+				result.NotRegular = true
+				return result
+			}
+		}
+		result.Err = errCause(err)
+		return result
+	}
+	if !info.Mode().IsRegular() {
+		// A pipe, socket, device, or a directory behind a symlink.
+		result.NotRegular = true
 		return result
 	}
 
-	// TODO should be configurable and avoid doing it at all
-	// TODO actually it shouldn't even read it unless the filename is useful
-	if len(data) > maxDetectBytes {
-		data = data[:maxDetectBytes]
+	file, err := os.Open(location)
+	if err != nil {
+		result.Err = errCause(err)
+		return result
+	}
+	defer func() { _ = file.Close() }()
+
+	maxSize := s.Options.MaxSize
+	if maxSize <= 0 {
+		maxSize = DefaultMaxSize
 	}
 
+	// Read one byte more than the limit to learn whether the file was
+	// cut short, and never more than that. maxSize+1 overflows to a
+	// negative number when MaxSize is math.MaxInt64 and no file can be
+	// longer than that, so all of it is read then.
+	reader := io.Reader(file)
+	if limit := maxSize + 1; limit > 0 {
+		reader = io.LimitReader(file, limit)
+	}
+	data, err := io.ReadAll(reader)
+	if err != nil {
+		result.Err = errCause(err)
+		return result
+	}
+	if int64(len(data)) > maxSize {
+		result.Truncated = true
+		data = data[:maxSize]
+	}
+
+	// TODO actually it shouldn't even read it unless the filename is useful
 	if !s.Options.IncludeBinaryFiles && isBinary(data) {
 		result.Binary = true
 		return result
