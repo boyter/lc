@@ -9,36 +9,45 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 
 	"github.com/boyter/gocodewalker"
 )
 
 // Options holds everything the scanner was configured with. Paths says what
-// to scan; the rest mirror the command line flags and are not acted on yet.
+// to scan; the rest mirror the command line flags.
 type Options struct {
 	// Paths is what to scan, "." when empty: each entry is a directory or a
-	// single file. A file is always scanned, whatever the ignore, hidden and
-	// extension rules say.
+	// single file. A file is always scanned, whatever the ignore, hidden,
+	// excluded directory and extension rules say.
 	Paths []string
 
-	// IncludeBinaryFiles is set by the --binary flag.
-	// Not yet applied: plan 1.3.
+	// IncludeBinaryFiles is set by the --binary flag. When false, a file
+	// containing a null byte is skipped as binary and not detected in.
+	// When true every file is scanned, including binary ones.
 	IncludeBinaryFiles bool
-	// IgnoreIgnoreFile is set by the --no-ignore flag.
-	// Not yet applied: plan 1.3.
+	// IgnoreIgnoreFile is set by the --no-ignore flag. When true, .ignore
+	// files found while walking are not obeyed.
 	IgnoreIgnoreFile bool
-	// IgnoreGitIgnore is set by the --no-gitignore flag.
-	// Not yet applied: plan 1.3.
+	// IgnoreGitIgnore is set by the --no-gitignore flag. When true,
+	// .gitignore files found while walking are not obeyed.
 	IgnoreGitIgnore bool
-	// IncludeHidden is set by the --hidden flag.
-	// Not yet applied: plan 1.3.
+	// IncludeHidden is set by the --hidden flag. When true, hidden files
+	// and hidden directories are walked. Directories named in
+	// ExcludeDirectories are never walked even so.
 	IncludeHidden bool
-	// AllowListExtensions is set by the --include-ext flag.
-	// Not yet applied: plan 1.3.
+	// AllowListExtensions is set by the --include-ext flag. When not empty,
+	// a walked file whose extension, with or without a leading dot, is not
+	// in the list is not scanned; matching ignores letter case. A file
+	// whose name looks like a licence file is always scanned. Named files
+	// are never filtered.
 	AllowListExtensions []string
-	// Format is set by the --format flag.
-	// Not yet applied: plan 1.3.
-	Format string
+	// ExcludeDirectories is set by the --exclude-dir flag: directory names
+	// skipped wherever they are found while walking. ".git", ".hg" and
+	// ".svn" are always skipped as well, and a directory given as an
+	// argument is always scanned whatever this says.
+	ExcludeDirectories []string
 }
 
 // FileResult is what happened to one file.
@@ -74,8 +83,8 @@ func NewScanner(options Options) (*Scanner, error) {
 // Scan walks the paths in Options.Paths and detects licences in every file
 // it finds, calling emit once per file. A directory is walked with the
 // usual ignore rules; anything else named (including a symlink to a file,
-// and a file that is ignored, hidden or of an excluded extension) is
-// scanned directly. Each file is emitted at most once, even when it is
+// and a file that is ignored, hidden, excluded by name or of an excluded
+// extension) is scanned directly. Each file is emitted at most once, even when it is
 // reached through two paths, such as "lc dir dir/a.go". Paths that could
 // not be examined are collected and returned joined at the end, after
 // everything else has been scanned; the message carries the path as it was
@@ -152,8 +161,14 @@ func (s *Scanner) Scan(ctx context.Context, emit func(FileResult)) error {
 	fileListQueue := make(chan *gocodewalker.File, 1000)
 
 	fileWalker := gocodewalker.NewParallelFileWalker(dirs, fileListQueue)
-	fileWalker.IgnoreGitIgnore = false
-	fileWalker.IgnoreIgnoreFile = false
+	fileWalker.IgnoreGitIgnore = s.Options.IgnoreGitIgnore
+	fileWalker.IgnoreIgnoreFile = s.Options.IgnoreIgnoreFile
+	fileWalker.IncludeHidden = s.Options.IncludeHidden
+	// Submodules are scanned, so their licences ship too: IgnoreGitModules
+	// in gocodewalker means "do not treat .gitmodules paths as ignored",
+	// the same sense as our flags.
+	fileWalker.IgnoreGitModules = true
+	fileWalker.ExcludeDirectory = excludedDirectories(s.Options)
 
 	// Terminate the walk when the context is cancelled. The done channel
 	// makes this goroutine exit as soon as Scan finishes without leaking.
@@ -179,6 +194,9 @@ func (s *Scanner) Scan(ctx context.Context, emit func(FileResult)) error {
 			continue
 		}
 		if !newFile(f.Location) {
+			continue
+		}
+		if !s.keepExtension(f.Filename) {
 			continue
 		}
 		emit(s.scanFile(f.Location, f.Filename))
@@ -207,7 +225,7 @@ func (s *Scanner) scanFile(location string, filename string) FileResult {
 		data = data[:maxDetectBytes]
 	}
 
-	if isBinary(data) {
+	if !s.Options.IncludeBinaryFiles && isBinary(data) {
 		result.Binary = true
 		return result
 	}
@@ -225,4 +243,36 @@ func isBinary(data []byte) bool {
 		}
 	}
 	return false
+}
+
+// excludedDirectories returns the directory names the walker must never
+// enter: always the version control directories, then whatever
+// --exclude-dir named, cleaned, dropping empty names and ".".
+func excludedDirectories(options Options) []string {
+	dirs := []string{".git", ".hg", ".svn"}
+	for _, dir := range options.ExcludeDirectories {
+		cleaned := filepath.Clean(dir)
+		if cleaned == "" || cleaned == "." {
+			continue
+		}
+		dirs = append(dirs, cleaned)
+	}
+	return dirs
+}
+
+// keepExtension reports whether a walked file should be scanned under
+// --include-ext: any file when the list is empty, otherwise files whose
+// extension, with or without a leading dot, is listed (ignoring letter
+// case) and files whose name looks like a licence file name.
+func (s *Scanner) keepExtension(filename string) bool {
+	if len(s.Options.AllowListExtensions) == 0 {
+		return true
+	}
+	if IsLicenceFile(filename) {
+		return true
+	}
+	extension := strings.ToLower(strings.TrimPrefix(gocodewalker.GetExtension(filename), "."))
+	return slices.ContainsFunc(s.Options.AllowListExtensions, func(allowed string) bool {
+		return extension == strings.ToLower(strings.TrimPrefix(allowed, "."))
+	})
 }

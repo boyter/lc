@@ -165,6 +165,36 @@ func scanAll(t *testing.T, scanner *Scanner) ([]string, error) {
 	return paths, err
 }
 
+// scanWithOptions runs Scan over dir with the given options, which are
+// merged into the defaults newTestScanner uses, and returns the emitted
+// paths sorted.
+func scanWithOptions(t *testing.T, dir string, options Options) []string {
+	t.Helper()
+	options.Paths = []string{dir}
+	scanner := &Scanner{Options: options, detector: testDetector()}
+	got, err := scanAll(t, scanner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sorted(got)
+}
+
+// relative returns names in paths relative to dir with forward slashes,
+// so a test can compare sets of names rather than absolute paths.
+func relative(t *testing.T, dir string, paths []string) []string {
+	t.Helper()
+	out := make([]string, 0, len(paths))
+	for _, p := range paths {
+		r, err := filepath.Rel(dir, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, filepath.ToSlash(r))
+	}
+	slices.Sort(out)
+	return out
+}
+
 // sorted returns a sorted copy of a, so tests can compare with slices.Equal.
 func sorted(in []string) []string {
 	out := append([]string(nil), in...)
@@ -489,5 +519,269 @@ func TestScanCancelledPartway(t *testing.T) {
 			break
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// TestScanIgnoreFileOption checks --no-ignore: a file named by .ignore is
+// skipped while walking the directory, emitted with IgnoreIgnoreFile.
+func TestScanIgnoreFileOption(t *testing.T) {
+	dir := t.TempDir()
+	scanFile(t, dir, "a.go", []byte("// SPDX-License-Identifier: MIT\n"))
+	scanFile(t, dir, ".ignore", []byte("b.go\n"))
+	scanFile(t, dir, "b.go", []byte("// SPDX-License-Identifier: MIT\n"))
+
+	got := relative(t, dir, scanWithOptions(t, dir, Options{}))
+	if want := []string{"a.go"}; !slices.Equal(got, want) {
+		t.Errorf("paths = %v, want %v", got, want)
+	}
+
+	got = relative(t, dir, scanWithOptions(t, dir, Options{IgnoreIgnoreFile: true}))
+	if want := []string{"a.go", "b.go"}; !slices.Equal(got, want) {
+		t.Errorf("paths with IgnoreIgnoreFile = %v, want %v", got, want)
+	}
+}
+
+// TestScanGitIgnoreOption checks --no-gitignore: a file named by .gitignore
+// is skipped while walking, emitted with IgnoreGitIgnore.
+func TestScanGitIgnoreOption(t *testing.T) {
+	dir := t.TempDir()
+	scanFile(t, dir, "a.go", []byte("// SPDX-License-Identifier: MIT\n"))
+	scanFile(t, dir, ".gitignore", []byte("b.go\n"))
+	scanFile(t, dir, "b.go", []byte("// SPDX-License-Identifier: MIT\n"))
+
+	got := relative(t, dir, scanWithOptions(t, dir, Options{}))
+	if want := []string{"a.go"}; !slices.Equal(got, want) {
+		t.Errorf("paths = %v, want %v", got, want)
+	}
+
+	got = relative(t, dir, scanWithOptions(t, dir, Options{IgnoreGitIgnore: true}))
+	if want := []string{"a.go", "b.go"}; !slices.Equal(got, want) {
+		t.Errorf("paths with IgnoreGitIgnore = %v, want %v", got, want)
+	}
+}
+
+// TestScanHiddenOption checks --hidden: hidden files and hidden directories
+// are skipped by default and walked with IncludeHidden.
+func TestScanHiddenOption(t *testing.T) {
+	dir := t.TempDir()
+	scanFile(t, dir, "a.go", []byte("// SPDX-License-Identifier: MIT\n"))
+	scanFile(t, dir, ".hidden.go", []byte("// SPDX-License-Identifier: MIT\n"))
+	scanFile(t, dir, ".hiddendir/c.go", []byte("// SPDX-License-Identifier: MIT\n"))
+
+	got := relative(t, dir, scanWithOptions(t, dir, Options{}))
+	if want := []string{"a.go"}; !slices.Equal(got, want) {
+		t.Errorf("paths = %v, want %v", got, want)
+	}
+
+	got = relative(t, dir, scanWithOptions(t, dir, Options{IncludeHidden: true}))
+	if want := []string{".hidden.go", ".hiddendir/c.go", "a.go"}; !slices.Equal(got, want) {
+		t.Errorf("paths with IncludeHidden = %v, want %v", got, want)
+	}
+}
+
+// TestScanGitDirectoryAlwaysExcluded checks .git is never walked, even with
+// IncludeHidden, while .hg and .svn are skipped only because they too are
+// excluded.
+func TestScanGitDirectoryAlwaysExcluded(t *testing.T) {
+	dir := t.TempDir()
+	scanFile(t, dir, ".git/config", []byte("// SPDX-License-Identifier: MIT\n"))
+	scanFile(t, dir, ".hg/hgrc", []byte("// SPDX-License-Identifier: MIT\n"))
+	scanFile(t, dir, ".svn/entries", []byte("// SPDX-License-Identifier: MIT\n"))
+	scanFile(t, dir, ".gitmodules", []byte("[submodule \"vendor/x\"]\n\tpath = vendor/x\n"))
+	scanFile(t, dir, "vendor/x/a.go", []byte("// SPDX-License-Identifier: MIT\n"))
+
+	got := relative(t, dir, scanWithOptions(t, dir, Options{IncludeHidden: true}))
+	if want := []string{".gitmodules", "vendor/x/a.go"}; !slices.Equal(got, want) {
+		t.Errorf("paths = %v, want %v", got, want)
+	}
+}
+
+// TestScanGitSubmodulesScanned checks a directory named by .gitmodules is
+// scanned rather than skipped as a submodule, and that without the option
+// a .gitignore naming it would hide it: IgnoreGitModules is always on, so
+// a submodule's licences ship too.
+func TestScanGitSubmodulesScanned(t *testing.T) {
+	dir := t.TempDir()
+	// .gitmodules is a dotfile, so this needs --hidden to be seen at all.
+	scanFile(t, dir, ".gitmodules", []byte("[submodule \"vendor/x\"]\n\tpath = vendor/x\n"))
+	scanFile(t, dir, "vendor/x/a.go", []byte("// SPDX-License-Identifier: MIT\n"))
+
+	// Nothing ignores the submodule here, so it is walked.
+	got := relative(t, dir, scanWithOptions(t, dir, Options{IncludeHidden: true}))
+	if want := []string{".gitmodules", "vendor/x/a.go"}; !slices.Equal(got, want) {
+		t.Errorf("paths = %v, want %v", got, want)
+	}
+
+	// With IgnoreGitModules set the walker does not read .gitmodules, so
+	// a .gitignore naming the submodule hides it, as it would hide any
+	// directory: the ignore files are obeyed and submodules are not.
+	scanFile(t, dir, ".gitignore", []byte("vendor/\n"))
+	got = relative(t, dir, scanWithOptions(t, dir, Options{IncludeHidden: true}))
+	want := []string{".gitignore", ".gitmodules"}
+	if !slices.Equal(got, want) {
+		t.Errorf("paths with .gitignore = %v, want %v", got, want)
+	}
+}
+
+// TestScanBinaryOption checks --binary: a file with a null byte is emitted
+// as binary and not detected in by default, and detected with
+// IncludeBinaryFiles.
+func TestScanBinaryOption(t *testing.T) {
+	dir := t.TempDir()
+	scanFile(t, dir, "a.go", []byte("// SPDX-License-Identifier: MIT\n"))
+	bin := scanFile(t, dir, "bin.dat", []byte("binary\x00data\n// SPDX-License-Identifier: MIT\n"))
+
+	got := relative(t, dir, scanWithOptions(t, dir, Options{}))
+	if want := []string{"a.go", "bin.dat"}; !slices.Equal(got, want) {
+		t.Errorf("paths = %v, want %v", got, want)
+	}
+
+	scanner := &Scanner{Options: Options{Paths: []string{dir}}, detector: testDetector()}
+	byPath := map[string]FileResult{}
+	if err := scanner.Scan(context.Background(), func(r FileResult) { byPath[r.Path] = r }); err != nil {
+		t.Fatal(err)
+	}
+	if r := byPath[bin]; !r.Binary || r.Err != nil || len(r.Matches) != 0 {
+		t.Errorf("bin.dat = %+v, want Binary and no matches", r)
+	}
+
+	byPath = map[string]FileResult{}
+	scanner = &Scanner{Options: Options{Paths: []string{dir}, IncludeBinaryFiles: true}, detector: testDetector()}
+	if err := scanner.Scan(context.Background(), func(r FileResult) { byPath[r.Path] = r }); err != nil {
+		t.Fatal(err)
+	}
+	if r := byPath[bin]; r.Binary || r.Err != nil || len(r.Matches) != 1 || r.Matches[0].LicenseIDs[0] != "MIT" {
+		t.Errorf("bin.dat with IncludeBinaryFiles = %+v, want one MIT match and not Binary", r)
+	}
+	if len(byPath) != 2 {
+		t.Errorf("emitted %d files with IncludeBinaryFiles, want 2", len(byPath))
+	}
+}
+
+// TestScanIncludeExtOption checks --include-ext: with a list only files of
+// those extensions, with or without a leading dot, are scanned, and files
+// whose name looks like a licence file are always scanned.
+func TestScanIncludeExtOption(t *testing.T) {
+	dir := t.TempDir()
+	scanFile(t, dir, "a.go", []byte("// SPDX-License-Identifier: MIT\n"))
+	scanFile(t, dir, "b.txt", []byte("// SPDX-License-Identifier: MIT\n"))
+	scanFile(t, dir, "LICENSE", []byte(mitLicenceText))
+	scanFile(t, dir, "c.go.LICENSE", []byte(mitLicenceText))
+	scanFile(t, dir, "MIT.LICENSE", []byte(mitLicenceText))
+
+	for _, list := range [][]string{{"go"}, {".go"}} {
+		got := relative(t, dir, scanWithOptions(t, dir, Options{AllowListExtensions: list}))
+		// "go" and ".go" name the same extension; a.go is in, b.txt is not,
+		// and every licence named file is in whatever the list says.
+		want := []string{"LICENSE", "MIT.LICENSE", "a.go", "c.go.LICENSE"}
+		if !slices.Equal(got, want) {
+			t.Errorf("paths with %v = %v, want %v", list, got, want)
+		}
+	}
+
+	// A list of "license" matches the .LICENSE extension ignoring case,
+	// so c.go.LICENSE stays; LICENSE and MIT.LICENSE are licence named
+	// files and stay whatever the list says.
+	got := relative(t, dir, scanWithOptions(t, dir, Options{AllowListExtensions: []string{"license"}}))
+	if want := []string{"LICENSE", "MIT.LICENSE", "c.go.LICENSE"}; !slices.Equal(got, want) {
+		t.Errorf("paths with license = %v, want %v", got, want)
+	}
+}
+
+// TestScanIncludeExtIgnoresCase checks --include-ext matching ignores
+// letter case: "Go" and "GO" match a.go, and b.GO is matched by "go".
+func TestScanIncludeExtIgnoresCase(t *testing.T) {
+	dir := t.TempDir()
+	scanFile(t, dir, "a.go", []byte("// SPDX-License-Identifier: MIT\n"))
+	scanFile(t, dir, "b.GO", []byte("// SPDX-License-Identifier: MIT\n"))
+
+	for _, list := range [][]string{{"Go"}, {"GO"}, {"go"}} {
+		got := relative(t, dir, scanWithOptions(t, dir, Options{AllowListExtensions: list}))
+		want := []string{"a.go", "b.GO"}
+		if !slices.Equal(got, want) {
+			t.Errorf("paths with %v = %v, want %v", list, got, want)
+		}
+	}
+}
+
+// TestScanExcludeDirectoriesOption checks --exclude-dir: named directories
+// are skipped wherever they are found while walking, at any depth, and a
+// directory given as the argument itself is still scanned.
+func TestScanExcludeDirectoriesOption(t *testing.T) {
+	dir := t.TempDir()
+	scanFile(t, dir, "a.go", []byte("// SPDX-License-Identifier: MIT\n"))
+	scanFile(t, dir, "vendor/b.go", []byte("// SPDX-License-Identifier: MIT\n"))
+	scanFile(t, dir, "sub/vendor/c.go", []byte("// SPDX-License-Identifier: MIT\n"))
+	scanFile(t, dir, "vendors/d.go", []byte("// SPDX-License-Identifier: MIT\n"))
+
+	got := relative(t, dir, scanWithOptions(t, dir, Options{ExcludeDirectories: []string{"vendor"}}))
+	// vendor/ and sub/vendor/ are out at any depth; vendors/ is a different
+	// name and stays.
+	want := []string{"a.go", "vendors/d.go"}
+	if !slices.Equal(got, want) {
+		t.Errorf("paths with vendor excluded = %v, want %v", got, want)
+	}
+
+	// The argument itself is scanned whatever it is named.
+	got = scanWithOptions(t, filepath.Join(dir, "vendor"), Options{ExcludeDirectories: []string{"vendor"}})
+	want = []string{filepath.Join(dir, "vendor", "b.go")}
+	if !slices.Equal(got, want) {
+		t.Errorf("paths scanning vendor itself = %v, want %v", got, want)
+	}
+}
+
+// TestScanExcludeDirectoriesAreCleaned checks --exclude-dir entries are
+// cleaned before use: "./vendor", "vendor/" and "vendor" all skip vendor,
+// while "" and "." skip nothing.
+func TestScanExcludeDirectoriesAreCleaned(t *testing.T) {
+	dir := t.TempDir()
+	scanFile(t, dir, "a.go", []byte("// SPDX-License-Identifier: MIT\n"))
+	scanFile(t, dir, "vendor/b.go", []byte("// SPDX-License-Identifier: MIT\n"))
+
+	for _, list := range [][]string{{"./vendor"}, {"vendor/"}, {"vendor"}} {
+		got := relative(t, dir, scanWithOptions(t, dir, Options{ExcludeDirectories: list}))
+		want := []string{"a.go"}
+		if !slices.Equal(got, want) {
+			t.Errorf("paths with %v excluded = %v, want %v", list, got, want)
+		}
+	}
+
+	for _, list := range [][]string{{""}, {"."}, {"", "."}} {
+		got := relative(t, dir, scanWithOptions(t, dir, Options{ExcludeDirectories: list}))
+		want := []string{"a.go", filepath.Join("vendor", "b.go")}
+		if !slices.Equal(got, want) {
+			t.Errorf("paths with %v excluded = %v, want %v", list, got, want)
+		}
+	}
+}
+
+// TestScanNamedFilesIgnoreEveryOption checks a file named as an argument is
+// scanned whatever the options say: extension, excluded directory names,
+// hidden and binary alike.
+func TestScanNamedFilesIgnoreEveryOption(t *testing.T) {
+	dir := t.TempDir()
+	a := scanFile(t, dir, "a.go", []byte("// SPDX-License-Identifier: MIT\n"))
+	b := scanFile(t, dir, ".hidden.go", []byte("// SPDX-License-Identifier: MIT\n"))
+	c := scanFile(t, dir, "bin.dat", []byte("binary\x00data\n// SPDX-License-Identifier: MIT\n"))
+	d := scanFile(t, dir, "vendor/x.rs", []byte("// SPDX-License-Identifier: MIT\n"))
+
+	scanner := &Scanner{Options: Options{
+		Paths:               []string{a, b, c, d},
+		AllowListExtensions: []string{"txt"},
+		ExcludeDirectories:  []string{"vendor"},
+		IncludeBinaryFiles:  true,
+	}, detector: testDetector()}
+
+	byPath := map[string]FileResult{}
+	if err := scanner.Scan(context.Background(), func(r FileResult) { byPath[r.Path] = r }); err != nil {
+		t.Fatal(err)
+	}
+	if len(byPath) != 4 {
+		t.Errorf("emitted %d files, want all four named ones", len(byPath))
+	}
+	for path, r := range byPath {
+		if r.Binary || r.Err != nil || len(r.Matches) != 1 || r.Matches[0].LicenseIDs[0] != "MIT" {
+			t.Errorf("%s = %+v, want one MIT match and neither Binary nor an error", filepath.Base(path), r)
+		}
 	}
 }

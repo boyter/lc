@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -120,17 +121,18 @@ func checkPathLine(t *testing.T, stdout, path string) {
 }
 
 // TestLCNoArguments checks lc with no arguments scans the working
-// directory.
+// directory. The unflagged listing over the flag tree is checked here,
+// once, for the whole package.
 func TestLCNoArguments(t *testing.T) {
-	root := newTestTree(t)
+	root := newFlagTree(t)
 
 	stdout, stderr, code := runLC(t, root)
-	if code != 0 {
-		t.Errorf("exit code = %d, want 0 (stderr %q)", code, stderr)
+	if code != 0 || stderr != "" {
+		t.Fatalf("exit code = %d, stderr %q", code, stderr)
 	}
-	checkResult(t, stdout, stderr, "a.go")
-	if strings.Contains(stdout, "ignored.go") {
-		t.Errorf("stdout %q mentions the gitignored file, want it skipped", stdout)
+	checkPaths(t, stdout, "a.go", "other.txt", filepath.Join("sub", "b.go"), filepath.Join("vendor", "d.go"))
+	if !strings.Contains(stdout, "MIT") {
+		t.Errorf("stdout %q does not mention MIT", stdout)
 	}
 }
 
@@ -204,4 +206,173 @@ func TestLCDirectoryFromAnotherWorkingDirectory(t *testing.T) {
 		t.Errorf("exit code = %d, want 0 (stderr %q)", code, stderr)
 	}
 	checkResult(t, stdout, stderr, filepath.Join(root, "a.go"))
+}
+
+// newFlagTree builds the tree every flag test uses, on top of newTestTree:
+//
+//	root/a.go         MIT SPDX
+//	root/sub/b.go     MIT SPDX
+//	root/ignored.go   MIT SPDX, named by root/.gitignore
+//	root/ignoreme.go  MIT SPDX, named by root/.ignore
+//	root/.hidden.go   MIT SPDX
+//	root/.hiddendir/c.go  MIT SPDX
+//	root/bin.dat      a null byte, then the MIT SPDX line
+//	root/other.txt    MIT SPDX
+//	root/vendor/d.go  MIT SPDX
+func newFlagTree(t *testing.T) string {
+	t.Helper()
+
+	root := newTestTree(t)
+	files := map[string]string{
+		"ignoreme.go":     "// SPDX-License-Identifier: MIT\n",
+		".ignore":         "ignoreme.go\n",
+		".hidden.go":      "// SPDX-License-Identifier: MIT\n",
+		".hiddendir/c.go": "// SPDX-License-Identifier: MIT\n",
+		"bin.dat":         "binary\x00data\n// SPDX-License-Identifier: MIT\n",
+		"other.txt":       "// SPDX-License-Identifier: MIT\n",
+		"vendor/d.go":     "// SPDX-License-Identifier: MIT\n",
+		".git/config":     "// SPDX-License-Identifier: MIT\n",
+	}
+	for name, content := range files {
+		path := filepath.Join(root, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return root
+}
+
+// reportedPaths returns the paths lc reported in stdout, sorted. The scan
+// runs in parallel, so the results are not printed in a fixed order, and
+// tests compare the sorted list of paths rather than the output itself.
+func reportedPaths(stdout string) []string {
+	paths := []string{}
+	for _, line := range strings.Split(stdout, "\n") {
+		// Each result is the path on its own line followed by its
+		// indented " Licence: ..." lines.
+		if line == "" || strings.HasPrefix(line, " ") {
+			continue
+		}
+		paths = append(paths, line)
+	}
+	slices.Sort(paths)
+	return paths
+}
+
+// checkPaths checks the paths lc reported are exactly want.
+func checkPaths(t *testing.T, stdout string, want ...string) {
+	t.Helper()
+	if got := reportedPaths(stdout); !slices.Equal(got, want) {
+		t.Errorf("paths reported = %v, want %v", got, want)
+	}
+}
+
+// TestLCNoIgnoreFlag checks --no-ignore is what makes the .ignore file stop
+// being obeyed.
+func TestLCNoIgnoreFlag(t *testing.T) {
+	root := newFlagTree(t)
+
+	stdout, stderr, code := runLC(t, root, "--no-ignore")
+	if code != 0 || stderr != "" {
+		t.Fatalf("exit code = %d, stderr %q", code, stderr)
+	}
+	checkPaths(t, stdout, "a.go", filepath.Join("ignoreme.go"), "other.txt",
+		filepath.Join("sub", "b.go"), filepath.Join("vendor", "d.go"))
+}
+
+// TestLCNoGitignoreFlag checks --no-gitignore is what makes the .gitignore
+// file stop being obeyed, and that it leaves .ignore obeyed.
+func TestLCNoGitignoreFlag(t *testing.T) {
+	root := newFlagTree(t)
+
+	stdout, stderr, code := runLC(t, root, "--no-gitignore")
+	if code != 0 || stderr != "" {
+		t.Fatalf("exit code = %d, stderr %q", code, stderr)
+	}
+	checkPaths(t, stdout, "a.go", "ignored.go", "other.txt",
+		filepath.Join("sub", "b.go"), filepath.Join("vendor", "d.go"))
+}
+
+// TestLCHiddenFlag checks --hidden is what makes hidden files and hidden
+// directories scanned.
+func TestLCHiddenFlag(t *testing.T) {
+	root := newFlagTree(t)
+
+	stdout, stderr, code := runLC(t, root, "--hidden")
+	if code != 0 || stderr != "" {
+		t.Fatalf("exit code = %d, stderr %q", code, stderr)
+	}
+	// .hidden.go is hidden but not ignored, so --hidden adds it and the
+	// hidden directory.
+	checkPaths(t, stdout, ".hidden.go", filepath.Join(".hiddendir", "c.go"),
+		"a.go", "other.txt", filepath.Join("sub", "b.go"), filepath.Join("vendor", "d.go"))
+}
+
+// TestLCBinaryFlag checks --binary is what makes a file with a null byte
+// scanned: bin.dat holds a null byte and then the MIT SPDX line, and is
+// only reported with the flag.
+func TestLCBinaryFlag(t *testing.T) {
+	root := newFlagTree(t)
+
+	stdout, stderr, code := runLC(t, root, "--binary")
+	if code != 0 || stderr != "" {
+		t.Fatalf("exit code = %d, stderr %q", code, stderr)
+	}
+	checkPaths(t, stdout, "a.go", "bin.dat", "other.txt",
+		filepath.Join("sub", "b.go"), filepath.Join("vendor", "d.go"))
+}
+
+// TestLCIncludeExtFlag checks -i scans only the files of the extensions
+// named.
+func TestLCIncludeExtFlag(t *testing.T) {
+	root := newFlagTree(t)
+
+	stdout, stderr, code := runLC(t, root, "-i", "go")
+	if code != 0 || stderr != "" {
+		t.Fatalf("exit code = %d, stderr %q", code, stderr)
+	}
+	checkPaths(t, stdout, "a.go", filepath.Join("sub", "b.go"), filepath.Join("vendor", "d.go"))
+}
+
+// TestLCExcludeDirFlag checks --exclude-dir skips the directories named.
+// A directory named as the argument itself being scanned whatever the
+// flag says is checked in scanner_test.go.
+func TestLCExcludeDirFlag(t *testing.T) {
+	root := newFlagTree(t)
+
+	stdout, stderr, code := runLC(t, root, "--exclude-dir", "vendor,sub")
+	if code != 0 || stderr != "" {
+		t.Fatalf("exit code = %d, stderr %q", code, stderr)
+	}
+	checkPaths(t, stdout, "a.go", "other.txt")
+}
+
+// TestLCFormatFlag checks -f takes the format name in any case and
+// reports the same files, and rejects anything else before anything is
+// printed.
+func TestLCFormatFlag(t *testing.T) {
+	root := newFlagTree(t)
+
+	stdout, stderr, code := runLC(t, root, "-f", "TABULAR")
+	if code != 0 || stderr != "" {
+		t.Fatalf("exit code = %d, stderr %q", code, stderr)
+	}
+	checkPaths(t, stdout, "a.go", "other.txt", filepath.Join("sub", "b.go"), filepath.Join("vendor", "d.go"))
+
+	stdout, stderr, code = runLC(t, root, "-f", "nonsense")
+	if code == 0 {
+		t.Errorf("-f nonsense exited 0, want non-zero")
+	}
+	if !strings.Contains(stderr, `unknown format "nonsense"`) {
+		t.Errorf("stderr %q does not name the bad format", stderr)
+	}
+	if !strings.Contains(stderr, "valid formats: tabular") {
+		t.Errorf("stderr %q does not list the valid formats", stderr)
+	}
+	if stdout != "" {
+		t.Errorf("stdout %q is not empty, a bad format should fail before any output", stdout)
+	}
 }

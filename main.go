@@ -5,6 +5,8 @@ package main
 import (
 	"fmt"
 	"os"
+	"slices"
+	"strings"
 
 	"github.com/boyter/lc/v2/processor"
 	"github.com/spf13/cobra"
@@ -17,6 +19,11 @@ func main() {
 	//defer pprof.StopCPUProfile()
 
 	var options processor.Options
+	// format is the value of the --format flag.
+	var format string
+
+	// validFormats are the output formats --format accepts.
+	validFormats := []string{"tabular"}
 
 	rootCmd := &cobra.Command{
 		Use: "lc [flags] [files or directories]",
@@ -25,6 +32,14 @@ func main() {
 			"Ben Boyter <ben@boyter.org>",
 		Version: processor.Version,
 		Run: func(cmd *cobra.Command, args []string) {
+			// A bad format is rejected here, before anything is loaded or printed.
+			if !slices.ContainsFunc(validFormats, func(f string) bool {
+				return strings.EqualFold(f, format)
+			}) {
+				fmt.Fprintf(os.Stderr, "unknown format %q, valid formats: %s\n", format, strings.Join(validFormats, ", "))
+				os.Exit(1)
+			}
+
 			options.Paths = args
 			scanner, err := processor.NewScanner(options)
 			if err != nil {
@@ -49,7 +64,7 @@ func main() {
 		&options.IncludeBinaryFiles,
 		"binary",
 		false,
-		"set to disable binary file detection",
+		"include binary files",
 	)
 	flags.BoolVar(
 		&options.IgnoreIgnoreFile,
@@ -74,14 +89,20 @@ func main() {
 		"include-ext",
 		"i",
 		[]string{},
-		"limit to file extensions case sensitive [comma separated list: e.g. go,java,js,C,cpp]",
+		"limit to file extensions [comma separated list: e.g. go,java,js,c,cpp]",
+	)
+	flags.StringSliceVar(
+		&options.ExcludeDirectories,
+		"exclude-dir",
+		[]string{},
+		"directory names to skip [comma separated list: e.g. vendor,node_modules]",
 	)
 	flags.StringVarP(
-		&options.Format,
+		&format,
 		"format",
 		"f",
 		"tabular",
-		"set output format [progress, tabular, json, spdx, xlsx, csv]",
+		"set output format [tabular]",
 	)
 
 	if err := rootCmd.Execute(); err != nil {
