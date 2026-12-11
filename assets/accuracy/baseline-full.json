@@ -3,60 +3,60 @@
     "changed": {
       "counts": {
         "cases": 2538,
-        "right": 1441,
-        "extra": 890,
+        "right": 1429,
+        "extra": 902,
         "wrong": 175,
         "missed": 32,
-        "top": 2312
+        "top": 2306
       },
       "subs": {
         "block": {
           "cases": 423,
-          "right": 234,
-          "extra": 154,
+          "right": 232,
+          "extra": 156,
           "wrong": 35,
           "missed": 0,
-          "top": 385
+          "top": 384
         },
         "copyright": {
           "cases": 423,
-          "right": 228,
-          "extra": 160,
+          "right": 226,
+          "extra": 162,
           "wrong": 35,
           "missed": 0,
-          "top": 388
+          "top": 387
         },
         "cut": {
           "cases": 423,
-          "right": 231,
-          "extra": 168,
+          "right": 229,
+          "extra": 170,
           "wrong": 24,
           "missed": 0,
-          "top": 396
+          "top": 395
         },
         "rewrap": {
           "cases": 423,
-          "right": 234,
-          "extra": 154,
+          "right": 232,
+          "extra": 156,
           "wrong": 35,
           "missed": 0,
-          "top": 385
+          "top": 384
         },
         "slashes": {
           "cases": 423,
-          "right": 234,
-          "extra": 154,
+          "right": 232,
+          "extra": 156,
           "wrong": 35,
           "missed": 0,
-          "top": 388
+          "top": 387
         },
         "surrounded": {
           "cases": 423,
-          "right": 280,
-          "extra": 100,
+          "right": 278,
+          "extra": 102,
           "wrong": 11,
           "missed": 32,
-          "top": 370
+          "top": 369
         }
       }
     },
@@ -73,11 +73,11 @@
     "spdx": {
       "counts": {
         "cases": 423,
-        "right": 228,
-        "extra": 160,
+        "right": 226,
+        "extra": 162,
         "wrong": 35,
         "missed": 0,
-        "top": 388
+        "top": 387
       }
     }
   }

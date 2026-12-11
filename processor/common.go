@@ -50,13 +50,11 @@ var (
 			strings.Join(licenseFileNames, "|")))
 )
 
+// IsLicenceFile reports whether filename is a licence file: KindOf says
+// KindLicence, a file whose name is a licence name and whose extension
+// can hold a whole licence text. The --include-ext filter uses it.
 func IsLicenceFile(filename string) bool {
-	// attempt to filter out false positives that come from java due to filenames
-	if strings.Count(filename, ".") > 2 {
-		return false
-	}
-
-	return licenseFileRe.Match([]byte(strings.ToLower(filename)))
+	return KindOf(filename) == KindLicence
 }
 
 func ContainsString(ids []string, lst []string) bool {

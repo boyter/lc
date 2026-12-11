@@ -162,3 +162,204 @@ func TestDetectLicenseIDsNotShared(t *testing.T) {
 		}
 	}
 }
+
+// TestDetectLicenceSourceSpdx covers the plan 2.4 fault: license.go with
+// an SPDX line used to come back unidentified, because licence-named
+// source files were text matched instead of read for SPDX lines.
+func TestDetectLicenceSourceSpdx(t *testing.T) {
+	content := []byte(mitLicenceText + "\n// SPDX-License-Identifier: MIT\n")
+	got := testDetector().Detect("license.go", content)
+
+	if got.LicenceFile {
+		t.Errorf("license.go should not be seen as a licence file")
+	}
+	if len(got.Matches) != 1 {
+		t.Fatalf("expected 1 match, got %d: %+v", len(got.Matches), got.Matches)
+	}
+	m := got.Matches[0]
+	if len(m.LicenseIDs) != 1 || m.LicenseIDs[0] != "MIT" || m.Score != 100 || m.Method != MatchTypeSpdx {
+		t.Errorf("match = %+v, want the SPDX MIT match", m)
+	}
+	if len(got.Expressions) != 1 {
+		t.Errorf("Expressions = %+v, want 1 expression", got.Expressions)
+	}
+}
+
+// TestDetectLicenceFileSpdxBeatsText checks that a valid SPDX line in a
+// licence file wins: only the SPDX match is reported, no text matching.
+func TestDetectLicenceFileSpdxBeatsText(t *testing.T) {
+	content := []byte(mitLicenceText + "\n// SPDX-License-Identifier: MIT\n")
+	got := testDetector().Detect("LICENSE", content)
+
+	if !got.LicenceFile {
+		t.Errorf("LICENSE should be seen as a licence file")
+	}
+	if len(got.Matches) != 1 {
+		t.Fatalf("expected only the SPDX match, got %d: %+v", len(got.Matches), got.Matches)
+	}
+	m := got.Matches[0]
+	if len(m.LicenseIDs) != 1 || m.LicenseIDs[0] != "MIT" || m.Score != 100 || m.Method != MatchTypeSpdx {
+		t.Errorf("match = %+v, want the SPDX MIT match only", m)
+	}
+	if len(got.Expressions) != 1 {
+		t.Errorf("Expressions = %+v, want 1 expression kept", got.Expressions)
+	}
+}
+
+// TestDetectLicenceFileBadSpdxKeepsTextMatching checks that a malformed
+// or unknown SPDX line does not stop a licence file from being text
+// matched, and that the expressions are still kept.
+func TestDetectLicenceFileBadSpdxKeepsTextMatching(t *testing.T) {
+	badLines := []string{
+		"// SPDX-License-Identifier: NOT-A-LICENCE-9.9\n",
+		"// SPDX-License-Identifier: (MIT OR\n", // unbalanced, malformed
+	}
+	for _, bad := range badLines {
+		got := testDetector().Detect("LICENSE", []byte(mitLicenceText+"\n"+bad))
+		if !got.LicenceFile {
+			t.Errorf("LICENSE should be seen as a licence file")
+		}
+		if len(got.Matches) == 0 {
+			t.Errorf("%q: expected the MIT text to still be found, got no matches", bad)
+		}
+		for _, m := range got.Matches {
+			if m.Method == MatchTypeSpdx {
+				t.Errorf("%q: a bad SPDX line produced an SPDX match: %+v", bad, m)
+			}
+		}
+		if len(got.Expressions) != 1 {
+			t.Errorf("%q: Expressions = %+v, want 1 expression kept", bad, got.Expressions)
+		}
+	}
+}
+
+// TestDetectBsdSocket covers the plan 2.4 fault: source files whose name
+// happens to contain a licence word, like bsd_socket.c, are not licence
+// files and find nothing without an SPDX line.
+func TestDetectBsdSocket(t *testing.T) {
+	got := testDetector().Detect("bsd_socket.c", []byte("int main(void) { return 0; }\n"))
+
+	if got.LicenceFile {
+		t.Errorf("bsd_socket.c should not be seen as a licence file")
+	}
+	if len(got.Matches) != 0 {
+		t.Errorf("expected no matches, got %+v", got.Matches)
+	}
+	if len(got.Expressions) != 0 {
+		t.Errorf("expected no expressions, got %+v", got.Expressions)
+	}
+}
+
+// TestDetectMixedValidMalformedSpdx covers the owner rule that
+// "MIT/Apache-2.0" must still work: the expression is malformed, but the
+// known ids of the malformed expression are reported when nothing better
+// exists, in a file that is not even named after a licence.
+func TestDetectMixedValidMalformedSpdx(t *testing.T) {
+	content := []byte("// SPDX-License-Identifier: MIT/Apache-2.0\n\npackage main\n")
+	got := testDetector().Detect("main.go", content)
+
+	if got.LicenceFile {
+		t.Errorf("main.go should not be seen as a licence file")
+	}
+	seen := map[string]bool{}
+	for _, m := range got.Matches {
+		if m.Method != MatchTypeSpdx || m.Score != 100 {
+			t.Errorf("match = %+v, want an SPDX match", m)
+		}
+		for _, id := range m.LicenseIDs {
+			seen[id] = true
+		}
+	}
+	for _, want := range []string{"MIT", "Apache-2.0"} {
+		if !seen[want] {
+			t.Errorf("matches %+v, want the id %q of the malformed expression", got.Matches, want)
+		}
+	}
+}
+
+// TestDetectLicenceFileMalformedSpdxTextBeatsIds checks the middle case:
+// a licence file whose text matches, with one malformed SPDX line. The
+// text match wins, and only the text matches are reported.
+func TestDetectLicenceFileMalformedSpdxTextBeatsIds(t *testing.T) {
+	content := []byte(mitLicenceText + "\n// SPDX-License-Identifier: GPL-3.0 AND (\n")
+	got := testDetector().Detect("LICENSE", content)
+
+	if !got.LicenceFile {
+		t.Errorf("LICENSE should be seen as a licence file")
+	}
+	if len(got.Matches) == 0 {
+		t.Fatalf("expected the MIT text to be found, got no matches")
+	}
+	if !ContainsString(got.Matches[0].LicenseIDs, []string{"MIT"}) {
+		t.Errorf("first match = %v, want it to contain MIT", got.Matches[0].LicenseIDs)
+	}
+	for _, m := range got.Matches {
+		if m.Method == MatchTypeSpdx {
+			t.Errorf("the text match should win, got SPDX match %+v", m)
+		}
+	}
+	if len(got.Expressions) != 1 || !got.Expressions[0].Malformed {
+		t.Errorf("Expressions = %+v, want the 1 malformed expression kept", got.Expressions)
+	}
+}
+
+// TestDetectLicenceFileMalformedSpdxIdsAreLast checks that when a
+// licence file matches no licence text, the known ids of its malformed
+// SPDX line are reported instead of nothing.
+func TestDetectLicenceFileMalformedSpdxIdsAreLast(t *testing.T) {
+	content := []byte("This file is about cheese and has nothing to do with software.\n\n// SPDX-License-Identifier: GPL-3.0 AND (\n")
+	got := testDetector().Detect("LICENSE", content)
+
+	if !got.LicenceFile {
+		t.Errorf("LICENSE should be seen as a licence file")
+	}
+	if len(got.Matches) != 1 {
+		t.Fatalf("expected 1 match, got %d: %+v", len(got.Matches), got.Matches)
+	}
+	m := got.Matches[0]
+	if len(m.LicenseIDs) != 1 || m.LicenseIDs[0] != "GPL-3.0" || m.Score != 100 || m.Method != MatchTypeSpdx {
+		t.Errorf("match = %+v, want the SPDX GPL-3.0 match of the malformed expression", m)
+	}
+}
+
+// TestDetectLicenceFileValidSpdxAfterMalformedSameID checks that a
+// malformed line naming MIT does not keep a later valid MIT line from
+// setting valid: the seen map was checked before valid was set, so the
+// valid line was skipped and the text match won instead.
+func TestDetectLicenceFileValidSpdxAfterMalformedSameID(t *testing.T) {
+	content := []byte(`Copyright (c) 2024, Example Corp. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following disclaimer in the documentation and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its contributors may be used to endorse or promote products derived from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED.
+
+// SPDX-License-Identifier: MIT/Apache-2.0
+// SPDX-License-Identifier: MIT
+`)
+	got := testDetector().Detect("LICENSE", content)
+
+	if !got.LicenceFile {
+		t.Errorf("LICENSE should be seen as a licence file")
+	}
+	seen := map[string]bool{}
+	for _, m := range got.Matches {
+		if m.Method != MatchTypeSpdx || m.Score != 100 {
+			t.Errorf("match = %+v, want an SPDX match: a valid expression beats text matching", m)
+			continue
+		}
+		for _, id := range m.LicenseIDs {
+			seen[id] = true
+		}
+	}
+	for _, want := range []string{"MIT", "Apache-2.0"} {
+		if !seen[want] {
+			t.Errorf("matches %+v, want the id %q", got.Matches, want)
+		}
+	}
+}

@@ -18,13 +18,14 @@ type Match struct {
 
 // Detection is everything detected in a single file.
 type Detection struct {
-	// LicenceFile is true when the file name looks like a licence file.
+	// LicenceFile is true when KindOf says the file is a licence file
+	// (KindLicence).
 	LicenceFile bool
 	// Matches holds what was found, empty when nothing matched.
 	Matches []Match
 	// Expressions holds the parsed SPDX-License-Identifier expressions
-	// found in the file, one per line, in order. Only files checked for
-	// SPDX lines get any.
+	// found in the file, one per line, in order. SPDX lines are read in
+	// every file, so this is filled whatever the kind.
 	Expressions []Expression
 }
 
@@ -53,30 +54,29 @@ func NewDetector() (*Detector, error) {
 // safe to call from many goroutines at once. It does not truncate content:
 // callers such as Scanner decide how much to hand in.
 func (d *Detector) Detect(filename string, content []byte) Detection {
-	licenceFile := IsLicenceFile(filename)
+	kind := KindOf(filename)
+	expressions := (&SpdxDetector{}).SpdxDetect(string(content))
 
-	if !licenceFile {
-		// not a licence file, so look for SPDX markers only
-		expressions := (&SpdxDetector{}).SpdxDetect(string(content))
-		var matches []Match
-		seen := map[string]bool{}
-		for _, expr := range expressions {
-			// One match per known licence id across all the
-			// expressions, once each, in order. Unknown ids are
-			// shown in Expressions only.
-			for _, id := range expr.Licenses {
-				if !id.Known || seen[id.ID] {
-					continue
-				}
-				seen[id.ID] = true
-				matches = append(matches, Match{
-					LicenseIDs: []string{id.ID},
-					Score:      100,
-					Method:     MatchTypeSpdx,
-				})
-			}
+	// The ids of every expression, malformed ones included. These are
+	// the last answer, so a text match in a licence file beats them,
+	// but nothing else does.
+	ids, valid := spdxMatches(expressions)
+
+	// SPDX lines are the one answer lc can be certain of, so a valid one
+	// beats any text match: report those ids and stop.
+	if valid {
+		return Detection{
+			LicenceFile: kind == KindLicence,
+			Matches:     ids,
+			Expressions: expressions,
 		}
-		return Detection{Matches: matches, Expressions: expressions}
+	}
+
+	// Nothing certain was found. Only real licence files are matched
+	// against the licence texts; source files named like a licence and
+	// READMEs are not, until short notices are handled.
+	if kind != KindLicence {
+		return Detection{Matches: ids, Expressions: expressions}
 	}
 
 	// Guess against the common database first, and only use the full one
@@ -84,6 +84,10 @@ func (d *Detector) Detect(filename string, content []byte) Detection {
 	license := d.common.GuessLicense(content)
 	if len(license) == 0 {
 		license = d.full.GuessLicense(content)
+	}
+
+	if len(license) == 0 {
+		return Detection{LicenceFile: true, Matches: ids, Expressions: expressions}
 	}
 
 	matches := make([]Match, 0, len(license))
@@ -96,5 +100,40 @@ func (d *Detector) Detect(filename string, content []byte) Detection {
 			Method:     x.MatchType,
 		})
 	}
-	return Detection{LicenceFile: true, Matches: matches}
+	return Detection{LicenceFile: true, Matches: matches, Expressions: expressions}
+}
+
+// spdxMatches turns SPDX expressions into matches, one match per known
+// licence id, once each, in order. Unknown ids are shown in Expressions
+// only. Malformed expressions are included too: their ids may be prose,
+// so a valid expression beats them and a text match in a licence file
+// beats them, but they are all lc can say about the file otherwise.
+// The second result is true when at least one expression is valid: not
+// malformed and holding a known licence id.
+func spdxMatches(expressions []Expression) ([]Match, bool) {
+	var matches []Match
+	seen := map[string]bool{}
+	valid := false
+	for _, expr := range expressions {
+		for _, id := range expr.Licenses {
+			if !id.Known {
+				continue
+			}
+			// valid is set before the seen check: an id first seen in a
+			// malformed expression must not hide a later valid one.
+			if !expr.Malformed {
+				valid = true
+			}
+			if seen[id.ID] {
+				continue
+			}
+			seen[id.ID] = true
+			matches = append(matches, Match{
+				LicenseIDs: []string{id.ID},
+				Score:      100,
+				Method:     MatchTypeSpdx,
+			})
+		}
+	}
+	return matches, valid
 }
