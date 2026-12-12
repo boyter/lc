@@ -3,11 +3,11 @@
     "changed": {
       "counts": {
         "cases": 635,
-        "right": 616,
+        "right": 617,
         "extra": 3,
         "wrong": 4,
-        "missed": 12,
-        "top": 618
+        "missed": 11,
+        "top": 619
       },
       "subs": {
         "block": {
@@ -28,11 +28,11 @@
         },
         "cut": {
           "cases": 106,
-          "right": 94,
+          "right": 95,
           "extra": 1,
           "wrong": 4,
-          "missed": 7,
-          "top": 95
+          "missed": 6,
+          "top": 96
         },
         "rewrap": {
           "cases": 106,

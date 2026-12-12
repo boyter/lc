@@ -67,17 +67,22 @@ func (d *Detector) Detect(filename string, content []byte) Detection {
 		}
 	}
 
-	// Nothing certain was found. Only real licence files are matched
-	// against the licence texts; source files named like a licence and
-	// READMEs are not, until short notices are handled.
-	if kind != KindLicence {
-		return Detection{Matches: ids, Expressions: expressions}
+	// Nothing certain was found. Licence files are matched against the
+	// licence texts and their short notices; READMEs and other files
+	// get the short notices of plan 2.6: the first comment of a source
+	// file and what a README says by name.
+	var license []License
+	switch kind {
+	case KindLicence:
+		license = d.matcher.guess(content)
+	case KindReadme:
+		license = d.matcher.guessReadme(content)
+	default:
+		license = d.matcher.guessSourceComment(content)
 	}
 
-	license := d.matcher.guess(content)
-
 	if len(license) == 0 {
-		return Detection{LicenceFile: true, Matches: ids, Expressions: expressions}
+		return Detection{LicenceFile: kind == KindLicence, Matches: ids, Expressions: expressions}
 	}
 
 	matches := make([]Match, 0, len(license))
@@ -90,7 +95,7 @@ func (d *Detector) Detect(filename string, content []byte) Detection {
 			Method:     x.MatchType,
 		})
 	}
-	return Detection{LicenceFile: true, Matches: matches, Expressions: expressions}
+	return Detection{LicenceFile: kind == KindLicence, Matches: matches, Expressions: expressions}
 }
 
 // spdxMatches turns SPDX expressions into matches, one match per known

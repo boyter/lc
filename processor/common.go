@@ -28,6 +28,14 @@ const (
 	MatchTypeVector    = "Vector"
 	MatchTypeText      = "Text"
 	MatchTypeAmbiguous = "Ambiguous"
+	// The three ways a short notice (plan 2.6) is reported: a standard
+	// header or notice in a licence file or a source file's first
+	// comment, a notice a README states, and a bare name a README
+	// gives. The table prints them as "notice", "notice in README" and
+	// "named in README".
+	MatchTypeNotice       = "Notice"
+	MatchTypeReadmeNotice = "Notice in README"
+	MatchTypeReadmeName   = "Named in README"
 )
 
 // Lifted from https://github.com/go-enry/go-license-detector/blob/580c5627556917dee649cdb2b179cb42d6c56a60/licensedb/internal/investigation.go#L29

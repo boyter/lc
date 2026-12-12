@@ -162,6 +162,21 @@ func firstLicenseID(x Match) string {
 	return "Unknown"
 }
 
+// matchNote is the Note cell a match method earns on its own: the short
+// notices of plan 2.6 say how the licence was found, and the table
+// prints them in words.
+func matchNote(m Match) string {
+	switch m.Method {
+	case MatchTypeNotice:
+		return "notice"
+	case MatchTypeReadmeNotice:
+		return "notice in README"
+	case MatchTypeReadmeName:
+		return "named in README"
+	}
+	return ""
+}
+
 // confidence formats the score of a match for the screen: one decimal
 // place, and exactly "100%" for an SPDX match, as has always been printed.
 func confidence(m Match) string {

@@ -3,11 +3,11 @@
     "changed": {
       "counts": {
         "cases": 2538,
-        "right": 2449,
+        "right": 2458,
         "extra": 12,
         "wrong": 28,
-        "missed": 49,
-        "top": 2455
+        "missed": 40,
+        "top": 2464
       },
       "subs": {
         "block": {
@@ -28,11 +28,11 @@
         },
         "cut": {
           "cases": 423,
-          "right": 363,
+          "right": 371,
           "extra": 2,
           "wrong": 28,
-          "missed": 30,
-          "top": 364
+          "missed": 22,
+          "top": 372
         },
         "rewrap": {
           "cases": 423,
@@ -52,11 +52,11 @@
         },
         "surrounded": {
           "cases": 423,
-          "right": 417,
+          "right": 418,
           "extra": 2,
           "wrong": 0,
-          "missed": 4,
-          "top": 418
+          "missed": 3,
+          "top": 419
         }
       }
     },

@@ -135,20 +135,59 @@ type embeddedText struct {
 	Opt   [][2]int `json:"opt,omitempty"`
 }
 
+// embeddedHeader is one short notice of one licence as assets/database
+// bakes it: the cleaned words with a harm mark per word and the ranges
+// the header's template marks optional. LicenseId is the id the header
+// came from, so a header of GPL-2.0-only never answers for
+// GPL-2.0-or-later; Phrase marks a notice derived from the licence text
+// itself, for a licence SPDX gives no standard header.
+type embeddedHeader struct {
+	LicenseId string   `json:"licenseId"`
+	Words     []string `json:"words"`
+	Harm      string   `json:"harm,omitempty"`
+	Opt       [][2]int `json:"opt,omitempty"`
+	Phrase    bool     `json:"phrase,omitempty"`
+}
+
 // embeddedRecord is one record of the licence database: the ids whose
 // texts are considered identical, the ngrams unique to this record,
-// every sample text of the licence, and which of the ids SPDX has
-// deprecated.
+// every sample text of the licence, the short notices, the SPDX names,
+// and which of the ids SPDX has deprecated.
 type embeddedRecord struct {
-	LicenseIds []string       `json:"licenseIds"`
-	Ngrams     []string       `json:"ngrams,omitempty"`
-	Texts      []embeddedText `json:"texts"`
+	LicenseIds []string         `json:"licenseIds"`
+	Ngrams     []string         `json:"ngrams,omitempty"`
+	Texts      []embeddedText   `json:"texts"`
+	Headers    []embeddedHeader `json:"headers,omitempty"`
+	// Names are the SPDX names of the record's ids, for the notices a
+	// README states by name.
+	Names []string `json:"names,omitempty"`
 	// Deprecated are ids of this record that SPDX has replaced, the bare
 	// ids of licences that now say only or or-later. Same text, so they
 	// stay listed as alternatives but are not the answer while a current
 	// id of the record is available.
 	Deprecated []string `json:"deprecated,omitempty"`
 }
+
+// headerSample is one short notice of one licence, prepared for matching
+// like a text: the words with the placeholders out and their marks
+// aligned, and the word counts the cheap bound scores against.
+type headerSample struct {
+	licenseId  string
+	deprecated bool
+	phrase     bool
+	text       licenceText
+	counts     map[string]int
+}
+
+// nameEntry is one SPDX name of one record, cleaned into words.
+type nameEntry struct {
+	rec  int
+	toks []string
+}
+
+// nameMinWords is the fewest words a name may have to be looked for in
+// a README: "curl" is one word lc cannot place among prose.
+const nameMinWords = 3
 
 // licenceText is one text of one licence, prepared for matching: the
 // words with the placeholders out and their marks aligned, the cleaned
@@ -177,7 +216,13 @@ type licenceRecord struct {
 	// and the JSON output can still name them.
 	deprecated []string
 	texts      []licenceText
-	ngrams     []string
+	// headers are the short notices of the licence, the second, shorter
+	// kind of sample (plan 2.6): a notice a file may hold without the
+	// whole text. Built in newLicenceMatcher, read only after.
+	headers []headerSample
+	// names are the SPDX names of the record's ids.
+	names  []string
+	ngrams []string
 }
 
 // licenceMatcher holds the whole database, prepared. Built once by
@@ -186,6 +231,17 @@ type licenceMatcher struct {
 	recs    []licenceRecord
 	owners  map[string][]int
 	ngCount []int
+	// nameEntries are the cleaned SPDX names of the records, for the
+	// notices a README states by name ("Licensed under the Apache
+	// License, Version 2.0"). Only names of at least nameMinWords words
+	// are kept: a shorter one is a word or two lc cannot place.
+	nameEntries []nameEntry
+	// idEntries map a cleaned licence id to its record, for the bare
+	// names a README gives ("License: MIT"); idList holds the same ids
+	// as cleaned word lists, longest first, so a scan for a bare name
+	// reads "Apache-2.0" as one id and not as a shorter one.
+	idEntries map[string]int
+	idList    []nameEntry
 	// net holds the record the named safety-net rules fall back on,
 	// prepared by licence_rules.go, which names the licences those
 	// rules look for.
@@ -207,8 +263,9 @@ func newLicenceMatcher() (*licenceMatcher, error) {
 		return nil, err
 	}
 	m := &licenceMatcher{
-		recs:   make([]licenceRecord, len(embedded)),
-		owners: make(map[string][]int),
+		recs:      make([]licenceRecord, len(embedded)),
+		owners:    make(map[string][]int),
+		idEntries: make(map[string]int),
 	}
 	m.ngCount = make([]int, len(embedded))
 	for i, er := range embedded {
@@ -242,6 +299,56 @@ func newLicenceMatcher() (*licenceMatcher, error) {
 			m.owners[ng] = append(m.owners[ng], i)
 			m.ngCount[i]++
 		}
+		// The short notices, prepared like texts. The current ids come
+		// first, so when a header of a deprecated id and a header of a
+		// current id are the same words the current one is the answer.
+		dep := make(map[string]bool, len(er.Deprecated))
+		for _, id := range er.Deprecated {
+			dep[id] = true
+		}
+		var cur, old []headerSample
+		for _, eh := range er.Headers {
+			harm := make([]bool, len(eh.Words))
+			head := make([]bool, len(eh.Words))
+			for k, c := range eh.Harm {
+				harm[k] = c == 'h' || c == 'b'
+				head[k] = c == 'd' || c == 'b'
+			}
+			opt := make([]bool, len(eh.Words))
+			for _, r := range eh.Opt {
+				for k := max(0, r[0]); k < min(len(opt), r[1]); k++ {
+					opt[k] = true
+				}
+			}
+			words, h, hd, o := filterPlaceholders(eh.Words, harm, head, opt)
+			if len(words) < minSearch {
+				continue
+			}
+			counts := make(map[string]int, len(words))
+			for _, w := range words {
+				counts[w]++
+			}
+			sample := headerSample{
+				licenseId:  eh.LicenseId,
+				deprecated: dep[eh.LicenseId],
+				phrase:     eh.Phrase,
+				text: licenceText{
+					words: words, harm: h, head: hd, opt: o,
+					plain: eh.Words,
+					con:   BuildConcordance(words),
+				},
+				counts: counts,
+			}
+			if sample.deprecated {
+				old = append(old, sample)
+			} else {
+				cur = append(cur, sample)
+			}
+		}
+		sort.Slice(cur, func(a, b int) bool { return cur[a].licenseId < cur[b].licenseId })
+		sort.Slice(old, func(a, b int) bool { return old[a].licenseId < old[b].licenseId })
+		rec.headers = append(cur, old...)
+		rec.names = er.Names
 		m.recs[i] = rec
 	}
 
@@ -263,6 +370,30 @@ func newLicenceMatcher() (*licenceMatcher, error) {
 			m.recs[drop].texts = nil
 		}
 	}
+
+	// The names and ids of the live records, cleaned, for the README
+	// passes: a collapsed record never answers, so it is not named.
+	// The id list is walked longest first, so a bare name reads the
+	// fullest id: "Apache-2.0", not a shorter id inside it.
+	for i := range m.recs {
+		if dead[i] {
+			continue
+		}
+		for _, id := range m.recs[i].ids {
+			m.idEntries[LcCleanText(id)] = i
+			if toks := strings.Fields(LcCleanText(id)); len(toks) > 0 {
+				m.idList = append(m.idList, nameEntry{rec: i, toks: toks})
+			}
+		}
+		for _, name := range m.recs[i].names {
+			toks := strings.Fields(LcCleanText(name))
+			if len(toks) < nameMinWords {
+				continue
+			}
+			m.nameEntries = append(m.nameEntries, nameEntry{rec: i, toks: toks})
+		}
+	}
+	sort.Slice(m.idList, func(a, b int) bool { return len(m.idList[a].toks) > len(m.idList[b].toks) })
 
 	// A text that is nearly the first text of a record of its own is
 	// that licence's sample left inside another record's texts: it is
@@ -465,8 +596,10 @@ func (m *licenceMatcher) ngramHits(words []string) []int {
 
 // match is one confirmed placement of one record on one span.
 type match struct {
-	rec        int
-	ti         int // which text of the record it aligned to
+	rec int
+	// ti is which text of the record it aligned to, or -1 when it is a
+	// header sample; then hi says which (plan 2.6).
+	ti, hi     int
 	start, end int
 	origStart  int // start in the words of the whole file, before spans were removed
 
@@ -486,9 +619,44 @@ func (m *licenceMatcher) fileWords(content []byte) ([]string, []bool) {
 	return fw, fh
 }
 
+// noticePolicy is how the short notices of plan 2.6 are reported: the
+// most a match made from a header sample scores, and the MatchType it
+// carries. A licence file reports its notices at most 90; a README, at
+// most 60, because a notice there is a claim, not a text.
+type noticePolicy struct {
+	cap    float64
+	method string
+}
+
 // guess is the matcher's answer for one file: every licence confirmed on
 // its own text, in the order found, with no operator between them.
 func (m *licenceMatcher) guess(content []byte) []License {
+	return m.guessWithPolicy(content, noticePolicy{cap: 90, method: MatchTypeNotice})
+}
+
+// guessWithPolicy is guess with the reporting policy of the short
+// notices given instead of the licence-file one. The texts run first and
+// on their own: a file that confirms a licence text answers with it and
+// nothing else, so the full-text answers never change under the short
+// notices of plan 2.6. The notices are a second pass, for the file that
+// confirms no text at all: a licence stated without its text, the case
+// the plan is about.
+func (m *licenceMatcher) guessWithPolicy(content []byte, pol noticePolicy) []License {
+	if res := m.guessTexts(content); len(res) > 0 {
+		return res
+	}
+	words, _ := m.fileWords(content)
+	res := m.guessHeaderSamples(words, pol)
+	if len(res) == 0 {
+		return nil
+	}
+	res = dropMITOrJSON(content, res)
+	return m.drop0BSDButKeepISC(content, res)
+}
+
+// guessTexts is the matcher's answer from the licence texts alone: what
+// guess always was, before the short notices of plan 2.6.
+func (m *licenceMatcher) guessTexts(content []byte) []License {
 	words, meta := m.fileWords(content)
 	if len(words) < minSearch {
 		return nil
@@ -559,7 +727,7 @@ func (m *licenceMatcher) guess(content []byte) []License {
 				}
 				missing := 1 - float64(ov)/float64(len(lw.words))
 				unexplained := 1 - float64(ov)/float64(end-start)
-				c := match{rec: i, ti: ti, start: start, end: end, licLen: len(lw.words),
+				c := match{rec: i, ti: ti, hi: -1, start: start, end: end, licLen: len(lw.words),
 					missing: missing, unexplained: unexplained, share: missing + unexplained}
 				if prev, ok := best[i]; !ok || c.share < prev.share {
 					best[i] = c
@@ -595,7 +763,7 @@ func (m *licenceMatcher) guess(content []byte) []License {
 			if hi > lo {
 				smaller := min(c.end-c.start, top.end-top.start)
 				if float64(hi-lo) >= 0.5*float64(smaller) && c.share-top.share < rivalMargin {
-					if m.twin(top.rec, top.ti, c.rec, c.ti) {
+					if m.twinAt(top.rec, top.ti, top.hi, c.rec, c.ti, c.hi) {
 						// Records of nearly the same text are one
 						// licence under two ids: the best is as good
 						// as any and there is nothing to rule out.
@@ -611,7 +779,7 @@ func (m *licenceMatcher) guess(content []byte) []License {
 			// kept as the safety net they are: when one of them
 			// settles the pair, its answer stands; when nothing
 			// settles it, nothing is reported for this span.
-			only := m.emit([]match{top}, false)
+			only := m.emit([]match{top}, false, noticePolicy{})
 			netted := m.drop0BSDButKeepISC(content, dropMITOrJSON(content, only))
 			if len(netted) > 0 && !sameLicences(netted, only) {
 				return netted
@@ -669,7 +837,7 @@ func (m *licenceMatcher) guess(content []byte) []License {
 	}
 	bigLeft := len(rest) >= minLeft && float64(len(rest)) >= bigLeftover*float64(len(words))
 
-	out := m.emit(accs, bigLeft)
+	out := m.emit(accs, bigLeft, noticePolicy{})
 	out = dropMITOrJSON(content, out)
 	return m.drop0BSDButKeepISC(content, out)
 }
@@ -811,20 +979,37 @@ func (m *licenceMatcher) shortlist(words []string, hits []int) []int {
 		}
 		kept = append(kept, i)
 	}
+
 	return kept
 }
 
-// twin reports whether two records' aligned texts are one licence under
-// two ids: identical, or every word one holds and the other does not sits
-// in a part its own text marks optional. A rival between twins is not a
-// real rival.
-func (m *licenceMatcher) twin(a, ta, b, tb int) bool {
-	if a < 0 || b < 0 || a >= len(m.recs) || b >= len(m.recs) ||
-		ta >= len(m.recs[a].texts) || tb >= len(m.recs[b].texts) {
+// twinAt is twin over any two samples of any two records: a text or a
+// header sample, given by their indexes.
+func (m *licenceMatcher) twinAt(a, ta, ha, b, tb, hb int) bool {
+	at, bt := m.sampleAt(a, ta, ha), m.sampleAt(b, tb, hb)
+	if at == nil || bt == nil {
 		return false
 	}
-	at, bt := m.recs[a].texts[ta], m.recs[b].texts[tb]
 	return sameWords(at.words, at.opt, bt.words, bt.opt)
+}
+
+// sampleAt returns the aligned sample of one record: its text ti, or its
+// header sample hi when hi is not -1. It returns nil when the record or
+// the sample does not exist.
+func (m *licenceMatcher) sampleAt(rec, ti, hi int) *licenceText {
+	if rec < 0 || rec >= len(m.recs) {
+		return nil
+	}
+	if hi >= 0 {
+		if hi >= len(m.recs[rec].headers) {
+			return nil
+		}
+		return &m.recs[rec].headers[hi].text
+	}
+	if ti < 0 || ti >= len(m.recs[rec].texts) {
+		return nil
+	}
+	return &m.recs[rec].texts[ti]
 }
 
 // sameWords is the twin rule on aligned word lists: identical, or every
@@ -881,7 +1066,15 @@ func sameWords(aw []string, oa []bool, bw []string, ob []bool) bool {
 // veto measures the runs of one candidate placement and reports whether
 // they are too long for the licence to be the file's.
 func (m *licenceMatcher) veto(rec, ti int, lw []string, span []string, meta []bool) bool {
-	unexp, miss := m.runs(rec, ti, lw, span, meta)
+	t := &m.recs[rec].texts[ti]
+	return m.vetoFor(lw, t.harm, t.opt, t.head, span, meta)
+}
+
+// vetoFor is veto over any sample's marks: a text or a header sample
+// (plan 2.6), so the whole-sentence veto applies to the short notices
+// too.
+func (m *licenceMatcher) vetoFor(lw []string, harm, opt, head []bool, span []string, meta []bool) bool {
+	unexp, miss := m.runsFor(lw, harm, opt, head, span, meta)
 	if runLimit > 0 && unexp > runLimit {
 		return true
 	}
@@ -901,16 +1094,27 @@ func (m *licenceMatcher) veto(rec, ti int, lw []string, span []string, meta []bo
 // forgiveCutOffEnd, any missing run at the end does not count. Other
 // cut-off endings are measured as they are.
 func (m *licenceMatcher) runs(rec, ti int, lw, span []string, meta []bool) (int, int) {
-	return m.runsWith(rec, ti, lw, span, meta, forgiveCutOffEnd)
+	t := &m.recs[rec].texts[ti]
+	return m.runsWithFor(lw, t.harm, t.opt, t.head, span, meta, forgiveCutOffEnd)
+}
+
+// runsFor is runs with the sample's marks given instead of looked up,
+// for the header samples that have texts of their own.
+func (m *licenceMatcher) runsFor(lw []string, harm, opt, head []bool, span []string, meta []bool) (int, int) {
+	return m.runsWithFor(lw, harm, opt, head, span, meta, forgiveCutOffEnd)
 }
 
 // runsWith measures the runs with the end-of-licence forgiveness given
 // instead of the forgiveCutOffEnd constant, so both settings can be
 // tested.
 func (m *licenceMatcher) runsWith(rec, ti int, lw, span []string, meta []bool, forgiveTail bool) (int, int) {
-	harm := m.recs[rec].texts[ti].harm
-	opt := m.recs[rec].texts[ti].opt
-	head := m.recs[rec].texts[ti].head
+	t := &m.recs[rec].texts[ti]
+	return m.runsWithFor(lw, t.harm, t.opt, t.head, span, meta, forgiveTail)
+}
+
+// runsWithFor is runsWith with the sample's marks given instead of
+// looked up.
+func (m *licenceMatcher) runsWithFor(lw []string, harm, opt, head []bool, span []string, meta []bool, forgiveTail bool) (int, int) {
 	run := 0
 	miss := 0
 	// The words the two share in order stay put; only what is between
@@ -1020,20 +1224,36 @@ func presentEnough(overlap, licLen int) bool {
 // ascending so a record listing several identical-text ids gives the
 // current one first: the deprecated ids are already out of answer, and
 // sorted, "GPL-x.y-only" leads its alternatives. The score is the share
-// of the two lengths explained, 0 to 100.
-func (m *licenceMatcher) emit(accs []match, bigLeft bool) []License {
+// of the two lengths explained, 0 to 100. A match made from a header
+// sample (plan 2.6) reports the one id its header came from, when that
+// id is a current one: a header says only or or-later where the text
+// cannot tell them, and it scores at most the policy's cap, carrying
+// the policy's method. A header of a deprecated id falls back to the
+// record's answer, as the text does.
+func (m *licenceMatcher) emit(accs []match, bigLeft bool, pol noticePolicy) []License {
 	slices.SortStableFunc(accs, func(a, b match) int { return a.origStart - b.origStart })
 	var matches []License
 	for _, a := range accs {
 		ids := slices.Clone(m.recs[a.rec].answer)
 		sort.Strings(ids)
+		score := clampScore(100 * (1 - (a.missing+a.unexplained)/2))
 		method := MatchTypeText
+		if a.hi >= 0 {
+			h := &m.recs[a.rec].headers[a.hi]
+			if !h.deprecated {
+				ids = []string{h.licenseId}
+			}
+			method = pol.method
+			if score > pol.cap {
+				score = pol.cap
+			}
+		}
 		if a.tentative || bigLeft {
 			method = MatchTypeAmbiguous
 		}
 		matches = append(matches, License{
 			LicenseIds:      ids,
-			ScorePercentage: clampScore(100 * (1 - (a.missing+a.unexplained)/2)),
+			ScorePercentage: score,
 			MatchType:       method,
 		})
 	}

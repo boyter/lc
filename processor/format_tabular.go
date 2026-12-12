@@ -114,7 +114,7 @@ func (f *tabularFormatter) Format(w io.Writer, report Report) error {
 				if len(r.Expressions) > 0 && m.Method == MatchTypeSpdx {
 					continue
 				}
-				row(safePath(r.Path), firstLicenseID(m), confidence(m), inherited, note)
+				row(safePath(r.Path), firstLicenseID(m), confidence(m), inherited, joinNotes(note, matchNote(m)))
 			}
 		}
 		if rows > 0 {

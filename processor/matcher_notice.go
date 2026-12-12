@@ -1,0 +1,598 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package processor
+
+// The short notices of plan 2.6: licences stated without their full
+// text, in a README or in the first comment of a source file. The header
+// samples of the licence data are aligned here the way texts are, with
+// the same runs, floor and rival rules; what a README says by name is
+// looked for in the names and ids the data carries, never in a licence
+// named in code.
+
+import (
+	"slices"
+	"sort"
+	"strings"
+)
+
+// The cheap test every notice pass runs first, to keep big scans fast:
+// a file without any of these words holds no notice worth aligning.
+var noticePrefilterWords = []string{"licen", "copyright", "permission", "redistribut"}
+
+// noticeScanBytes is how much of a README is looked at: the first 4 KB,
+// as the plan says, where a notice belongs.
+const noticeScanBytes = 4096
+
+// commentSearchBytes is how far into a source file the first comment
+// block is looked for.
+const commentSearchBytes = 4096
+
+// sourceFullTextBytes is the least a first comment block may be for the
+// full matcher to run on it as well: a block that small cannot hold a
+// licence text, and aligning one against the whole database for nothing
+// is what would make big scans slow.
+const sourceFullTextBytes = 1500
+
+// README notice scores, agreed 2026-12-13: a notice a README states is
+// a claim, not a text, so it scores at most 60; a bare name at most 40.
+const (
+	readmeNoticeScore = 60.0
+	readmeNameScore   = 40.0
+)
+
+// noticePrefilter reports whether content holds any of the words a
+// notice is made of. It is the cheap test the plan asks for, run before
+// anything is cleaned or aligned.
+func noticePrefilter(content []byte) bool {
+	for _, w := range noticePrefilterWords {
+		if ciContains(content, w) {
+			return true
+		}
+	}
+	return false
+}
+
+// ciContains reports whether the lower-case sub sits in b, ignoring
+// letter case, without allocating.
+func ciContains(b []byte, sub string) bool {
+	n := len(sub)
+	if n == 0 || n > len(b) {
+		return false
+	}
+	for i := 0; i+n <= len(b); i++ {
+		j := 0
+		for j < n {
+			c := b[i+j]
+			if 'A' <= c && c <= 'Z' {
+				c += 'a' - 'A'
+			}
+			if c != sub[j] {
+				break
+			}
+			j++
+		}
+		if j == n {
+			return true
+		}
+	}
+	return false
+}
+
+// firstCommentBlock returns the first comment block of content, or nil
+// when the file does not open with one: a blank line, a shebang and an
+// XML declaration or doctype may come before it. The block is one of a
+// run of line comments all of one style (//, #, --, ; or %), a
+// /* ... */ block, or a <!-- ... --> block. Only the first
+// commentSearchBytes are looked at: a notice belongs to the top of a
+// file.
+func firstCommentBlock(content []byte) []byte {
+	if len(content) > commentSearchBytes {
+		content = content[:commentSearchBytes]
+	}
+	lines := strings.Split(string(content), "\n")
+	i := 0
+	for i < len(lines) {
+		t := strings.TrimSpace(lines[i])
+		if t == "" || strings.HasPrefix(t, "#!") || strings.HasPrefix(t, "<?") ||
+			strings.HasPrefix(strings.ToUpper(t), "<!DOCTYPE") {
+			i++
+			continue
+		}
+		break
+	}
+	if i >= len(lines) {
+		return nil
+	}
+	first := strings.TrimSpace(lines[i])
+	rest := func(closer string) []byte {
+		var out []string
+		for ; i < len(lines); i++ {
+			out = append(out, lines[i])
+			if strings.Contains(lines[i], closer) {
+				return []byte(strings.Join(out, "\n"))
+			}
+		}
+		// The block never closes: what is there is still the block a
+		// reader would see, cut short.
+		return []byte(strings.Join(out, "\n"))
+	}
+	switch {
+	case strings.HasPrefix(first, "/*"):
+		return rest("*/")
+	case strings.HasPrefix(first, "<!--"):
+		return rest("-->")
+	}
+	for _, style := range []string{"//", "#", "--", ";", "%"} {
+		if !strings.HasPrefix(first, style) {
+			continue
+		}
+		var out []string
+		for ; i < len(lines); i++ {
+			t := strings.TrimSpace(lines[i])
+			if t == "" || !strings.HasPrefix(t, style) {
+				break
+			}
+			out = append(out, t)
+		}
+		if len(out) == 0 {
+			return nil
+		}
+		return []byte(strings.Join(out, "\n"))
+	}
+	return nil
+}
+
+// guessReadme is the answer for a README: the full matcher over its
+// first 4 KB, headers first and texts beside them, and when that finds
+// nothing, what the README says by name. Notices a README states score
+// at most 60 and bare names at most 40, because a claim in prose is
+// weaker than a text.
+func (m *licenceMatcher) guessReadme(content []byte) []License {
+	if !noticePrefilter(content) {
+		return nil
+	}
+	if len(content) > noticeScanBytes {
+		content = content[:noticeScanBytes]
+	}
+	pol := noticePolicy{cap: readmeNoticeScore, method: MatchTypeReadmeNotice}
+	res := m.guessWithPolicy(content, pol)
+	if len(res) > 0 {
+		res = dropMITOrJSON(content, res)
+		return m.drop0BSDButKeepISC(content, res)
+	}
+	return m.guessNames(content)
+}
+
+// guessNames is what a README says about licences by name, once no text
+// of one is confirmed in it: the SPDX names it holds, one record each,
+// and the bare licence ids a "license" word introduces. A name is only
+// a name: no version is read out of prose, so "released under the GPL"
+// says nothing at all, and a name without its version cannot match.
+func (m *licenceMatcher) guessNames(content []byte) []License {
+	toks := strings.Fields(LcCleanText(string(content)))
+	if len(toks) == 0 {
+		return nil
+	}
+
+	// The names the SPDX data carries, a record each, longest first so
+	// a record is named once by its fullest name.
+	var found []License
+	named := map[int]bool{}
+	entries := make([]nameEntry, len(m.nameEntries))
+	copy(entries, m.nameEntries)
+	sort.Slice(entries, func(a, b int) bool { return len(entries[a].toks) > len(entries[b].toks) })
+	for _, ne := range entries {
+		if named[ne.rec] {
+			continue
+		}
+		if !nameMentioned(toks, ne.toks) {
+			continue
+		}
+		named[ne.rec] = true
+		found = append(found, m.nameLicense(ne.rec, readmeNoticeScore, MatchTypeReadmeNotice))
+	}
+	if len(found) > 0 {
+		return found
+	}
+
+	// The bare ids a "license" word introduces, such as "License: MIT".
+	return m.bareNames(toks)
+}
+
+// nameLicense builds the match for one record named in a README.
+func (m *licenceMatcher) nameLicense(rec int, score float64, method string) License {
+	ids := slices.Clone(m.recs[rec].answer)
+	sort.Strings(ids)
+	return License{LicenseIds: ids, ScorePercentage: score, MatchType: method}
+}
+
+// nameMentioned reports whether toks hold a name's words in order, with
+// a short gap for a word between them ("Apache License Version 2.0" for
+// "Apache License 2.0") and a licensing word not far before: a name
+// spoken of in passing, far from any word of licensing, is the false
+// positive the plan warns of.
+func nameMentioned(toks, name []string) bool {
+	for start := 0; start < len(toks); start++ {
+		if toks[start] != name[0] {
+			continue
+		}
+		if !licensingWordNear(toks, start) {
+			continue
+		}
+		i, skips := start+1, 0
+		ok := true
+		for _, w := range name[1:] {
+			matched := false
+			for k := 0; k <= 2 && i+k < len(toks); k++ {
+				if toks[i+k] == w {
+					i += k + 1
+					skips += k
+					matched = true
+					break
+				}
+			}
+			if !matched {
+				ok = false
+				break
+			}
+		}
+		if ok && skips <= 4 {
+			return true
+		}
+	}
+	return false
+}
+
+// licensingWords are the words a name mention needs near it: the name
+// of a licence spoken of as such, not merely present.
+var licensingWords = map[string]bool{
+	"licensed": true, "license": true, "licenses": true,
+	"licence": true, "licences": true, "licenced": true,
+	"under": true, "released": true, "distributed": true,
+	"available": true, "governed": true, "covered": true,
+	"terms": true,
+}
+
+// licensingWordNear reports whether a licensing word sits within six
+// tokens before a name mention starting at start.
+func licensingWordNear(toks []string, start int) bool {
+	lo := max(0, start-6)
+	for _, t := range toks[lo:start] {
+		if licensingWords[t] {
+			return true
+		}
+	}
+	return false
+}
+
+// bareNames finds the licence ids a "license" word introduces in a
+// README: "License: MIT", "licensed under Apache-2.0". The ids are the
+// ones the SPDX list knows, cleaned the way the data is, so no licence
+// is named here; a bare name scores 40 and says only that the file is
+// named after the licence.
+func (m *licenceMatcher) bareNames(toks []string) []License {
+	if len(m.idList) == 0 {
+		return nil
+	}
+	type hit struct {
+		rec  int
+		span int
+	}
+	var hits []hit
+	seen := map[int]bool{}
+	for i, t := range toks {
+		switch t {
+		case "license", "licenses", "licensed", "licence", "licences", "licenced":
+		default:
+			continue
+		}
+		// The id follows the word within four tokens, longest first so
+		// "Apache-2.0" is not read as a shorter id.
+		end := min(len(toks), i+5)
+		for _, e := range m.idList {
+			if len(e.toks) > end-i-1 {
+				continue
+			}
+			match := true
+			for k, w := range e.toks {
+				if i+1+k >= end || toks[i+1+k] != w {
+					match = false
+					break
+				}
+			}
+			if !match {
+				continue
+			}
+			if seen[e.rec] {
+				continue
+			}
+			seen[e.rec] = true
+			hits = append(hits, hit{rec: e.rec, span: len(e.toks)})
+			break
+		}
+	}
+	if len(hits) == 0 {
+		return nil
+	}
+	var out []License
+	for _, h := range hits {
+		out = append(out, m.nameLicense(h.rec, readmeNameScore, MatchTypeReadmeName))
+	}
+	return out
+}
+
+// guessSourceComment is the answer for a source file: the licences whose
+// short notices sit in its first comment block. Headers are aligned
+// first; a block big enough to hold a whole licence is also run through
+// the full matcher, for the files that paste one into a comment.
+func (m *licenceMatcher) guessSourceComment(content []byte) []License {
+	if !noticePrefilter(content) {
+		return nil
+	}
+	block := firstCommentBlock(content)
+	if block == nil {
+		return nil
+	}
+	words, harm, _ := MatchWords(string(block))
+	fw, _, _, _ := filterPlaceholders(words, harm, nil, nil)
+	if len(fw) < minSearch {
+		return nil
+	}
+	pol := noticePolicy{cap: 90, method: MatchTypeNotice}
+	res := m.guessHeaderSamples(fw, pol)
+	if len(res) > 0 {
+		return res
+	}
+	// A block big enough to hold a whole licence is also run through
+	// the texts: the files that paste one into a comment.
+	if len(block) >= sourceFullTextBytes {
+		res = m.guessTexts(block)
+		if len(res) > 0 {
+			res = dropMITOrJSON(block, res)
+			return m.drop0BSDButKeepISC(block, res)
+		}
+	}
+	return nil
+}
+
+// guessHeaderSamples aligns every header sample of every record against
+// one file's words and reports the best, with the runs, the floor and
+// the rival rule of the full matcher applied to it. It is the pass
+// source files get: cheap enough for every file, because the word count
+// bound turns most samples away before anything is aligned. Two records
+// whose notices land on the same span without one clearly ahead report
+// nothing: a miss beats a wrong answer.
+func (m *licenceMatcher) guessHeaderSamples(words []string, pol noticePolicy) []License {
+	if len(words) < minSearch {
+		return nil
+	}
+	fidx := trigramIndex(words)
+	fileCount := make(map[string]int, len(words))
+	for _, w := range words {
+		fileCount[w]++
+	}
+	type cand struct {
+		rec, hi              int
+		start, end           int
+		missing, unexplained float64
+	}
+	var cands []cand
+	for i := range m.recs {
+		if len(m.recs[i].texts) == 0 {
+			// Collapsed into another record: it never answers.
+			continue
+		}
+		for hi := range m.recs[i].headers {
+			h := &m.recs[i].headers[hi]
+			matched := 0
+			for w, c := range h.counts {
+				if r := fileCount[w]; r > 0 {
+					if r < c {
+						matched += r
+					} else {
+						matched += c
+					}
+				}
+			}
+			if 1-float64(matched)/float64(len(h.text.words)) > sumAllow*tentativeMul {
+				continue
+			}
+			start, end, ov, ok := align(fidx, words, h.text.words)
+			if !ok || !presentEnough(ov, len(h.text.words)) {
+				continue
+			}
+			span := words[start:end]
+			if m.vetoFor(h.text.words, h.text.harm, h.text.opt, h.text.head, span, nil) {
+				continue
+			}
+			// A header that names a different licence version than the
+			// span does is a header of another licence: old boilerplate
+			// of one version fits another version's header a word at a
+			// time, and the version the file names is its own.
+			if versionConflict(h.text.words, span) {
+				continue
+			}
+			cands = append(cands, cand{rec: i, hi: hi, start: start, end: end,
+				missing:     1 - float64(ov)/float64(len(h.text.words)),
+				unexplained: 1 - float64(ov)/float64(end-start)})
+		}
+	}
+	if len(cands) == 0 {
+		return nil
+	}
+	sort.Slice(cands, func(a, b int) bool {
+		sa, sb := cands[a].missing+cands[a].unexplained, cands[b].missing+cands[b].unexplained
+		if sa != sb {
+			return sa < sb
+		}
+		// A header of a deprecated id is the same words as a header of
+		// a current id: the current one is the answer.
+		da := m.recs[cands[a].rec].headers[cands[a].hi].deprecated
+		db := m.recs[cands[b].rec].headers[cands[b].hi].deprecated
+		if da != db {
+			return !da
+		}
+		return cands[a].rec < cands[b].rec
+	})
+	top := cands[0]
+	for _, c := range cands[1:] {
+		// Rivals on one span: nothing is reported unless the winner is
+		// clearly the best of them, as in the full matcher. Two spans
+		// are rivals when half of the smaller one lies inside the
+		// other, so notices side by side are not rivals.
+		if c.rec == top.rec {
+			continue
+		}
+		lo, hi := max(c.start, top.start), min(c.end, top.end)
+		if hi <= lo {
+			continue
+		}
+		smaller := min(c.end-c.start, top.end-top.start)
+		if float64(hi-lo) >= 0.5*float64(smaller) &&
+			c.missing+c.unexplained-top.missing-top.unexplained < rivalMargin {
+			if m.twinAt(top.rec, -1, top.hi, c.rec, -1, c.hi) {
+				continue
+			}
+			return nil
+		}
+	}
+	// The leftover rule, as in the full matcher: the words the notice
+	// does not cover are looked at next. When they are the whole text
+	// of a licence, the file is a licence text with a notice in it, not
+	// a notice file, and the notice's licence is a guess at the text
+	// rather than its answer: a sibling's header inside a related
+	// licence's text lands here, and silence beats a wrong name.
+	var rest []string
+	rest = append(rest, words[:top.start]...)
+	rest = append(rest, words[top.end:]...)
+	h := &m.recs[top.rec].headers[top.hi]
+	if m.leftoverIsLicenceText(rest, len(h.text.words)) {
+		return nil
+	}
+	ids := slices.Clone(m.recs[top.rec].answer)
+	sort.Strings(ids)
+	if !h.deprecated {
+		ids = []string{h.licenseId}
+	}
+	score := clampScore(100 * (1 - (top.missing+top.unexplained)/2))
+	if score > pol.cap {
+		score = pol.cap
+	}
+	return []License{{LicenseIds: ids, ScorePercentage: score, MatchType: pol.method}}
+}
+
+// leftoverLicenceRel is the least the vector comparison of the words
+// outside a notice with any licence text may reach and still call those
+// words licence text. Measured over the two ends of the range it has to
+// sit in: prose that only speaks of licences reaches 0.69 at its most,
+// and a file that states one licence beside prose about another reaches
+// 0.74, while a fragment of a real licence text starts at 0.79.
+const leftoverLicenceRel = 0.75
+
+// leftoverHalf is the share of the notice's own length the words outside
+// it may make before they are "many". The notice samples of the data run
+// 8 to 280 words with a median of 60, and a notice file leaves a line or
+// two beside the notice, where a licence text with its head taken out
+// leaves the rest of itself.
+const leftoverHalf = 0.5
+
+// leftoverIsLicenceText reports whether the words outside a notice are
+// the text of a licence. It is the leftovers rule of the full matcher,
+// read loosely twice over: a text need only be there, not be confirmed,
+// because the file already failed the strict pass, and when even that
+// fails the words outside are still looked at, because a licence text
+// that has been cut leaves a fragment of its own that aligns to nothing
+// and passes the strict rule.
+//
+// So the answer is nothing when the words outside are many, at least
+// leftoverHalf of the notice's own length, and they look like licence
+// text, however no licence is confirmed in them: the file is a licence
+// text this matcher could not place, and the notice found in it is a
+// guess at the head of a text, not its answer. noticeWords is the length
+// of the notice itself, for that bound.
+//
+// The records are ranked by the vector comparison over the leftover, the
+// same ranking the shortlist starts from: the ngram filter of the
+// shortlist would drop exactly the records this has to look at, the ones
+// whose words are all shared with a sibling licence.
+func (m *licenceMatcher) leftoverIsLicenceText(rest []string, noticeWords int) bool {
+	if len(rest) < minSearch {
+		return false
+	}
+	fileCon := BuildConcordance(rest)
+	rels := make([]float64, len(m.recs))
+	for i := range m.recs {
+		best := 0.0
+		for _, t := range m.recs[i].texts {
+			if v := Relation(fileCon, t.con); v > best {
+				best = v
+			}
+		}
+		rels[i] = best
+	}
+	order := make([]int, len(m.recs))
+	for i := range order {
+		order[i] = i
+	}
+	sort.Slice(order, func(a, b int) bool {
+		if rels[order[a]] != rels[order[b]] {
+			return rels[order[a]] > rels[order[b]]
+		}
+		return order[a] < order[b]
+	})
+	if len(order) > shortN {
+		order = order[:shortN]
+	}
+	idx := trigramIndex(rest)
+	for _, i := range order {
+		if len(m.recs[i].texts) == 0 {
+			continue
+		}
+		for ti := range m.recs[i].texts {
+			lw := m.recs[i].texts[ti].words
+			_, _, ov, ok := align(idx, rest, lw)
+			if ok && presentEnough(ov, len(lw)) {
+				return true
+			}
+		}
+	}
+	// Nothing confirmed: the words outside are still licence text when
+	// there are many of them and the vector comparison says so.
+	if float64(len(rest)) < leftoverHalf*float64(noticeWords) {
+		return false
+	}
+	for _, r := range rels {
+		if r >= leftoverLicenceRel {
+			return true
+		}
+	}
+	return false
+}
+
+// versionConflict reports whether the sample and the file span each name
+// a licence version, and name different ones: a "version 1" header read
+// against a span that says "version 2". The numbers are the words the
+// headers carry anyway, so this needs no data of its own. Only the
+// first number after each "version" is read: the first one the header
+// and the file lead with is the one they are under.
+func versionConflict(sample, span []string) bool {
+	sv, ok1 := firstVersion(sample)
+	fv, ok2 := firstVersion(span)
+	return ok1 && ok2 && sv != fv
+}
+
+// firstVersion returns the licence number a word run states after its
+// first "version", with the punctuation MatchWords leaves out.
+func firstVersion(words []string) (string, bool) {
+	for i, w := range words {
+		if w != "version" || i+1 >= len(words) {
+			continue
+		}
+		n := words[i+1]
+		if n == "" || (n[0] < '0' || n[0] > '9') {
+			continue
+		}
+		return n, true
+	}
+	return "", false
+}

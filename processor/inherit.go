@@ -32,14 +32,30 @@ type Inherited struct {
 func computeInherited(results []FileResult) {
 	// Index the licence files by directory, each list sorted by path.
 	byDir := make(map[string][]FileResult)
+	// readmeByDir indexes the READMEs that state a licence, for the
+	// folders that hold no licence file: a README result is used only
+	// when the folder has nothing better, and it never overrides a
+	// LICENSE, identified or not (plan 2.6).
+	readmeByDir := make(map[string][]FileResult)
 	for _, r := range results {
-		if !checked(r) || !r.LicenceFile {
+		if !checked(r) {
 			continue
 		}
 		dir := filepath.Dir(r.Path)
-		byDir[dir] = append(byDir[dir], r)
+		if r.LicenceFile {
+			byDir[dir] = append(byDir[dir], r)
+			continue
+		}
+		if isReadmeName(r.Path) && len(r.Matches) > 0 {
+			readmeByDir[dir] = append(readmeByDir[dir], r)
+		}
 	}
 	for _, files := range byDir {
+		slices.SortFunc(files, func(a, b FileResult) int {
+			return strings.Compare(a.Path, b.Path)
+		})
+	}
+	for _, files := range readmeByDir {
 		slices.SortFunc(files, func(a, b FileResult) int {
 			return strings.Compare(a.Path, b.Path)
 		})
@@ -72,7 +88,15 @@ func computeInherited(results []FileResult) {
 				// The first directory holding any licence file decides,
 				// identified or not: an unidentified licence there means
 				// the licence is unknown and nothing is inherited, rather
-				// than a guess from further up.
+				// than a guess from further up. A README in the same
+				// folder never overrides it.
+				inh = identifiedLicences(files)
+				break
+			}
+			if files, ok := readmeByDir[dir]; ok {
+				// No licence file in the folder: a README that states a
+				// licence is what the folder has, and the files here
+				// inherit from it.
 				inh = identifiedLicences(files)
 				break
 			}
@@ -89,6 +113,23 @@ func computeInherited(results []FileResult) {
 		}
 		r.Inherited = inh
 	}
+}
+
+// isReadmeName reports whether a result path names a README in any of
+// its plain-text forms, by the same test KindOf uses for the kind.
+func isReadmeName(path string) bool {
+	name := path
+	if i := strings.LastIndexAny(name, `/\`); i >= 0 {
+		name = name[i+1:]
+	}
+	name = strings.ToLower(name)
+	if !readmeNameRe.MatchString(name) {
+		return false
+	}
+	if i := strings.LastIndexByte(name, '.'); i >= 0 {
+		return textExtensions[name[i+1:]]
+	}
+	return true
 }
 
 // identifiedLicences returns one Inherited entry for each of files, a
