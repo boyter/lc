@@ -52,51 +52,64 @@ func TestNumericRunsDoNotCountUnexplained(t *testing.T) {
 }
 
 // TestMissingEndRun checks a missing run at the very end of the licence
-// after the last matched word: forgiven under an appendix heading, and
-// forgiven everywhere when forgiveCutOffEnd is true (Ben has not decided;
-// the constant defaults to false).
+// after the last matched word: forgiven under an appendix heading, and,
+// since Ben decided on 2026-12-13 ("cut off is still fine so long as most
+// of it is there"), forgiven everywhere with forgiveCutOffEnd true.
 func TestMissingEndRun(t *testing.T) {
 	// A licence whose last four words are a closing clause.
 	lic := []string{"a", "b", "c", "d", "e", "the", "closing", "clause", "here"}
 	// The file holds everything up to "the" and stops.
 	span := []string{"a", "b", "c", "d", "e", "the"}
-	// Without the heading or the constant, the missing clause counts:
-	// "closing clause here", three words.
 	m := syntheticMatcher(t, lic, nil, nil)
-	_, miss := m.runs(0, 0, lic, span, nil)
+	// With the forgiveness turned off for the measurement, the missing
+	// clause counts: "closing clause here", three words.
+	_, miss := m.runsWith(0, 0, lic, span, nil, false)
 	if miss != 3 {
 		t.Errorf("want the 3 missing end words measured, got %d", miss)
 	}
-	// With forgiveness on, they do not.
+	// With forgiveCutOffEnd on, which is the constant runs uses, they
+	// do not.
+	if !forgiveCutOffEnd {
+		t.Error("forgiveCutOffEnd should be true: Ben, 2026-12-13")
+	}
 	_, missTail := m.runsWith(0, 0, lic, span, nil, true)
 	if missTail != 0 {
 		t.Errorf("with forgiveness the end run should not count, got %d", missTail)
+	}
+	_, missConst := m.runs(0, 0, lic, span, nil)
+	if missConst != 0 {
+		t.Errorf("the constant should forgive the end run, got %d", missConst)
 	}
 	// A missing run that begins at a heading after the last matched
 	// word is an appendix left off, forgiven either way.
 	head := make([]bool, len(lic))
 	head[5] = true // "the" sits on a heading line
 	mh := syntheticMatcher(t, lic, nil, head)
-	_, missHead := mh.runs(0, 0, lic, span, nil)
+	_, missHead := mh.runsWith(0, 0, lic, span, nil, false)
 	if missHead != 0 {
 		t.Errorf("an appendix run should not count, got %d", missHead)
 	}
 	// A missing run in the MIDDLE is never forgiven.
 	span3 := []string{"a", "b", "e", "the", "closing", "clause", "here"}
-	_, missMid := m.runsWith(0, 0, lic, span3, nil, true)
+	_, missMid := m.runsWith(0, 0, lic, span3, nil, false)
 	if missMid == 0 {
+		t.Error("a missing run in the middle must count without forgiveness")
+	}
+	_, missMidForgiven := m.runsWith(0, 0, lic, span3, nil, true)
+	if missMidForgiven == 0 {
 		t.Error("a missing run in the middle must count even with forgiveness")
 	}
 }
 
 // TestPresentFloor checks the hard floor on the share of a licence that
-// must be present.
+// must be present: 60% since the sweep of 2026-12-13, the lowest value
+// above half that changed no measurement, and above half as Ben asked.
 func TestPresentFloor(t *testing.T) {
-	if presentEnough(50, 100) != true {
-		t.Error("half present should clear the floor")
+	if presentEnough(60, 100) != true {
+		t.Error("60% present should clear the floor")
 	}
-	if presentEnough(49, 100) != false {
-		t.Error("under half present must not clear the floor")
+	if presentEnough(59, 100) != false {
+		t.Error("under 60% present must not clear the floor")
 	}
 	if presentEnough(0, 100) != false {
 		t.Error("nothing present must not clear the floor")

@@ -68,9 +68,10 @@ func TestEveryDatabaseTextIsFound(t *testing.T) {
 }
 
 // TestRepositoryLicenceFound checks the matcher finds the repository's
-// own AGPL-3.0 licence, in full. A cut-off ending is not forgiven by
-// default (forgiveCutOffEnd), so this reads the whole file, not the 4 KB
-// the fuzz seeds truncate to.
+// own AGPL-3.0 licence, in full. This reads the whole file: the 4 KB the
+// fuzz seeds truncate to holds far less than the minPresent share of the
+// licence, so it is not a candidate even with the cut-off ending forgiven
+// (forgiveCutOffEnd).
 func TestRepositoryLicenceFound(t *testing.T) {
 	data, err := os.ReadFile("../LICENSE")
 	if err != nil {

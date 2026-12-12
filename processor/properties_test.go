@@ -70,10 +70,10 @@ func TestRelationProperties(t *testing.T) {
 // TestMatchProperties checks the matcher on the real licence texts the
 // fuzz target uses as examples: scores between 0 and 100 exactly, known
 // ids and the same answer twice. The database texts must be found; the
-// repository licence seed is cut to 4 KB and a cut-off ending is not
-// forgiven by default (forgiveCutOffEnd), so it is only checked for the
-// properties, and the whole file is checked in
-// TestRepositoryLicenceFound.
+// repository licence seed is cut to 4 KB, less than the minPresent share
+// of the licence, so it is not a candidate even with the cut-off ending
+// forgiven (forgiveCutOffEnd): it is only checked for the properties, and
+// the whole file is checked in TestRepositoryLicenceFound.
 func TestMatchProperties(t *testing.T) {
 	m := sharedMatcher()
 	texts := guessSeedTexts()

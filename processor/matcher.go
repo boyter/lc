@@ -54,8 +54,11 @@ const (
 	dupSim = 0.92
 	// minPresent: the hard floor on the share of a licence's words that
 	// must be present in the span for the licence to be a candidate at
-	// all. A miss is better than a wrong answer.
-	minPresent = 0.5
+	// all. A miss is better than a wrong answer. 0.6 from the sweep of
+	// 2026-12-13 (50, 60 and 70% gave identical benchmark results, 80%
+	// missed every cut-off case): the lowest value above half, as Ben
+	// asked, that adds no wrong or extra answer.
+	minPresent = 0.6
 	// strongCover: a span at least this share of the licence's own word
 	// count, starting near the head, is strong evidence.
 	strongCover = 0.75
@@ -109,11 +112,12 @@ const (
 
 // forgiveCutOffEnd, when true, forgives a missing run at the very end of
 // a licence: every licence word after the last one the file matched may be
-// left off without ruling the licence out. Ben has not decided whether a
-// licence whose end is cut off should still match; strict by default
-// until decided. Appendix endings (a missing run that begins at a heading
-// after the last matched word) are forgiven either way.
-const forgiveCutOffEnd = false
+// left off without ruling the licence out. Ben, 2026-12-13: "cut off is
+// still fine so long as most of it is there": true, with minPresent as the
+// floor on how much of the licence must be there. Appendix endings (a
+// missing run that begins at a heading after the last matched word) are
+// forgiven either way.
+const forgiveCutOffEnd = true
 
 // The ngram sizes the builder writes and the lookups use.
 const (
