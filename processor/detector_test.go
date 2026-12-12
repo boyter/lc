@@ -10,13 +10,10 @@ import (
 )
 
 // testDetector is the one Detector shared by every test in the package. It
-// is built from the guesser the fuzz tests already load, so the ~1.5 GB
-// licence database is loaded once per test binary, not once per test.
+// is built from the database the other tests already load, so the licence
+// database is loaded once per test binary, not once per test.
 var testDetector = sync.OnceValue(func() *Detector {
-	common := *sharedGuesser()
-	full := common
-	full.UseFullDatabase = true
-	return &Detector{common: common, full: full}
+	return &Detector{matcher: sharedMatcher()}
 })
 
 // mitLicenceText is the MIT licence, used as content of a licence file.

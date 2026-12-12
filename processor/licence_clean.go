@@ -1,0 +1,553 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package processor
+
+// The cleaning and word marking every part of the matching pipeline shares:
+// what assets/database bakes into the licence data and what the matcher
+// does to a file at run time. One implementation, so the data the builder
+// writes and the words detection compares can never drift apart.
+
+import (
+	"regexp"
+	"strings"
+)
+
+// MatchWords cleans licence text or file content into words, and marks,
+// per word, whether a harmless difference may explain it (a heading, list
+// numbering or a rights-reserved notice) and whether the word sits on a
+// heading line. Lines that are only a copyright notice are dropped; a
+// wrapped licence clause that happens to begin "copyright" stays. The
+// builder calls this for every licence text and the matcher for every
+// file, so the words of the two always line up.
+func MatchWords(content string) (words []string, harm []bool, head []bool) {
+	for _, line := range strings.Split(content, "\n") {
+		// Drop leading comment marks before looking at the text.
+		t := strings.TrimSpace(strings.TrimLeft(line, "/*#>;=-+ \t"))
+		// Only a notice goes, never a line of the licence text that
+		// happens to begin "copyright" or "(c)": see noticeLine.
+		if noticeLine(t) {
+			continue
+		}
+		clean := LcCleanText(t)
+		if clean == "" {
+			continue
+		}
+		ws := strings.Fields(clean)
+		h := harmlessLine(t, ws)
+		hd := headingLine(t, ws)
+		for range ws {
+			words = append(words, "")
+			harm = append(harm, h)
+			head = append(head, hd)
+		}
+		copy(words[len(words)-len(ws):], ws)
+	}
+	return words, harm, head
+}
+
+// headingWords: a line of at most this many words whose letters are mostly
+// capital is a heading, not a term.
+const headingWords = 12
+
+// harmlessLine reports whether a raw line is a heading, list numbering or
+// a rights-reserved notice rather than a term.
+func harmlessLine(raw string, words []string) bool {
+	upper, lower := 0, 0
+	for _, r := range raw {
+		switch {
+		case r >= 'A' && r <= 'Z':
+			upper++
+		case r >= 'a' && r <= 'z':
+			lower++
+		}
+	}
+	if upper+lower >= 4 && upper*2 >= lower && len(words) <= headingWords {
+		return true
+	}
+	if len(words) > 0 && len(words) <= 4 && allNumbering(words) {
+		return true
+	}
+	joined := strings.Join(words, " ")
+	return strings.Contains(joined, "all rights reserved") ||
+		strings.Contains(joined, "all rights are reserved")
+}
+
+// headingLine reports whether a raw line is a heading: mostly caps, a run
+// of capitals or title case, in at most headingWords words. A missing run
+// that begins on such a line at the end of a licence is an appendix left
+// off, not a term left out, so the runs measure where the heading boundary
+// is. The marks stay beside the harm marks: a heading is not skipped for
+// anything else.
+func headingLine(raw string, words []string) bool {
+	fs := strings.Fields(raw)
+	if len(fs) == 0 || len(fs) > headingWords {
+		return false
+	}
+	upper, lower := 0, 0
+	capRun, bestRun := 0, 0
+	for _, r := range raw {
+		switch {
+		case r >= 'A' && r <= 'Z':
+			upper++
+			capRun++
+			if capRun > bestRun {
+				bestRun = capRun
+			}
+		case r >= 'a' && r <= 'z':
+			lower++
+			capRun = 0
+		}
+	}
+	capsed := 0
+	for _, w := range fs {
+		t := strings.TrimLeft(w, "(`\"'[-*# ")
+		if len(t) >= 3 && t[0] >= 'A' && t[0] <= 'Z' {
+			capsed++
+		}
+	}
+	if upper+lower >= 4 && upper*2 >= lower {
+		return true
+	}
+	if bestRun >= 4 {
+		return true
+	}
+	return len(fs) >= 3 && capsed*3 >= len(fs)*2
+}
+
+// allNumbering reports whether every word is a list number, such as "1",
+// "2.1", "a", "iv" or a bare bullet.
+func allNumbering(words []string) bool {
+	for _, w := range words {
+		dot := strings.Count(w, ".")
+		if dot > 2 {
+			return false
+		}
+		bad := false
+		for _, r := range w {
+			if (r < '0' || r > '9') && r != '.' {
+				bad = true
+				break
+			}
+		}
+		if !bad {
+			continue
+		}
+		roman := true
+		for _, r := range strings.ToLower(w) {
+			if !strings.ContainsRune("ivxlcm", r) {
+				roman = false
+				break
+			}
+		}
+		if !roman {
+			return false
+		}
+	}
+	return true
+}
+
+// numericWord reports whether a cleaned word is only a number, such as a
+// year ("2004") or a list number. A run made only of those is not licence
+// wording a file failed to explain: SPDX texts list years, and files fill
+// the lists in differently. The matcher does not count them in a run.
+func numericWord(w string) bool {
+	if w == "" {
+		return false
+	}
+	for _, r := range w {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// noticeLine reports whether a line is only a copyright notice rather than
+// a line of the licence text. "Copyright ..." and lines carrying the
+// copyright sign are candidates when they hold a year, a "(c)" or a
+// rights-reserved phrase; a line that only opens with "(c)" is a candidate
+// when what follows is a year, since a licence writes its list items that
+// way. A candidate goes only when the WHOLE line is a notice: notice
+// markers, years, names and rights-reserved wording and nothing else. A
+// line that carries a notice and then licence words, a wrapped clause such
+// as "Portions Copyright (c) 2002-2004 ... This product includes software
+// ...", is licence text and stays.
+func noticeLine(line string) bool {
+	low := strings.ToLower(strings.TrimSpace(line))
+	switch {
+	case strings.HasPrefix(low, "(c)"):
+		if !hasYear(strings.TrimSpace(low[len("(c)"):])) && !strings.Contains(low, "rights reserved") && !strings.Contains(low, "\u00a9") {
+			return false
+		}
+	case strings.HasPrefix(low, "copyright") || strings.Contains(low, "\u00a9"):
+		if !strings.Contains(low, "rights reserved") && !strings.Contains(low, "(c)") && !hasYear(low) {
+			return false
+		}
+	default:
+		return false
+	}
+	return onlyNotice(line)
+}
+
+// noticeWords are function words and licence verbs no name or notice
+// wording carries. One of them left in a line after the notice grammar is
+// taken out means the line holds licence wording too, so it is not a
+// notice. Words that can be a name or a month (May, Will, Can) or a word
+// of a company name (Software, Work) stay out.
+var noticeWords = map[string]bool{
+	"the": true, "of": true, "to": true, "in": true, "on": true, "at": true,
+	"by": true, "for": true, "from": true, "with": true, "within": true,
+	"without": true, "under": true, "over": true, "above": true, "below": true,
+	"into": true, "upon": true, "per": true, "via": true, "is": true,
+	"was": true, "were": true, "be": true, "been": true, "being": true,
+	"am": true, "must": true, "shall": true, "should": true, "could": true,
+	"would": true, "not": true, "nor": true, "if": true, "then": true,
+	"as": true, "its": true, "you": true, "your": true,
+	"thou": true, "thy": true, "we": true, "our": true, "ours": true,
+	"us": true, "they": true, "them": true, "their": true, "his": true,
+	"her": true, "any": true, "each": true, "every": true, "such": true,
+	"also": true, "has": true, "have": true, "had": true, "having": true,
+	"does": true, "did": true, "done": true, "both": true, "either": true,
+	"neither": true, "during": true, "before": true, "after": true,
+	"between": true, "through": true, "against": true, "about": true,
+	"according": true, "following": true, "follows": true, "pursuant": true,
+	"regarding": true, "concerning": true, "including": true, "includes": true,
+	"include": true, "included": true, "provided": true, "provides": true,
+	"provide": true, "granted": true, "grants": true, "given": true,
+	"distributed": true, "distribute": true, "distributes": true,
+	"distribution": true, "distributions": true, "redistribute": true,
+	"redistribution": true, "copy": true, "copies": true, "copying": true,
+	"use": true, "uses": true, "using": true, "used": true, "modify": true,
+	"modifies": true, "modification": true, "modifications": true,
+	"modified": true, "derivative": true, "derivatives": true, "subject": true,
+	"written": true, "free": true, "charge": true, "liability": true,
+	"liable": true, "warranty": true, "warranties": true, "warranted": true,
+	"condition": true, "conditions": true, "term": true, "terms": true,
+	"hereby": true, "herein": true, "hereto": true, "thereby": true,
+	"therefore": true, "thereof": true, "means": true, "specified": true,
+	"damage": true, "damages": true, "license": true, "licenses": true,
+	"licenced": true, "licensed": true, "program": true, "programs": true,
+	"source": true, "code": true, "documentation": true, "product": true,
+	"products": true, "this": true, "that": true, "these": true,
+	"those": true, "which": true, "what": true, "when": true, "where": true,
+	"whereby": true, "wherein": true, "whereas": true, "whereof": true,
+	"there": true, "here": true,
+}
+
+// onlyNotice reports whether a whole line is a notice: the markers, years,
+// names and rights-reserved wording of one, and nothing else.
+func onlyNotice(line string) bool {
+	for _, tok := range strings.Fields(line) {
+		t := strings.Trim(strings.ToLower(tok), ".,;:()[]\"'!?*_~")
+		switch {
+		case t == "" || noticeMarker(t) || noticeYear(t) || rightsWord(t):
+			continue
+		case noticeWords[t]:
+			return false
+		}
+	}
+	return true
+}
+
+// noticeMarker reports whether a cleaned token is a notice marker.
+func noticeMarker(t string) bool {
+	switch t {
+	case "copyright", "(c)", "\u00a9", "c":
+		return true
+	}
+	return false
+}
+
+// rightsWord reports whether a cleaned token is wording of a rights
+// reservation: "all rights reserved", "all rights are reserved", "some
+// rights reserved".
+func rightsWord(t string) bool {
+	switch t {
+	case "all", "some", "rights", "reserved", "are":
+		return true
+	}
+	return false
+}
+
+// noticeYear reports whether a cleaned token is a year or a year range,
+// such as "2002", "2002-2004" or the bare "-" between two of them.
+func noticeYear(t string) bool {
+	if t == "" {
+		return false
+	}
+	for i := 0; i < len(t); i++ {
+		if t[i] != '-' && (t[i] < '0' || t[i] > '9') {
+			return false
+		}
+	}
+	if strings.Trim(t, "-") == "" {
+		return true
+	}
+	for i := 0; i+4 <= len(t); i++ {
+		if (t[i] == '1' || t[i] == '2') &&
+			t[i+1] >= '0' && t[i+1] <= '9' &&
+			t[i+2] >= '0' && t[i+2] <= '9' &&
+			t[i+3] >= '0' && t[i+3] <= '9' {
+			return true
+		}
+	}
+	return false
+}
+
+// hasYear reports whether text holds a four digit year.
+func hasYear(text string) bool {
+	for i := 0; i+4 <= len(text); i++ {
+		if text[i] < '0' || text[i] > '9' {
+			continue
+		}
+		digits := true
+		for j := i; j < i+4; j++ {
+			if text[j] < '0' || text[j] > '9' {
+				digits = false
+				break
+			}
+		}
+		if digits && (text[i] == '1' || text[i] == '2') {
+			return true
+		}
+	}
+	return false
+}
+
+// Placeholder phrases and words of the SPDX texts, in cleaned form. The
+// builder leaves ngrams holding one out and the matcher drops them from
+// both sides before measuring, so a filled-in value never counts as
+// missing and never counts against the licence.
+var placeholderPhrases = [][]string{
+	{"name", "of", "author"},
+	{"name", "of", "copyright", "owner"},
+	{"name", "of", "copyright", "holder"},
+	{"name", "of", "the", "authors"},
+	{"copyright", "holder"},
+	{"copyright", "holders"},
+	{"copyright", "owner"},
+	{"copyright", "owners"},
+	{"signature", "of", "ty", "coon"},
+	{"software", "name"},
+}
+
+var placeholderTokens = map[string]bool{
+	"year":         true,
+	"years":        true,
+	"yyyy":         true,
+	"xxxx":         true,
+	"owner":        true,
+	"owners":       true,
+	"holder":       true,
+	"holders":      true,
+	"ty":           true,
+	"coon":         true,
+	"organization": true,
+	"organisation": true,
+}
+
+// ngramPlaceholderWords are the words that survive cleaning of the
+// copyright and name placeholders SPDX texts use, such as "<year>",
+// "[yyyy]", "<copyright holders>", "<name of author>",
+// "$date-of-software" or "<signature of Ty Coon>". A ngram holding one of
+// them can never match a file whose placeholders were filled in.
+var ngramPlaceholderWords = []string{
+	"yyyy", "xxxx", "year", "date of software", "name of",
+	"software name", "copyright owner", "ty coon",
+}
+
+// MatchNgramHasPlaceholder reports whether a cleaned ngram holds a
+// placeholder word, such as the "year" of "<year>" or the "name of" of
+// "<name of author>". The builder uses it to leave placeholder ngrams out.
+func MatchNgramHasPlaceholder(ng string) bool {
+	for _, w := range ngramPlaceholderWords {
+		if strings.Contains(ng, w) {
+			return true
+		}
+	}
+	return false
+}
+
+// hasPlaceholder reports whether words hold a placeholder phrase or word.
+func hasPlaceholder(words []string) bool {
+	for i, w := range words {
+		if placeholderTokens[w] {
+			return true
+		}
+		for _, ph := range placeholderPhrases {
+			if i+len(ph) <= len(words) && equalSlice(words[i:i+len(ph)], ph) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// filterPlaceholders drops the placeholder phrases and words from words,
+// keeping the marks of the words that survive. harm, head and opt may be
+// nil; when one is given it is aligned with words. It returns the words
+// left and the marks of what survived.
+func filterPlaceholders(words []string, harm, head, opt []bool) (fw []string, fh []bool, fhd []bool, fo []bool) {
+	for i := 0; i < len(words); {
+		matched := false
+		for _, ph := range placeholderPhrases {
+			if i+len(ph) <= len(words) && equalSlice(words[i:i+len(ph)], ph) {
+				i += len(ph)
+				matched = true
+				break
+			}
+		}
+		if matched {
+			continue
+		}
+		if placeholderTokens[words[i]] {
+			i++
+			continue
+		}
+		var h, hd, o bool
+		if harm != nil {
+			h = harm[i]
+		}
+		if head != nil {
+			hd = head[i]
+		}
+		if opt != nil && i < len(opt) {
+			o = opt[i]
+		}
+		fw = append(fw, words[i])
+		fh = append(fh, h)
+		if head != nil {
+			fhd = append(fhd, hd)
+		}
+		if opt != nil {
+			fo = append(fo, o)
+		}
+		i++
+	}
+	return fw, fh, fhd, fo
+}
+
+func equalSlice(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// MatchOptionalRanges returns, for one licence, the ranges of cleaned word
+// indexes that its standardLicenseTemplate marks as optional: the words
+// between beginOptional and endOptional, an appendix or a closing set of
+// instructions a file may leave off or hold without counting. The words
+// come from MatchWords of the licence text, so the ranges are indexes into
+// those words. template may be empty, which gives no ranges.
+func MatchOptionalRanges(licenceText, template string) [][2]int {
+	if template == "" {
+		return nil
+	}
+	tw, to := templateWords(template)
+	if len(tw) == 0 {
+		return nil
+	}
+	clean, _, _ := MatchWords(licenceText)
+	ms := optionalMask(clean, tw, to)
+	return optRanges(ms)
+}
+
+var varAttr = regexp.MustCompile(`(?s)name="([^"]*)"(?:;original="([^"]*)")?`)
+
+// templateWords returns the words of the template with the optional state
+// they sit in. Literal text and the original of a var tag both give words.
+func templateWords(tmpl string) ([]string, []bool) {
+	var words []string
+	var opt []bool
+	in := false
+	flush := func(s string) {
+		if s == "" {
+			return
+		}
+		ws, _, _ := MatchWords(s)
+		for _, w := range ws {
+			words = append(words, w)
+			opt = append(opt, in)
+		}
+	}
+	rest := tmpl
+	for {
+		i := strings.Index(rest, "<<")
+		if i < 0 {
+			flush(rest)
+			break
+		}
+		flush(rest[:i])
+		j := strings.Index(rest[i:], ">>")
+		if j < 0 {
+			break
+		}
+		tag := rest[i : i+j+2]
+		rest = rest[i+j+2:]
+		switch {
+		case strings.Contains(tag, "beginOptional"):
+			in = true
+		case strings.Contains(tag, "endOptional"):
+			in = false
+		case strings.HasPrefix(tag, "<<var"):
+			if m := varAttr.FindStringSubmatch(tag); m != nil {
+				flush(m[2])
+			}
+		}
+	}
+	return words, opt
+}
+
+// optionalMask walks the cleaned licence words over the template words and
+// marks which of them sit in an optional part. The template holds the
+// licence text in order, so a forward walk with a short lookahead lines
+// them up.
+func optionalMask(clean, tw []string, to []bool) []bool {
+	m := make([]bool, len(clean))
+	t := 0
+	for i, w := range clean {
+		found := -1
+		for k := 0; k <= 12 && t+k < len(tw); k++ {
+			if tw[t+k] == w {
+				found = t + k
+				break
+			}
+		}
+		if found < 0 {
+			continue
+		}
+		last := false
+		for k := t; k <= found; k++ {
+			if to[k] {
+				last = true
+			}
+		}
+		m[i] = last
+		t = found + 1
+	}
+	return m
+}
+
+// optRanges turns an optional mask into its ranges.
+func optRanges(ms []bool) [][2]int {
+	var out [][2]int
+	for i := 0; i < len(ms); {
+		if !ms[i] {
+			i++
+			continue
+		}
+		j := i
+		for j < len(ms) && ms[j] {
+			j++
+		}
+		out = append(out, [2]int{i, j})
+		i = j
+	}
+	return out
+}

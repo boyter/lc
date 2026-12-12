@@ -2,23 +2,11 @@
 
 package processor
 
-import ahocorasick "github.com/BobuSumisu/aho-corasick"
-
-// Represents a license inside the JSON which allows us to hopefully match against
+// License is one licence a file was matched against: the SPDX ids whose
+// texts are considered identical, for example "GPL-3.0" and
+// "GPL-3.0-or-later", how confident the match is, and how it was made.
 type License struct {
-	LicenseTexts    []string            `json:"licenseTexts"`
-	LicenseIds      []string            `json:"licenseIds"`
-	Keywords        []string            `json:"keywords"`
-	ScorePercentage float64             // this is used so we don't have a new struct
-	Trie            *ahocorasick.Trie   // used for faster matching
-	Concordance     Concordance         // used for vector matching
-	WordSet         map[string]struct{} // precomputed word set for Jaccard similarity
-	MatchType       string              // indicates how this license match was made
-}
-
-// Represents a record of the JSON database, used by the database builder
-type LicenseData struct {
-	LicenseTexts []string `json:"licenseTexts"` // examples of text that we have for these licences
-	LicenseIds   []string `json:"licenseIds"`   // SPDX ids where licences are considered identical
-	Keywords     []string `json:"keywords"`     // keywords that are unique and can be used to identify this group of licences
+	LicenseIds      []string
+	ScorePercentage float64 // 0 to 100
+	MatchType       string  // one of the MatchType constants
 }

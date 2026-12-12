@@ -3,60 +3,60 @@
     "changed": {
       "counts": {
         "cases": 2538,
-        "right": 1445,
-        "extra": 889,
-        "wrong": 172,
-        "missed": 32,
-        "top": 2309
+        "right": 2205,
+        "extra": 12,
+        "wrong": 31,
+        "missed": 290,
+        "top": 2211
       },
       "subs": {
         "block": {
           "cases": 423,
-          "right": 235,
-          "extra": 154,
-          "wrong": 34,
-          "missed": 0,
-          "top": 385
+          "right": 418,
+          "extra": 2,
+          "wrong": 0,
+          "missed": 3,
+          "top": 419
         },
         "copyright": {
           "cases": 423,
-          "right": 229,
-          "extra": 159,
-          "wrong": 35,
-          "missed": 0,
-          "top": 387
+          "right": 418,
+          "extra": 2,
+          "wrong": 0,
+          "missed": 3,
+          "top": 419
         },
         "cut": {
           "cases": 423,
-          "right": 231,
-          "extra": 168,
-          "wrong": 24,
-          "missed": 0,
-          "top": 395
+          "right": 119,
+          "extra": 2,
+          "wrong": 31,
+          "missed": 271,
+          "top": 120
         },
         "rewrap": {
           "cases": 423,
-          "right": 235,
-          "extra": 154,
-          "wrong": 34,
-          "missed": 0,
-          "top": 385
+          "right": 415,
+          "extra": 2,
+          "wrong": 0,
+          "missed": 6,
+          "top": 416
         },
         "slashes": {
           "cases": 423,
-          "right": 235,
-          "extra": 154,
-          "wrong": 34,
-          "missed": 0,
-          "top": 388
+          "right": 418,
+          "extra": 2,
+          "wrong": 0,
+          "missed": 3,
+          "top": 419
         },
         "surrounded": {
           "cases": 423,
-          "right": 280,
-          "extra": 100,
-          "wrong": 11,
-          "missed": 32,
-          "top": 369
+          "right": 417,
+          "extra": 2,
+          "wrong": 0,
+          "missed": 4,
+          "top": 418
         }
       }
     },
@@ -73,11 +73,11 @@
     "spdx": {
       "counts": {
         "cases": 423,
-        "right": 229,
-        "extra": 159,
-        "wrong": 35,
-        "missed": 0,
-        "top": 387
+        "right": 418,
+        "extra": 2,
+        "wrong": 0,
+        "missed": 3,
+        "top": 419
       }
     }
   }

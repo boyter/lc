@@ -1,0 +1,90 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package processor
+
+import (
+	"os"
+	"strings"
+	"testing"
+)
+
+// rivalExcluded are the records the matcher cannot confirm from their own
+// text because a near-twin licence lands within the rival margin of the
+// perfect placement and the twin rule does not collapse them: the rule
+// reports nothing rather than risk a wrong answer (plan 2.5, "a miss is
+// better than a wrong answer"). Any OTHER record failing this test is a
+// regression, not an accepted miss; check with plan 2.5's benchmarks
+// before adding to this list.
+var rivalExcluded = map[string]string{
+	// PSF-2.0's text lies inside Python-2.0's and MPL-1.1's lies
+	// inside NPL-1.1's, each within the margin.
+	"Python-2.0":                       "PSF-2.0 rival within the margin",
+	"NPL-1.1":                          "MPL-1.1 rival within the margin",
+	"BSD-3-Clause-No-Nuclear-Warranty": "BSD-3-Clause-No-Nuclear-License differs by one word outside any optional part",
+}
+
+// TestEveryDatabaseTextIsFound checks the matcher knows its own data:
+// every record's first text, cleaned and put back together, is either
+// guessed as one of the record's ids or is on the rivalExcluded list.
+// Scores run 0 to 100. This is not real accuracy: these texts are what
+// the database was built from (plan/CONTEXT.md).
+func TestEveryDatabaseTextIsFound(t *testing.T) {
+	m := sharedMatcher()
+	fail := 0
+	for _, rec := range m.recs {
+		if len(rec.ids) == 0 || len(rec.texts) == 0 {
+			continue
+		}
+		text := strings.Join(rec.texts[0].plain, " ")
+		got := m.guess([]byte(text))
+		found := false
+		for _, g := range got {
+			if g.ScorePercentage < 0 || g.ScorePercentage > 100 {
+				t.Errorf("record %v: score %v outside 0..100", rec.ids, g.ScorePercentage)
+				fail++
+			}
+			for _, id := range g.LicenseIds {
+				for _, want := range rec.ids {
+					if id == want {
+						found = true
+					}
+				}
+			}
+		}
+		if found {
+			continue
+		}
+		if len(got) == 0 {
+			if _, ok := rivalExcluded[shortestID(rec.ids)]; ok {
+				continue
+			}
+		}
+		t.Errorf("record %v: expected one of its ids in %v", rec.ids, got)
+		fail++
+	}
+	if fail != 0 {
+		t.Errorf("%d records not found by their own text", fail)
+	}
+}
+
+// TestRepositoryLicenceFound checks the matcher finds the repository's
+// own AGPL-3.0 licence, in full. A cut-off ending is not forgiven by
+// default (forgiveCutOffEnd), so this reads the whole file, not the 4 KB
+// the fuzz seeds truncate to.
+func TestRepositoryLicenceFound(t *testing.T) {
+	data, err := os.ReadFile("../LICENSE")
+	if err != nil {
+		t.Fatalf("reading the repository licence: %v", err)
+	}
+	got := sharedMatcher().guess(data)
+	if len(got) == 0 {
+		t.Fatal("the repository licence was not found")
+	}
+	var ids []string
+	for _, g := range got {
+		ids = append(ids, g.LicenseIds...)
+	}
+	if !ContainsString(ids, []string{"AGPL-3.0-only"}) && !ContainsString(ids, []string{"AGPL-3.0"}) {
+		t.Errorf("want AGPL-3.0 among %v", ids)
+	}
+}

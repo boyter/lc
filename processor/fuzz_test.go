@@ -19,11 +19,10 @@ import (
 // shared with those tests from testhelpers_test.go.
 //
 // Memory note: Go starts one fuzzing process per CPU and the licence
-// database takes about 1.5 GB. Always run fuzzing with -parallel=2 and use
-// fuzz.sh, which does this. The guesser targets truncate their input to
-// 4 KB and share one loaded database: sharedGuesser loads it once per
-// process via sync.OnceValue and the testGuesser guesses are copies of
-// that struct value, so all guesses share the loaded data.
+// database takes about 100 MB. Always run fuzzing with -parallel=2 and use
+// fuzz.sh, which does this. The matcher target truncates its input to
+// 4 KB and shares one loaded database: sharedMatcher loads it once per
+// process via sync.OnceValue.
 
 func FuzzLcCleanText(f *testing.F) {
 	for _, in := range cleanTextInput() {
@@ -119,13 +118,6 @@ func FuzzIsBinary(f *testing.F) {
 	f.Fuzz(func(t *testing.T, in []byte) { checkIsBinary(t, in) })
 }
 
-func FuzzJaccardSimilarity(f *testing.F) {
-	for _, in := range similarityTextInput() {
-		f.Add(in)
-	}
-	f.Fuzz(func(t *testing.T, in string) { checkJaccardProperties(t, in) })
-}
-
 func FuzzRelation(f *testing.F) {
 	for _, in := range similarityTextInput() {
 		f.Add(in)
@@ -133,11 +125,11 @@ func FuzzRelation(f *testing.F) {
 	f.Fuzz(func(t *testing.T, in string) { checkRelationProperties(t, in) })
 }
 
-// addFuzzGuessSeeds seeds the guesser targets with real licence text. Random
-// text almost never gets past the first filter, so most seeds come from the
-// guesser's own database (cut to 4 KB) to give the fuzzer inputs that
-// reach the rest of the guesser, plus the repository licence and the usual
-// awkward inputs.
+// addFuzzGuessSeeds seeds the matcher target with real licence text.
+// Random text almost never gets past the first filter, so most seeds come
+// from the matcher's own database (cut to 4 KB) to give the fuzzer inputs
+// that reach the rest of the matcher, plus the repository licence and the
+// usual awkward inputs.
 func addFuzzGuessSeeds(f *testing.F) {
 	f.Add("")
 	f.Add("SPDX-License-Identifier: MIT\n")
@@ -150,14 +142,8 @@ func addFuzzGuessSeeds(f *testing.F) {
 	}
 }
 
-func FuzzGuessLicenseCommon(f *testing.F) {
-	lg := testGuesser(true, true, false)
+func FuzzMatch(f *testing.F) {
+	m := sharedMatcher()
 	addFuzzGuessSeeds(f)
-	f.Fuzz(func(t *testing.T, in string) { checkGuessLicense(t, lg, in) })
-}
-
-func FuzzGuessLicenseFull(f *testing.F) {
-	lg := testGuesser(true, true, true)
-	addFuzzGuessSeeds(f)
-	f.Fuzz(func(t *testing.T, in string) { checkGuessLicense(t, lg, in) })
+	f.Fuzz(func(t *testing.T, in string) { checkMatch(t, m, in) })
 }

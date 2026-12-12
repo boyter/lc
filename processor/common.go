@@ -24,10 +24,10 @@ func LcCleanText(content string) string {
 }
 
 const (
-	MatchTypeSpdx    = "SPDX"
-	MatchTypeKeyword = "Keyword"
-	MatchTypeVector  = "Vector"
-	MatchTypeBlended = "Blended"
+	MatchTypeSpdx      = "SPDX"
+	MatchTypeVector    = "Vector"
+	MatchTypeText      = "Text"
+	MatchTypeAmbiguous = "Ambiguous"
 )
 
 // Lifted from https://github.com/go-enry/go-license-detector/blob/580c5627556917dee649cdb2b179cb42d6c56a60/licensedb/internal/investigation.go#L29

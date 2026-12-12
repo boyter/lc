@@ -12,30 +12,15 @@ import (
 	"testing"
 )
 
-// sharedGuesser loads the licence database (and both precomputations) at
-// most once per test binary. Every other guesser in the package is a copy
-// of this struct value, so the database is decoded and parsed once rather
-// than once per test.
-var sharedGuesser = sync.OnceValue(func() *LicenceGuesser {
-	lg := NewLicenceGuesser(true, true)
-	return &lg
+// sharedMatcher loads the licence database at most once per test binary,
+// so every test in the package guesses against the one prepared database.
+var sharedMatcher = sync.OnceValue(func() *licenceMatcher {
+	m, err := newLicenceMatcher()
+	if err != nil {
+		panic(err)
+	}
+	return m
 })
-
-// testGuesser returns a copy of sharedGuesser with the given flags. The
-// keyword and vectorspace flags only affect the precomputation done at
-// load time (Trie/WordSet and Concordance respectively), and sharedGuesser
-// is loaded with both enabled, so the copy carries every precomputed field
-// NewLicenceGuesser(keyword, vectorspace) would have. No guess method reads
-// those flags after loading, and no test mutates the shared Database or
-// CommonDatabase slices, so the copy behaves the same without loading the
-// database again.
-func testGuesser(keyword, vectorspace, full bool) *LicenceGuesser {
-	lg := *sharedGuesser()
-	lg.keyword = keyword
-	lg.vectorspace = vectorspace
-	lg.UseFullDatabase = full
-	return &lg
-}
 
 // The checking helpers and fixed example inputs below are shared between
 // the untagged property tests in properties_test.go and the fuzz targets
@@ -293,29 +278,9 @@ func checkIsBinary(t *testing.T, in []byte) {
 	}
 }
 
-// wordSetPairs splits an input into two word sets to compare.
-func wordSetPairs(in string) (map[string]struct{}, map[string]struct{}) {
-	words := strings.Fields(LcCleanText(in))
-	if len(words) > 1000 {
-		words = words[:1000]
-	}
-	half := len(words) / 2
-	return wordSet(strings.Join(words[:half], " ")), wordSet(strings.Join(words[half:], " "))
-}
-
-// checkJaccard checks the value is between 0 and 1 and not NaN, and returns it.
-func checkJaccard(t *testing.T, a, b map[string]struct{}) float64 {
-	t.Helper()
-	j := jaccardSimilarity(a, b)
-	if math.IsNaN(j) || j < 0 || j > 1 {
-		t.Fatalf("jaccardSimilarity = %v which is not between 0 and 1", j)
-	}
-	return j
-}
-
-// similarityTextInput is the fixed set of jaccard/Relation inputs used by
-// both the fuzz seeds and the property tests. The last one was found by
-// fuzzing: digits and repeated words that stress the set splitting.
+// similarityTextInput is the fixed set of Relation inputs used by both
+// the fuzz seeds and the property tests. The last one was found by
+// fuzzing: digits and repeated words that stress the concordances.
 func similarityTextInput() []string {
 	return []string{
 		"",
@@ -325,29 +290,6 @@ func similarityTextInput() []string {
 		"0 0 A A A 0 A A A 0",
 		strings.Repeat("word ", 500),
 		"\x80\x81\xff",
-	}
-}
-
-// checkJaccardProperties checks everything jaccardSimilarity must satisfy
-// on one input split into two word sets: 0..1, never NaN, symmetric, self
-// similarity 1 and empty set 0.
-func checkJaccardProperties(t *testing.T, in string) {
-	t.Helper()
-
-	a, b := wordSetPairs(in)
-
-	j := checkJaccard(t, a, b)
-	reversed := checkJaccard(t, b, a)
-	if math.Abs(j-reversed) > 1e-9 {
-		t.Fatalf("jaccardSimilarity not symmetric: %v vs %v", j, reversed)
-	}
-
-	// A set against itself is perfectly similar, and empty is zero.
-	if len(a) > 0 && checkJaccard(t, a, a) != 1 {
-		t.Fatalf("jaccardSimilarity(a, a) != 1")
-	}
-	if checkJaccard(t, map[string]struct{}{}, b) != 0 {
-		t.Fatalf("jaccardSimilarity(empty, b) != 0")
 	}
 }
 
@@ -387,9 +329,11 @@ func checkRelationProperties(t *testing.T, in string) {
 	}
 }
 
-// checkGuessLicense checks everything GuessLicense output must satisfy:
-// scores between 60 and 100, known ids, and the same answer twice.
-func checkGuessLicense(t *testing.T, lg *LicenceGuesser, in string) {
+// checkMatch checks everything the matcher's answer must satisfy: scores
+// between 0 and 100 exactly, known ids, and the same answer twice. The
+// score is a share of two lengths kept within 0 to 100 by clampScore, so
+// it needs no epsilon: plan 2.5 tightened the old 60..100 window.
+func checkMatch(t *testing.T, m *licenceMatcher, in string) {
 	t.Helper()
 
 	if len(in) > fuzzMaxGuessInput {
@@ -397,45 +341,40 @@ func checkGuessLicense(t *testing.T, lg *LicenceGuesser, in string) {
 	}
 	data := []byte(in)
 
-	results := lg.GuessLicense(data)
-	again := lg.GuessLicense(data)
+	results := m.guess(data)
+	again := m.guess(data)
 
 	if len(results) != len(again) {
-		t.Fatalf("GuessLicense is not deterministic: %d results then %d", len(results), len(again))
+		t.Fatalf("guess is not deterministic: %d results then %d", len(results), len(again))
 	}
 
 	known := knownSpdxIds()
-	// Scores are ratios multiplied by 100, so a perfect match on real licence
-	// text can come back as 100.00000000000001 from float rounding; fuzzing
-	// found this on the BSD-3-Clause and JSON database texts. The bounds
-	// carry the same 1e-9 epsilon the Relation check uses.
-	const scoreEps = 1e-9
 	for i, lic := range results {
-		if math.IsNaN(lic.ScorePercentage) || lic.ScorePercentage < 60-scoreEps || lic.ScorePercentage > 100+scoreEps {
-			t.Fatalf("GuessLicense score %v outside 60..100 (or NaN)", lic.ScorePercentage)
+		if math.IsNaN(lic.ScorePercentage) || lic.ScorePercentage < 0 || lic.ScorePercentage > 100 {
+			t.Fatalf("guess score %v outside 0..100 (or NaN)", lic.ScorePercentage)
 		}
-		if math.Abs(lic.ScorePercentage-again[i].ScorePercentage) > 1e-6 {
-			t.Fatalf("GuessLicense score not deterministic: %v then %v", lic.ScorePercentage, again[i].ScorePercentage)
+		if lic.ScorePercentage != again[i].ScorePercentage {
+			t.Fatalf("guess score not deterministic: %v then %v", lic.ScorePercentage, again[i].ScorePercentage)
 		}
 		if len(lic.LicenseIds) == 0 {
-			t.Fatalf("GuessLicense returned a licence with no ids")
+			t.Fatalf("guess returned a licence with no ids")
 		}
 		if len(lic.LicenseIds) != len(again[i].LicenseIds) {
-			t.Fatalf("GuessLicense is not deterministic on ids")
+			t.Fatalf("guess is not deterministic on ids")
 		}
 		for j, id := range lic.LicenseIds {
 			if !known[id] {
-				t.Fatalf("GuessLicense returned unknown id %q", id)
+				t.Fatalf("guess returned unknown id %q", id)
 			}
 			if again[i].LicenseIds[j] != id {
-				t.Fatalf("GuessLicense is not deterministic on ids: %v then %v", lic.LicenseIds, again[i].LicenseIds)
+				t.Fatalf("guess is not deterministic on ids: %v then %v", lic.LicenseIds, again[i].LicenseIds)
 			}
 		}
 	}
 }
 
 // guessSeedTexts are the real licence texts used as examples by both the
-// guesser fuzz seeds and the property tests: the repository licence and
+// matcher fuzz seeds and the property tests: the repository licence and
 // the first stored text of each of several database licences.
 func guessSeedTexts() []string {
 	texts := []string{}
@@ -445,7 +384,7 @@ func guessSeedTexts() []string {
 		texts = append(texts, string(data))
 	}
 
-	// Licence texts straight from the guesser's database.
+	// Licence texts straight from the matcher's database.
 	for _, id := range []string{
 		"MIT", "ISC", "BSD-2-Clause", "BSD-3-Clause",
 		"Zlib", "0BSD", "Unlicense", "JSON",
@@ -459,12 +398,12 @@ func guessSeedTexts() []string {
 }
 
 // databaseText returns the first stored text of the licence carrying the
-// given id, found in the shared guesser's Database.
+// given id, joined back into words, from the shared matcher's records.
 func databaseText(id string) (string, bool) {
-	for _, lic := range sharedGuesser().Database {
-		for _, lid := range lic.LicenseIds {
-			if lid == id && len(lic.LicenseTexts) > 0 {
-				return lic.LicenseTexts[0], true
+	for _, rec := range sharedMatcher().recs {
+		for _, lid := range rec.ids {
+			if lid == id && len(rec.texts) > 0 {
+				return strings.Join(rec.texts[0].plain, " "), true
 			}
 		}
 	}

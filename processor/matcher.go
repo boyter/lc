@@ -1,0 +1,1063 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package processor
+
+// The licence matcher (plans 2.5 and 2.7): the licence data built by
+// assets/database, loaded once, and the search that answers for one file.
+//
+// It proposes and then confirms. The vector comparison, the unique ngrams
+// and word coverage only propose records; a proposal is confirmed only
+// when the licence text is really found in the file: its words aligned in
+// order on one diagonal of the file's words, giving a span. A whole run of
+// words the span does not explain, or of licence words missing from it,
+// over the limit rules the licence out, so a rival that does explain the
+// text still gets in. Parts the standardLicenseTemplate marks optional do
+// not count, a run made only of numbers or years does not count, and a
+// missing run left off at the end of a licence under a heading is an
+// appendix, not a term. The accepted span is removed and the search
+// repeats on what is left, so a file holding several licences reports
+// every one that is confirmed on different text. Least missing and least
+// unexplained wins; a rival too close to rule out reports nothing. Scores
+// run 0 to 100.
+//
+// Safe for many goroutines once built: everything precomputed is read
+// only and per-file state is local.
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+)
+
+// Tuning, measured on files no matcher was tuned on (plan 2.5, E3).
+const (
+	// sumAllow: the most missing plus unexplained a span may have to be
+	// accepted, share of the two lengths.
+	sumAllow = 0.3
+	// rivalMargin: how much better the winner must be than a rival on
+	// the same span, share.
+	rivalMargin = 0.015
+	// minLeft: words under which the repeat on the rest stops.
+	minLeft = 50
+	// runLimit and missLimit: the longest run of consecutive unexplained
+	// words inside the span, and of consecutive licence words missing
+	// from it, that a licence may have, words. A run over the limit
+	// rules the licence out.
+	runLimit  = 14
+	missLimit = 14
+	// dupSim: a text of one record that shares this much of its 3-word
+	// sequences with another record's first text is that licence's
+	// sample left inside this record's texts, and is not compared.
+	dupSim = 0.92
+	// minPresent: the hard floor on the share of a licence's words that
+	// must be present in the span for the licence to be a candidate at
+	// all. A miss is better than a wrong answer.
+	minPresent = 0.5
+	// strongCover: a span at least this share of the licence's own word
+	// count, starting near the head, is strong evidence.
+	strongCover = 0.75
+	// headWords: a span starting within this many words of the head of
+	// what is left counts as at the head.
+	headWords = 25
+	// fill: a span below this share of the file is small beside it.
+	fill = 0.5
+	// strongMul and weakMul scale the acceptance share for strong and
+	// weak evidence.
+	strongMul = 1.5
+	weakMul   = 0.6
+	// tentativeMul: a round-zero span past the acceptance share may
+	// still be taken, but only up to this multiple, and only if another
+	// licence is then confirmed on what is left.
+	tentativeMul = 2.0
+	// bigLeftover: a leftover at least this share of the file that
+	// nothing explains.
+	bigLeftover = 0.4
+	// maxRounds caps the repeat.
+	maxRounds = 8
+	// covN is how many records the word coverage proposes on top.
+	covN = 10
+	// shortN is how many records the vector comparison proposes. Larger
+	// than ten: a licence embedded in another is a small part of the
+	// file and ranks low, and it only proposes, never answers, so a
+	// wide net costs a cheap word count per record.
+	shortN = 40
+	// minSearch is the fewest words worth aligning against.
+	minSearch = 8
+	// diagMax caps how many file positions one licence trigram may
+	// contribute to the diagonal histogram, to keep repeated texts fast.
+	diagMax = 64
+	// diagCut is the least trigram support a diagonal needs to take part
+	// in a placement.
+	diagCut = 6
+	// maxNgramCands is how many ngram records the ngram pass adds to the
+	// shortlist.
+	maxNgramCands = 5
+	// ngMin: a record with at least this many unique ngrams and none of
+	// them in the file is not proposed. The count floor spares records
+	// whose few unique ngrams straddle a line boundary real files break.
+	ngMin = 8
+	// lcsMax caps the size of the two middles that are aligned word by
+	// word. Beyond it the placement has drifted too far to measure and
+	// the runs are left unknown, so nothing is ruled out on them.
+	lcsMax = 400
+	// runUnknown says the runs could not be measured.
+	runUnknown = -1
+)
+
+// forgiveCutOffEnd, when true, forgives a missing run at the very end of
+// a licence: every licence word after the last one the file matched may be
+// left off without ruling the licence out. Ben has not decided whether a
+// licence whose end is cut off should still match; strict by default
+// until decided. Appendix endings (a missing run that begins at a heading
+// after the last matched word) are forgiven either way.
+const forgiveCutOffEnd = false
+
+// The ngram sizes the builder writes and the lookups use.
+const (
+	ngMinSize = 3
+	ngMaxSize = 6
+)
+
+// embeddedText is one text of one licence as assets/database bakes it:
+// the cleaned words, one harm mark per word and one heading mark per word
+// packed into a string ('.', 'h', 'd' or 'b'), and the ranges of cleaned
+// word indexes the standardLicenseTemplate marks optional.
+type embeddedText struct {
+	Words []string `json:"words"`
+	Harm  string   `json:"harm,omitempty"`
+	Opt   [][2]int `json:"opt,omitempty"`
+}
+
+// embeddedRecord is one record of the licence database: the ids whose
+// texts are considered identical, the ngrams unique to this record,
+// every sample text of the licence, and which of the ids SPDX has
+// deprecated.
+type embeddedRecord struct {
+	LicenseIds []string       `json:"licenseIds"`
+	Ngrams     []string       `json:"ngrams,omitempty"`
+	Texts      []embeddedText `json:"texts"`
+	// Deprecated are ids of this record that SPDX has replaced, the bare
+	// ids of licences that now say only or or-later. Same text, so they
+	// stay listed as alternatives but are not the answer while a current
+	// id of the record is available.
+	Deprecated []string `json:"deprecated,omitempty"`
+}
+
+// licenceText is one text of one licence, prepared for matching: the
+// words with the placeholders out and their marks aligned, the cleaned
+// words before the placeholders went out, and the word counts the vector
+// comparison scores against.
+type licenceText struct {
+	words []string
+	harm  []bool
+	head  []bool
+	opt   []bool
+	plain []string
+	con   Concordance
+}
+
+// licenceRecord is one database record. texts is empty for a record
+// collapsed into another: identical texts and template under a longer id,
+// so the base licence is reported and this one never matches.
+type licenceRecord struct {
+	ids []string
+	// answer is the ids this record is reported as: ids, with the
+	// deprecated ones out when a current id of the same record holds the
+	// same text. It is ids unchanged when every id is deprecated, because
+	// then there is no current name for the text.
+	answer []string
+	// deprecated are this record's ids SPDX has replaced, kept so a test
+	// and the JSON output can still name them.
+	deprecated []string
+	texts      []licenceText
+	ngrams     []string
+}
+
+// licenceMatcher holds the whole database, prepared. Built once by
+// NewDetector; read only afterwards.
+type licenceMatcher struct {
+	recs    []licenceRecord
+	owners  map[string][]int
+	ngCount []int
+	// net holds the record the named safety-net rules fall back on,
+	// prepared by licence_rules.go, which names the licences those
+	// rules look for.
+	net      netFallback
+	hasNgram bool
+}
+
+// newLicenceMatcher decodes the embedded licence data and prepares it:
+// the placeholder words out of every text with their marks, the records
+// whose texts and templates are identical collapsed into the one with the
+// shortest id, and the texts that are another licence's sample left out.
+func newLicenceMatcher() (*licenceMatcher, error) {
+	raw, err := base64.StdEncoding.DecodeString(licence_database)
+	if err != nil {
+		return nil, err
+	}
+	var embedded []embeddedRecord
+	if err := json.Unmarshal(raw, &embedded); err != nil {
+		return nil, err
+	}
+	m := &licenceMatcher{
+		recs:   make([]licenceRecord, len(embedded)),
+		owners: make(map[string][]int),
+	}
+	m.ngCount = make([]int, len(embedded))
+	for i, er := range embedded {
+		rec := licenceRecord{ids: er.LicenseIds, ngrams: er.Ngrams}
+		rec.deprecated = er.Deprecated
+		rec.answer = answerIDs(er.LicenseIds, er.Deprecated)
+		for _, et := range er.Texts {
+			harm := make([]bool, len(et.Words))
+			head := make([]bool, len(et.Words))
+			for k, c := range et.Harm {
+				harm[k] = c == 'h' || c == 'b'
+				head[k] = c == 'd' || c == 'b'
+			}
+			opt := make([]bool, len(et.Words))
+			for _, r := range et.Opt {
+				for k := max(0, r[0]); k < min(len(opt), r[1]); k++ {
+					opt[k] = true
+				}
+			}
+			words, h, hd, o := filterPlaceholders(et.Words, harm, head, opt)
+			rec.texts = append(rec.texts, licenceText{
+				words: words, harm: h, head: hd, opt: o,
+				plain: et.Words,
+				con:   BuildConcordance(words),
+			})
+		}
+		for _, ng := range rec.ngrams {
+			if hasPlaceholder(strings.Fields(ng)) {
+				continue
+			}
+			m.owners[ng] = append(m.owners[ng], i)
+			m.ngCount[i]++
+		}
+		m.recs[i] = rec
+	}
+
+	// Records whose texts AND templates are identical are one licence
+	// under two ids: collapse them into the one with the shortest id, the
+	// base licence, and drop the others.
+	dead := make([]bool, len(m.recs))
+	groups := map[string][]int{}
+	for i := range m.recs {
+		groups[m.signature(i)] = append(groups[m.signature(i)], i)
+	}
+	for _, g := range groups {
+		if len(g) < 2 {
+			continue
+		}
+		sort.Slice(g, func(a, b int) bool { return idLess(m.recs[g[a]].ids, m.recs[g[b]].ids) })
+		for _, drop := range g[1:] {
+			dead[drop] = true
+			m.recs[drop].texts = nil
+		}
+	}
+
+	// A text that is nearly the first text of a record of its own is
+	// that licence's sample left inside another record's texts: it is
+	// left out of the comparison. The shipped data carries one licence's
+	// sample text inside another record's texts and the two cannot be
+	// told apart word for word.
+	for i := range m.recs {
+		if dead[i] {
+			continue
+		}
+		kept := m.recs[i].texts[:0:0]
+		for j, t := range m.recs[i].texts {
+			if j > 0 && m.isOtherLicenceText(i, t.plain, dead) {
+				continue
+			}
+			kept = append(kept, t)
+		}
+		m.recs[i].texts = kept
+	}
+
+	// The named safety-net rules prepare the records they fall back
+	// on; what they look for is named in licence_rules.go, not here.
+	m.initNetFallback()
+	for i := range m.recs {
+		if len(m.recs[i].ngrams) > 0 {
+			m.hasNgram = true
+		}
+	}
+	return m, nil
+}
+
+// answerIDs is the ids a record is reported as: the deprecated ones out
+// when a current id of the same record holds the same text, which a merged
+// record does by the time the data is built. A record whose every id is
+// deprecated reports its ids as they are: no current name exists for the
+// text, and a wrong or missing answer is worse than an old name. Which ids
+// are deprecated comes from the data, the SPDX flag baked in by
+// assets/database, so no licence is named here.
+func answerIDs(ids, deprecated []string) []string {
+	if len(deprecated) == 0 {
+		return ids
+	}
+	dep := make(map[string]bool, len(deprecated))
+	for _, id := range deprecated {
+		dep[id] = true
+	}
+	out := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if !dep[id] {
+			out = append(out, id)
+		}
+	}
+	if len(out) == 0 {
+		return ids
+	}
+	return out
+}
+
+// signature is what a record says it is: the cleaned words of all of its
+// texts and the optional ranges of all of its templates. Two records with
+// the same signature are one licence under two ids.
+func (m *licenceMatcher) signature(rec int) string {
+	var b strings.Builder
+	for _, t := range m.recs[rec].texts {
+		b.WriteString(strings.Join(t.plain, " "))
+		b.WriteString("|opt:")
+		for _, r := range optRanges(t.opt) {
+			b.WriteString(strconv.Itoa(r[0]))
+			b.WriteByte(',')
+			b.WriteString(strconv.Itoa(r[1]))
+			b.WriteByte(';')
+		}
+		b.WriteByte('\n')
+	}
+	return b.String()
+}
+
+// idLess reports whether ids a lead with a shorter id than ids b: the
+// shortest id of the list first by length, then alphabetically, the base
+// licence ahead of its variants.
+func idLess(a, b []string) bool {
+	ia, ib := shortestID(a), shortestID(b)
+	if len(ia) != len(ib) {
+		return len(ia) < len(ib)
+	}
+	return ia < ib
+}
+
+// shortestID returns the shortest id of a list, ties by alphabet.
+func shortestID(ids []string) string {
+	best := ""
+	for _, id := range ids {
+		if best == "" || len(id) < len(best) || (len(id) == len(best) && id < best) {
+			best = id
+		}
+	}
+	return best
+}
+
+// isOtherLicenceText reports whether the cleaned words of a text are
+// nearly the first text of a record of its own. A sample of one licence
+// left inside another's texts is that licence's, not this one's. This is
+// deliberately looser than the twin rule: the shipped database carries one
+// licence's sample text inside another record's texts and the two cannot
+// be told apart word for word.
+func (m *licenceMatcher) isOtherLicenceText(rec int, plain []string, dead []bool) bool {
+	tri := trigrams(plain)
+	if len(tri) == 0 {
+		return false
+	}
+	for i := range m.recs {
+		if i == rec || dead[i] || len(m.recs[i].texts) == 0 {
+			continue
+		}
+		if trigramShare(tri, trigrams(m.recs[i].texts[0].plain)) >= dupSim {
+			return true
+		}
+	}
+	return false
+}
+
+// trigramShare is the share of the 3-word sequences two texts have in
+// common, over the ones either holds.
+func trigramShare(a, b map[string]int) float64 {
+	inter := 0
+	for k := range a {
+		if _, ok := b[k]; ok {
+			inter++
+		}
+	}
+	union := len(a) + len(b) - inter
+	if union == 0 {
+		return 0
+	}
+	return float64(inter) / float64(union)
+}
+
+// trigrams counts the 3-word sequences of words.
+func trigrams(words []string) map[string]int {
+	out := map[string]int{}
+	for i := 0; i+2 < len(words); i++ {
+		out[words[i]+" "+words[i+1]+" "+words[i+2]]++
+	}
+	return out
+}
+
+// ngramHits looks up every word window of the ngram sizes in the shared
+// map and returns, per record, how many distinct unique ngrams the file
+// holds. Windows that overlap a window already counted for the same
+// record do not count again: one signal, not eight.
+func (m *licenceMatcher) ngramHits(words []string) []int {
+	counts := make([]int, len(m.recs))
+	if len(m.owners) == 0 || len(words) < ngMinSize {
+		return counts
+	}
+	seen := make(map[string]struct{}, 256)
+	// used holds, per record, the word positions a counted ngram covers.
+	used := make(map[int]map[int]bool)
+	buf := make([]string, 0, ngMaxSize)
+	for size := ngMinSize; size <= ngMaxSize; size++ {
+		if len(words) < size {
+			break
+		}
+		for i := 0; i+size <= len(words); i++ {
+			buf = append(buf[:0], words[i:i+size]...)
+			key := strings.Join(buf, " ")
+			recs, ok := m.owners[key]
+			if !ok {
+				continue
+			}
+			if _, done := seen[key]; done {
+				continue
+			}
+			seen[key] = struct{}{}
+			for _, r := range recs {
+				positions := used[r]
+				overlap := false
+				for p := i; p < i+size; p++ {
+					if positions[p] {
+						overlap = true
+						break
+					}
+				}
+				if overlap {
+					continue
+				}
+				if positions == nil {
+					positions = map[int]bool{}
+					used[r] = positions
+				}
+				for p := i; p < i+size; p++ {
+					positions[p] = true
+				}
+				counts[r]++
+			}
+		}
+	}
+	return counts
+}
+
+// match is one confirmed placement of one record on one span.
+type match struct {
+	rec        int
+	ti         int // which text of the record it aligned to
+	start, end int
+	origStart  int // start in the words of the whole file, before spans were removed
+
+	licLen      int
+	missing     float64
+	unexplained float64
+	share       float64 // missing + unexplained
+	tentative   bool    // taken past the share, waiting for support
+}
+
+// fileWords cleans a file the same way the licence data was cleaned and
+// marks, per word left, whether a harmless difference may explain it.
+// Placeholders are taken out in the one pass, so the marks stay aligned.
+func (m *licenceMatcher) fileWords(content []byte) ([]string, []bool) {
+	words, harm, _ := MatchWords(string(content))
+	fw, fh, _, _ := filterPlaceholders(words, harm, nil, nil)
+	return fw, fh
+}
+
+// guess is the matcher's answer for one file: every licence confirmed on
+// its own text, in the order found, with no operator between them.
+func (m *licenceMatcher) guess(content []byte) []License {
+	words, meta := m.fileWords(content)
+	if len(words) < minSearch {
+		return nil
+	}
+	hits := m.ngramHits(words)
+	short := m.shortlist(words, hits)
+
+	// Confirm spans, remove them, repeat on what is left.
+	var accs []match
+	reported := map[int]bool{}
+	rest := words
+	restMeta := meta
+	// restIdx holds, beside every word of the rest, its position in
+	// the words of the whole file, so a span found in the rest can be
+	// reported at its place in the file.
+	restIdx := make([]int, len(words))
+	for i := range restIdx {
+		restIdx[i] = i
+	}
+	for round := 0; round < maxRounds && len(rest) >= minSearch; round++ {
+		fidx := trigramIndex(rest)
+		restCount := make(map[string]int, len(rest))
+		for _, w := range rest {
+			restCount[w]++
+		}
+		best := map[int]match{}
+		for _, i := range short {
+			for ti, lw := range m.recs[i].texts {
+				if len(lw.words) == 0 {
+					continue
+				}
+				// Cheap upper bound first: the words of the licence
+				// that are not in what is left at all can never be
+				// found, so a text already missing too much cannot be
+				// accepted and is not aligned.
+				licCount := make(map[string]int, len(lw.words))
+				for _, w := range lw.words {
+					licCount[w]++
+				}
+				matched := 0
+				for w, c := range licCount {
+					if r := restCount[w]; r > 0 {
+						if r < c {
+							matched += r
+						} else {
+							matched += c
+						}
+					}
+				}
+				if 1-float64(matched)/float64(len(lw.words)) > sumAllow*tentativeMul {
+					continue
+				}
+				start, end, ov, ok := align(fidx, rest, lw.words)
+				if !ok {
+					continue
+				}
+				// The hard floor: a licence whose words are barely
+				// present in the span is not a candidate.
+				if !presentEnough(ov, len(lw.words)) {
+					continue
+				}
+				var sm []bool
+				if restMeta != nil {
+					sm = restMeta[start:end]
+				}
+				if m.veto(i, ti, lw.words, rest[start:end], sm) {
+					continue
+				}
+				missing := 1 - float64(ov)/float64(len(lw.words))
+				unexplained := 1 - float64(ov)/float64(end-start)
+				c := match{rec: i, ti: ti, start: start, end: end, licLen: len(lw.words),
+					missing: missing, unexplained: unexplained, share: missing + unexplained}
+				if prev, ok := best[i]; !ok || c.share < prev.share {
+					best[i] = c
+				}
+			}
+		}
+		if len(best) == 0 {
+			break
+		}
+		list := make([]match, 0, len(best))
+		for _, c := range best {
+			list = append(list, c)
+		}
+		sort.Slice(list, func(a, b int) bool {
+			if list[a].share != list[b].share {
+				return list[a].share < list[b].share
+			}
+			if list[a].missing != list[b].missing {
+				return list[a].missing < list[b].missing
+			}
+			return list[a].rec < list[b].rec
+		})
+		top := list[0]
+
+		// Rivals on the same span: nothing is reported unless the
+		// winner is clearly the best of them. Two spans are rivals when
+		// half of the smaller one lies inside the other, so licences
+		// side by side in one file are not rivals and twins over the
+		// same words are.
+		ambiguous := false
+		for _, c := range list[1:] {
+			lo, hi := max(c.start, top.start), min(c.end, top.end)
+			if hi > lo {
+				smaller := min(c.end-c.start, top.end-top.start)
+				if float64(hi-lo) >= 0.5*float64(smaller) && c.share-top.share < rivalMargin {
+					if m.twin(top.rec, top.ti, c.rec, c.ti) {
+						// Records of nearly the same text are one
+						// licence under two ids: the best is as good
+						// as any and there is nothing to rule out.
+						continue
+					}
+					ambiguous = true
+					break
+				}
+			}
+		}
+		if ambiguous {
+			// No candidate is clear. The MIT/JSON and ISC rules are
+			// kept as the safety net they are: when one of them
+			// settles the pair, its answer stands; when nothing
+			// settles it, nothing is reported for this span.
+			only := m.emit([]match{top}, false)
+			netted := m.drop0BSDButKeepISC(content, dropMITOrJSON(content, only))
+			if len(netted) > 0 && !sameLicences(netted, only) {
+				return netted
+			}
+			if round == 0 {
+				return nil
+			}
+			break
+		}
+
+		// The acceptance share, moved by the evidence: a span about the
+		// licence's size at the head of the file may pass on less.
+		allow := sumAllow
+		head := top.start <= headWords
+		strong := float64(top.end-top.start) >= strongCover*float64(top.licLen)
+		small := float64(top.end-top.start) < fill*float64(len(rest))
+		switch {
+		case strong && head:
+			allow *= strongMul
+		case small && !head:
+			allow *= weakMul
+		}
+		if top.share > allow {
+			if round > 0 || top.share > sumAllow*tentativeMul {
+				break
+			}
+			// Tentative: taken only if another licence is then
+			// confirmed on what is left, or dropped below.
+			top.tentative = true
+		}
+		if !reported[top.rec] {
+			reported[top.rec] = true
+			top.origStart = restIdx[top.start]
+			accs = append(accs, top)
+		}
+		rest = append(rest[:top.start:top.start], rest[top.end:]...)
+		restIdx = append(restIdx[:top.start:top.start], restIdx[top.end:]...)
+		if restMeta != nil {
+			restMeta = append(restMeta[:top.start:top.start], restMeta[top.end:]...)
+		}
+	}
+
+	// A tentative licence stands only when another licence was confirmed
+	// beside it: the leftover explaining it is the evidence both are
+	// right. A big leftover that nothing explains lowers the certainty
+	// of everything found.
+	supported := false
+	for _, a := range accs {
+		if !a.tentative {
+			supported = true
+		}
+	}
+	if len(accs) > 0 && !supported {
+		accs = nil
+	}
+	bigLeft := len(rest) >= minLeft && float64(len(rest)) >= bigLeftover*float64(len(words))
+
+	out := m.emit(accs, bigLeft)
+	out = dropMITOrJSON(content, out)
+	return m.drop0BSDButKeepISC(content, out)
+}
+
+// shortlist builds the records worth aligning against: the vector
+// comparison's widest slice, then the records with ngram hits, most hits
+// first, then the records whose words the file holds most of. A record
+// that defines many unique ngrams and holds none of them lacks its own
+// distinctive words and is left out, unless it defines too few to tell.
+func (m *licenceMatcher) shortlist(words []string, hits []int) []int {
+	fileCon := BuildConcordance(words)
+	rels := make([]float64, len(m.recs))
+	for i := range m.recs {
+		best := 0.0
+		for _, t := range m.recs[i].texts {
+			if v := Relation(fileCon, t.con); v > best {
+				best = v
+			}
+		}
+		rels[i] = best
+	}
+	idx := make([]int, len(m.recs))
+	for i := range idx {
+		idx[i] = i
+	}
+	sort.Slice(idx, func(a, b int) bool {
+		if rels[idx[a]] != rels[idx[b]] {
+			return rels[idx[a]] > rels[idx[b]]
+		}
+		return idx[a] < idx[b]
+	})
+	if len(idx) > shortN {
+		idx = idx[:shortN]
+	}
+	seen := map[int]bool{}
+	short := idx[:0:0]
+	for _, i := range idx {
+		if !seen[i] {
+			seen[i] = true
+			short = append(short, i)
+		}
+	}
+	type nhit struct{ rec, n int }
+	var cands []nhit
+	for i, n := range hits {
+		if n > 0 {
+			cands = append(cands, nhit{i, n})
+		}
+	}
+	sort.Slice(cands, func(a, b int) bool {
+		if cands[a].n != cands[b].n {
+			return cands[a].n > cands[b].n
+		}
+		return cands[a].rec < cands[b].rec
+	})
+	added := 0
+	for _, c := range cands {
+		if added >= maxNgramCands {
+			break
+		}
+		if seen[c.rec] {
+			continue
+		}
+		seen[c.rec] = true
+		short = append(short, c.rec)
+		added++
+	}
+
+	// Coverage proposals: the records whose words the file holds most
+	// of. The vector comparison ranks a licence embedded in another low,
+	// because common licence words swamp it, and a licence with no unique
+	// ngrams, like MIT, has no ngram pass either. Coverage is a word
+	// count over the whole database and proposes, never answers.
+	fileCount := make(map[string]int, len(words))
+	for _, w := range words {
+		fileCount[w]++
+	}
+	type cov struct {
+		rec, matched, total int
+	}
+	var covs []cov
+	for i := range m.recs {
+		best := cov{rec: i}
+		have := false
+		for _, t := range m.recs[i].texts {
+			if len(t.words) == 0 {
+				continue
+			}
+			matched := 0
+			licCount := make(map[string]int, len(t.words))
+			for _, w := range t.words {
+				licCount[w]++
+			}
+			for w, c := range licCount {
+				if r := fileCount[w]; r > 0 {
+					if r < c {
+						matched += r
+					} else {
+						matched += c
+					}
+				}
+			}
+			if !have || matched > best.matched {
+				best = cov{rec: i, matched: matched, total: len(t.words)}
+				have = true
+			}
+		}
+		if have {
+			covs = append(covs, best)
+		}
+	}
+	sort.Slice(covs, func(a, b int) bool {
+		fa, fb := float64(covs[a].matched)/float64(covs[a].total), float64(covs[b].matched)/float64(covs[b].total)
+		if fa != fb {
+			return fa > fb
+		}
+		if covs[a].matched != covs[b].matched {
+			return covs[a].matched > covs[b].matched
+		}
+		return covs[a].rec < covs[b].rec
+	})
+	added = 0
+	for _, c := range covs {
+		if added >= covN {
+			break
+		}
+		if seen[c.rec] {
+			continue
+		}
+		seen[c.rec] = true
+		short = append(short, c.rec)
+		added++
+	}
+
+	kept := short[:0:0]
+	for _, i := range short {
+		if m.ngCount[i] >= ngMin && hits[i] == 0 {
+			continue
+		}
+		kept = append(kept, i)
+	}
+	return kept
+}
+
+// twin reports whether two records' aligned texts are one licence under
+// two ids: identical, or every word one holds and the other does not sits
+// in a part its own text marks optional. A rival between twins is not a
+// real rival.
+func (m *licenceMatcher) twin(a, ta, b, tb int) bool {
+	if a < 0 || b < 0 || a >= len(m.recs) || b >= len(m.recs) ||
+		ta >= len(m.recs[a].texts) || tb >= len(m.recs[b].texts) {
+		return false
+	}
+	at, bt := m.recs[a].texts[ta], m.recs[b].texts[tb]
+	return sameWords(at.words, at.opt, bt.words, bt.opt)
+}
+
+// sameWords is the twin rule on aligned word lists: identical, or every
+// word one holds and the other does not sits in a part its own text marks
+// optional. The shared head and tail are trimmed and the middles are
+// aligned as the runs align them, so a long licence costs only what lies
+// between its two differences.
+func sameWords(aw []string, oa []bool, bw []string, ob []bool) bool {
+	if equalSlice(aw, bw) {
+		return true
+	}
+	if len(aw) == 0 || len(bw) == 0 {
+		return false
+	}
+	// The words the two share in order stay put; only what is between
+	// the changes has to be aligned.
+	p := 0
+	for p < len(aw) && p < len(bw) && aw[p] == bw[p] {
+		p++
+	}
+	s := len(bw)
+	q := len(aw)
+	for s > p && q > p && aw[q-1] == bw[s-1] {
+		s--
+		q--
+	}
+	a := aw[p:q]
+	b := bw[p:s]
+	if len(a) > lcsMax || len(b) > lcsMax {
+		return false
+	}
+	var ua, ub map[int]bool
+	if len(a) == 0 || len(b) == 0 {
+		ua = allBut(nil, len(a))
+		ub = allBut(nil, len(b))
+	} else {
+		am, bm := lcsDiff(a, b)
+		ua = allBut(am, len(a))
+		ub = allBut(bm, len(b))
+	}
+	for i := range a {
+		if ua[i] && (p+i >= len(oa) || !oa[p+i]) {
+			return false
+		}
+	}
+	for i := range b {
+		if ub[i] && (p+i >= len(ob) || !ob[p+i]) {
+			return false
+		}
+	}
+	return true
+}
+
+// veto measures the runs of one candidate placement and reports whether
+// they are too long for the licence to be the file's.
+func (m *licenceMatcher) veto(rec, ti int, lw []string, span []string, meta []bool) bool {
+	unexp, miss := m.runs(rec, ti, lw, span, meta)
+	if runLimit > 0 && unexp > runLimit {
+		return true
+	}
+	if missLimit > 0 && miss > missLimit {
+		return true
+	}
+	return false
+}
+
+// runs measures the longest run of consecutive words of the span the
+// licence does not explain and of consecutive words of the licence missing
+// from the span. Harmless words do not count and do not break a run, and
+// neither does a word that is only a number: a list of years or numbers
+// is not a term either side failed to explain. A missing run at the end of
+// the licence, after the last word the file matched, that begins at a
+// heading is an appendix left off and does not count; with
+// forgiveCutOffEnd, any missing run at the end does not count. Other
+// cut-off endings are measured as they are.
+func (m *licenceMatcher) runs(rec, ti int, lw, span []string, meta []bool) (int, int) {
+	return m.runsWith(rec, ti, lw, span, meta, forgiveCutOffEnd)
+}
+
+// runsWith measures the runs with the end-of-licence forgiveness given
+// instead of the forgiveCutOffEnd constant, so both settings can be
+// tested.
+func (m *licenceMatcher) runsWith(rec, ti int, lw, span []string, meta []bool, forgiveTail bool) (int, int) {
+	harm := m.recs[rec].texts[ti].harm
+	opt := m.recs[rec].texts[ti].opt
+	head := m.recs[rec].texts[ti].head
+	run := 0
+	miss := 0
+	// The words the two share in order stay put; only what is between
+	// the changes has to be aligned.
+	p := 0
+	for p < len(lw) && p < len(span) && lw[p] == span[p] {
+		p++
+	}
+	s := len(span)
+	q := len(lw)
+	for s > p && q > p && lw[q-1] == span[s-1] {
+		s--
+		q--
+	}
+	a := lw[p:q]
+	b := span[p:s]
+	// lcsDiff returns the words the two share, in order; what it does
+	// not return is unmatched.
+	var unmatchedFile, unmatchedLic map[int]bool
+	if len(a) == 0 || len(b) == 0 {
+		unmatchedFile = allBut(nil, len(b))
+		unmatchedLic = allBut(nil, len(a))
+	} else if len(a) <= lcsMax && len(b) <= lcsMax {
+		am, bm := lcsDiff(a, b)
+		unmatchedLic = allBut(am, len(a))
+		unmatchedFile = allBut(bm, len(b))
+	} else {
+		return runUnknown, runUnknown
+	}
+	unmatchedFile = shift(unmatchedFile, p)
+	unmatchedLic = shift(unmatchedLic, p)
+
+	// The longest run of span words the licence does not explain.
+	cur := 0
+	for i := 0; i < len(span); i++ {
+		if !unmatchedFile[i] {
+			cur = 0
+			continue
+		}
+		if (i < len(meta) && meta[i]) || numericWord(span[i]) {
+			continue
+		}
+		cur++
+		if cur > run {
+			run = cur
+		}
+	}
+
+	// The last word of the licence the file matched: a missing run that
+	// starts after it is at the end of the licence.
+	lastMatch := -1
+	for i := 0; i < len(lw); i++ {
+		if !unmatchedLic[i] {
+			lastMatch = i
+		}
+	}
+	headAt := func(i int) bool { return i >= 0 && i < len(head) && head[i] }
+	skipped := func(i int) bool {
+		return (i < len(harm) && harm[i]) || (i < len(opt) && opt[i])
+	}
+	cur, runStart := 0, -1
+	endRun := func() {
+		if cur > 0 && runStart > lastMatch && lastMatch >= 0 {
+			// The run is at the end of the licence.
+			// forgiveCutOffEnd forgives any of them; otherwise only an
+			// appendix, a run that begins at a heading, is forgiven.
+			app := headAt(lastMatch) || headAt(runStart)
+			for i := lastMatch + 1; i < runStart && !app; i++ {
+				if headAt(i) {
+					app = true
+				}
+			}
+			if !app && !forgiveTail && cur > miss {
+				miss = cur
+			}
+		} else if cur > miss {
+			miss = cur
+		}
+		cur, runStart = 0, -1
+	}
+	for i := 0; i < len(lw); i++ {
+		if !unmatchedLic[i] {
+			endRun()
+			continue
+		}
+		if skipped(i) {
+			continue
+		}
+		if cur == 0 {
+			runStart = i
+		}
+		cur++
+	}
+	endRun()
+	return run, miss
+}
+
+// presentEnough is the hard floor on how much of a licence must be
+// present: the share of its words the span holds. A miss is better than a
+// wrong answer, so a placement barely holding the licence is not a
+// candidate at all.
+func presentEnough(overlap, licLen int) bool {
+	return float64(overlap)/float64(licLen) >= minPresent
+}
+
+// emit turns accepted spans into matches in file order, ids sorted
+// ascending so a record listing several identical-text ids gives the
+// current one first: the deprecated ids are already out of answer, and
+// sorted, "GPL-x.y-only" leads its alternatives. The score is the share
+// of the two lengths explained, 0 to 100.
+func (m *licenceMatcher) emit(accs []match, bigLeft bool) []License {
+	slices.SortStableFunc(accs, func(a, b match) int { return a.origStart - b.origStart })
+	var matches []License
+	for _, a := range accs {
+		ids := slices.Clone(m.recs[a.rec].answer)
+		sort.Strings(ids)
+		method := MatchTypeText
+		if a.tentative || bigLeft {
+			method = MatchTypeAmbiguous
+		}
+		matches = append(matches, License{
+			LicenseIds:      ids,
+			ScorePercentage: clampScore(100 * (1 - (a.missing+a.unexplained)/2)),
+			MatchType:       method,
+		})
+	}
+	return matches
+}
+
+// clampScore keeps a score within 0 to 100 exactly: a share of two
+// lengths cannot go past either end, but the arithmetic is floats.
+func clampScore(v float64) float64 {
+	if v < 0 {
+		return 0
+	}
+	if v > 100 {
+		return 100
+	}
+	return v
+}
+
+// sameLicences reports whether two match lists hold the same ids in the
+// same order.
+func sameLicences(a, b []License) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if !slices.Equal(a[i].LicenseIds, b[i].LicenseIds) {
+			return false
+		}
+	}
+	return true
+}

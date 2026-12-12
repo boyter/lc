@@ -61,40 +61,33 @@ func TestIsLicenceFileCaseInsensitive(t *testing.T) {
 	}
 }
 
-func TestJaccardSimilarityProperties(t *testing.T) {
-	for _, in := range similarityTextInput() {
-		checkJaccardProperties(t, in)
-	}
-}
-
 func TestRelationProperties(t *testing.T) {
 	for _, in := range similarityTextInput() {
 		checkRelationProperties(t, in)
 	}
 }
 
-// guessLicenseProperties checks GuessLicense on the real licence texts
-// the fuzz targets use as examples: at least one result, scores between
-// 60 and 100, known ids and the same answer twice.
-func guessLicenseProperties(t *testing.T, lg *LicenceGuesser) {
-	t.Helper()
+// TestMatchProperties checks the matcher on the real licence texts the
+// fuzz target uses as examples: scores between 0 and 100 exactly, known
+// ids and the same answer twice. The database texts must be found; the
+// repository licence seed is cut to 4 KB and a cut-off ending is not
+// forgiven by default (forgiveCutOffEnd), so it is only checked for the
+// properties, and the whole file is checked in
+// TestRepositoryLicenceFound.
+func TestMatchProperties(t *testing.T) {
+	m := sharedMatcher()
 	texts := guessSeedTexts()
 	if len(texts) == 0 {
-		t.Fatal("no guesser example texts found")
+		t.Fatal("no matcher example texts found")
 	}
-	for _, text := range texts {
-		results := lg.GuessLicense([]byte(text))
-		if len(results) == 0 {
-			t.Fatalf("GuessLicense returned no results for licence text starting %q", text[:40])
+	for i, text := range texts {
+		checkMatch(t, m, text)
+		if i == 0 {
+			// The 4 KB cut of the repository licence.
+			continue
 		}
-		checkGuessLicense(t, lg, text)
+		if len(m.guess([]byte(text))) == 0 {
+			t.Fatalf("guess returned no results for licence text starting %q", text[:40])
+		}
 	}
-}
-
-func TestGuessLicenseCommonProperties(t *testing.T) {
-	guessLicenseProperties(t, testGuesser(true, true, false))
-}
-
-func TestGuessLicenseFullProperties(t *testing.T) {
-	guessLicenseProperties(t, testGuesser(true, true, true))
 }

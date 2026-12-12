@@ -5,8 +5,8 @@
 # Usage: ./fuzz.sh [seconds]   (default 10)
 #
 # Memory: Go starts one fuzzing process per CPU and the shared licence
-# database takes about 1.5 GB, so we always pass -parallel=2 and check
-# available memory before the guesser targets.
+# database takes about 100 MB, so we always pass -parallel=2 and check
+# available memory before the matcher targets.
 
 set -euo pipefail
 
@@ -23,14 +23,12 @@ TARGETS=(
 	FuzzSpdxExpression
 	FuzzIsLicenceFile
 	FuzzIsBinary
-	FuzzJaccardSimilarity
 	FuzzRelation
-	FuzzGuessLicenseCommon
-	FuzzGuessLicenseFull
+	FuzzMatch
 )
 
-# Targets that share one loaded licence guesser (~1.5 GB).
-GUESS_TARGETS=" FuzzGuessLicenseCommon FuzzGuessLicenseFull "
+# Targets that share one loaded licence database (~100 MB).
+GUESS_TARGETS=" FuzzMatch "
 
 run_target() {
 	local target=$1
@@ -41,8 +39,8 @@ run_target() {
 		else
 			local avail
 			avail=$(free --mebi | awk '/^Mem:/ {print $7}')
-			if (( avail < 12288 )); then
-				echo "refusing to fuzz $target: only ${avail} MiB available, need 12288 MiB" >&2
+			if (( avail < 2048 )); then
+				echo "refusing to fuzz $target: only ${avail} MiB available, need 2048 MiB" >&2
 				exit 1
 			fi
 		fi

@@ -1,6 +1,3 @@
-# github.com/BobuSumisu/aho-corasick v1.0.3
-## explicit; go 1.14
-github.com/BobuSumisu/aho-corasick
 # github.com/boyter/gocodewalker v1.5.2-0.20260915052357-79ea126d5360
 ## explicit; go 1.23.0
 github.com/boyter/gocodewalker
@@ -15,9 +12,6 @@ github.com/spf13/cobra
 # github.com/spf13/pflag v1.0.9
 ## explicit; go 1.12
 github.com/spf13/pflag
-# github.com/texttheater/golang-levenshtein v1.0.1
-## explicit; go 1.13
-github.com/texttheater/golang-levenshtein/levenshtein
 # golang.org/x/sync v0.12.0
 ## explicit; go 1.23.0
 golang.org/x/sync/errgroup

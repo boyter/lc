@@ -31,20 +31,20 @@ func sampleResults() []FileResult {
 		}}},
 		{Path: "cutlong.txt", Truncated: true},
 		{Path: "multi.txt", Detection: Detection{LicenceFile: true, Matches: []Match{
-			{LicenseIDs: []string{"MIT"}, Score: 96.7, Method: MatchTypeKeyword},
+			{LicenseIDs: []string{"MIT"}, Score: 96.7, Method: MatchTypeText},
 			{LicenseIDs: []string{"JSON"}, Score: 94.35128, Method: MatchTypeVector},
 		}}},
 		{Path: "gpl.txt", Detection: Detection{LicenceFile: true, Matches: []Match{
-			{LicenseIDs: []string{"GPL-3.0", "GPL-3.0-or-later"}, Score: 100, Method: MatchTypeKeyword},
+			{LicenseIDs: []string{"GPL-3.0", "GPL-3.0-or-later"}, Score: 100, Method: MatchTypeText},
 		}}},
 		{Path: `a,b.txt`, Detection: Detection{Matches: []Match{
 			{LicenseIDs: []string{"Apache-2.0"}, Score: 100, Method: MatchTypeSpdx},
 		}}},
 		{Path: `quote"x.txt`, Detection: Detection{Matches: []Match{
-			{LicenseIDs: nil, Score: 93.45, Method: MatchTypeBlended},
+			{LicenseIDs: nil, Score: 93.45, Method: MatchTypeAmbiguous},
 		}}},
 		{Path: "weird\nname.go", Detection: Detection{LicenceFile: true, Matches: []Match{
-			{LicenseIDs: []string{"MIT"}, Score: 80, Method: MatchTypeBlended},
+			{LicenseIDs: []string{"MIT"}, Score: 80, Method: MatchTypeAmbiguous},
 		}}},
 	}
 }

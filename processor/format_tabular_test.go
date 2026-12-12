@@ -229,7 +229,7 @@ func TestTabularFormatInheritUnidentified(t *testing.T) {
 func TestTabularFormatInheritAllMatches(t *testing.T) {
 	results := []FileResult{
 		{Path: "LICENSE", Detection: Detection{LicenceFile: true, Matches: []Match{
-			{LicenseIDs: []string{"MIT"}, Score: 96.7, Method: MatchTypeKeyword},
+			{LicenseIDs: []string{"MIT"}, Score: 96.7, Method: MatchTypeText},
 			{LicenseIDs: []string{"JSON"}, Score: 94.4, Method: MatchTypeVector},
 		}}},
 		inheritPlain("a.go"),

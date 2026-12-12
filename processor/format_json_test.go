@@ -87,7 +87,7 @@ const wantJsonSample = `[
               "GPL-3.0-or-later"
             ],
             "score": 100,
-            "method": "Keyword"
+            "method": "Text"
           }
         ]
       },
@@ -99,7 +99,7 @@ const wantJsonSample = `[
               "MIT"
             ],
             "score": 96.7,
-            "method": "Keyword"
+            "method": "Text"
           },
           {
             "license_ids": [
@@ -118,7 +118,7 @@ const wantJsonSample = `[
               "MIT"
             ],
             "score": 80,
-            "method": "Blended"
+            "method": "Ambiguous"
           }
         ]
       }
@@ -138,7 +138,7 @@ const wantJsonSample = `[
           "GPL-3.0-or-later"
         ],
         "score": 100,
-        "method": "Keyword"
+        "method": "Text"
       }
     ],
     "expressions": [],
@@ -157,7 +157,7 @@ const wantJsonSample = `[
           "MIT"
         ],
         "score": 96.7,
-        "method": "Keyword"
+        "method": "Text"
       },
       {
         "license_ids": [
@@ -200,7 +200,7 @@ const wantJsonSample = `[
               "GPL-3.0-or-later"
             ],
             "score": 100,
-            "method": "Keyword"
+            "method": "Text"
           }
         ]
       },
@@ -212,7 +212,7 @@ const wantJsonSample = `[
               "MIT"
             ],
             "score": 96.7,
-            "method": "Keyword"
+            "method": "Text"
           },
           {
             "license_ids": [
@@ -231,7 +231,7 @@ const wantJsonSample = `[
               "MIT"
             ],
             "score": 80,
-            "method": "Blended"
+            "method": "Ambiguous"
           }
         ]
       }
@@ -248,7 +248,7 @@ const wantJsonSample = `[
       {
         "license_ids": [],
         "score": 93.45,
-        "method": "Blended"
+        "method": "Ambiguous"
       }
     ],
     "expressions": [],
@@ -297,7 +297,7 @@ const wantJsonSample = `[
           "MIT"
         ],
         "score": 80,
-        "method": "Blended"
+        "method": "Ambiguous"
       }
     ],
     "expressions": [],
@@ -477,7 +477,7 @@ func TestJsonFormatInherited(t *testing.T) {
           "MIT"
         ],
         "score": 96.7,
-        "method": "Keyword"
+        "method": "Text"
       }
     ],
     "expressions": [],
@@ -501,7 +501,7 @@ func TestJsonFormatInherited(t *testing.T) {
               "MIT"
             ],
             "score": 96.7,
-            "method": "Keyword"
+            "method": "Text"
           }
         ]
       }
@@ -525,7 +525,7 @@ func TestJsonFormatInherited(t *testing.T) {
               "MIT"
             ],
             "score": 96.7,
-            "method": "Keyword"
+            "method": "Text"
           }
         ]
       }

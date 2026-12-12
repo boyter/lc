@@ -68,8 +68,9 @@ func TestOldBugReports(t *testing.T) {
 			name: "issue-39-dash", issue: 39,
 			file: "issue-39-dash.txt", filename: "COPYING",
 			notReported: []string{"BSD-4-Clause-UC"},
-			// Still reported as BSD-4-Clause-UC 75.5%: plan 2.5.
-			knownFailure: "2.5",
+			// Reported as BSD-3-Clause, the Regents text the file
+			// leads with, ambiguous because the GPL section after it
+			// is not explained: the 2.5 matcher got this right.
 		},
 		{
 			name: "issue-40-nnn", issue: 40,

@@ -13,7 +13,7 @@ import (
 )
 
 // TestNotEvilRuleLicences checks the issue #36 fix end to end through the
-// shared guesser: MIT and JSON are told apart by the "not evil" sentence.
+// matcher: MIT and JSON are told apart by the "not evil" sentence.
 func TestNotEvilRuleLicences(t *testing.T) {
 	jsonText, err := jsonLicenceText(t)
 	if err != nil {
@@ -54,19 +54,15 @@ func TestNotEvilRuleLicences(t *testing.T) {
 		{"json-licence", []byte(jsonText), "JSON"},
 		{"json-sentence-split", []byte(splitText), "JSON"},
 		{"json-in-comments", []byte(comment.String()), "JSON"},
-		// Capitals: the "not evil" sentence in capitals. The whole
-		// licence in capitals is NOT tested here: it is not detected at
-		// all even without this rule, because the keyword guesser's
-		// Levenshtein step compares raw text (a documented trap in
-		// plan/CONTEXT.md). Changing that is another plan's job.
+		// Capitals: the "not evil" sentence in capitals.
 		{"json-sentence-in-capitals", []byte(strings.Replace(jsonText, "The Software shall be used for Good, not Evil.", "THE SOFTWARE SHALL BE USED FOR GOOD, NOT EVIL.", 1)), "JSON"},
 		{"mit-holder-json-ltd", jsonLtdText, "MIT"},
 	}
 
-	lg := sharedGuesser()
+	lg := sharedMatcher()
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := lg.GuessLicense(tc.content)
+			got := lg.guess(tc.content)
 			var reported []string
 			for _, m := range got {
 				reported = append(reported, m.LicenseIds...)
@@ -151,8 +147,8 @@ func readFileOrDie(t *testing.T, path string) []byte {
 }
 
 // TestIscRuleLicences checks the 0BSD/ISC rule end to end through the
-// shared guesser: four real licence files and the five SPDX texts that
-// share the "provided that the above copyright notice" phrase.
+// matcher: four real licence files and the five SPDX texts that share the
+// "provided that the above copyright notice" phrase.
 func TestIscRuleLicences(t *testing.T) {
 	cases := []struct {
 		name string
@@ -162,29 +158,31 @@ func TestIscRuleLicences(t *testing.T) {
 		spdx string
 		want []string
 	}{
-		// ISC files that 0BSD used to swallow: the keyword guesser
-		// misses ISC on go-spew and secp256k1, so the rule adds it.
+		// ISC files whose text the matcher's own passes can leave to
+		// the rule.
 		{"go-spew", filepath.Join("testdata", "isc", "davecgh_go-spew_v1.1.1.txt"), "", []string{"ISC"}},
 		{"coder-websocket", filepath.Join("testdata", "isc", "coder_websocket_v1.8.15.txt"), "", []string{"ISC"}},
 		{"secp256k1", filepath.Join("testdata", "isc", "secp256k1_v4_v4.0.1.txt"), "", []string{"ISC"}},
 		// Genuine 0BSD (the xz source file). No condition sentence, so
-		// the rule does not touch it: it reports what it reported
-		// before, 0BSD and the ISC match the keyword guesser finds.
-		{"xz-0bsd", filepath.Join("testdata", "isc", "mikelolasagasti_xz_v1.0.1.txt"), "", []string{"0BSD", "ISC"}},
-		// The ISC SPDX text: 0BSD was listed next to ISC before, which
-		// was wrong; now only ISC.
+		// the rule does not touch it. The matcher confirms 0BSD on its
+		// own text; the extra ISC the old keyword pass used to add on
+		// top is gone: one licence, and only that one.
+		{"xz-0bsd", filepath.Join("testdata", "isc", "mikelolasagasti_xz_v1.0.1.txt"), "", []string{"0BSD"}},
+		// The ISC SPDX text: only ISC.
 		{"spdx-isc", "", "ISC", []string{"ISC"}},
-		// The 0BSD SPDX text still reports 0BSD, with the ISC match it
-		// always had: the rule only acts with the condition sentence.
-		{"spdx-0bsd", "", "0BSD", []string{"0BSD", "ISC"}},
-		// NTP, HPND and curl share the phrase but match nothing on the
-		// common database today, so the rule leaves them untouched.
-		{"spdx-ntp", "", "NTP", nil},
-		{"spdx-hpnd", "", "HPND", nil},
-		{"spdx-curl", "", "curl", nil},
+		// The 0BSD SPDX text reports 0BSD alone: the rule only acts
+		// with the condition sentence, and the matcher no longer adds
+		// ISC beside a confirmed 0BSD.
+		{"spdx-0bsd", "", "0BSD", []string{"0BSD"}},
+		// NTP, HPND and curl share the phrase. The old common database
+		// matched none of them; the matcher confirms each on its own
+		// text, and the rule leaves the confirmed licence alone.
+		{"spdx-ntp", "", "NTP", []string{"NTP"}},
+		{"spdx-hpnd", "", "HPND", []string{"HPND"}},
+		{"spdx-curl", "", "curl", []string{"curl"}},
 	}
 
-	lg := sharedGuesser()
+	lg := sharedMatcher()
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			var content []byte
@@ -193,7 +191,7 @@ func TestIscRuleLicences(t *testing.T) {
 			} else {
 				content = readFileOrDie(t, tc.path)
 			}
-			got := lg.GuessLicense(content)
+			got := lg.guess(content)
 			var reported []string
 			for _, m := range got {
 				reported = append(reported, m.LicenseIds...)
@@ -205,31 +203,10 @@ func TestIscRuleLicences(t *testing.T) {
 	}
 }
 
-// TestIscRuleAlsoOnFullDatabase checks the rule inside GuessLicense also
-// applies on the full database pass, which Detect runs when the common one
-// finds nothing, and gives the same answer there.
-func TestIscRuleAlsoOnFullDatabase(t *testing.T) {
-	lg := *sharedGuesser()
-	lg.UseFullDatabase = true
-	content := readFileOrDie(t, filepath.Join("testdata", "isc", "davecgh_go-spew_v1.1.1.txt"))
-	got := lg.GuessLicense(content)
-	var reported []string
-	for _, m := range got {
-		reported = append(reported, m.LicenseIds...)
-	}
-	if !slices.Equal(reported, []string{"ISC"}) {
-		t.Fatalf("want exactly [ISC], got %v: %+v", reported, got)
-	}
-}
-
 // TestDrop0BSDButKeepISC checks the rule function itself with made-up
 // matches.
 func TestDrop0BSDButKeepISC(t *testing.T) {
-	lg := *sharedGuesser()
-	// A copy whose cutoff no real text reaches, so the ISC the rule
-	// would add never qualifies.
-	high := *sharedGuesser()
-	high.cutoffPercentage = 99
+	lg := sharedMatcher()
 
 	zeroBSD := License{LicenseIds: []string{"0BSD"}}
 	isc := License{LicenseIds: []string{"ISC"}}
@@ -262,7 +239,6 @@ func TestDrop0BSDButKeepISC(t *testing.T) {
 		{"phrase-fuller-only-adds-nothing", fullerOnly, []License{zeroBSD}, nil, false},
 		{"phrase-isc-present-no-add", realISC, []License{zeroBSD, isc}, []string{"ISC"}, false},
 		{"phrase-below-cutoff-adds-nothing", notISC, []License{zeroBSD}, nil, false},
-		{"phrase-below-cutoff-high-cutoff", realISC, []License{zeroBSD}, nil, false}, // cutoff set below
 		{"adds-isc-by-vector-score", realISC, []License{zeroBSD, other}, []string{"MIT", "ISC"}, true},
 		{"no-0bsd-untouched", realISC, []License{other}, []string{"MIT"}, false},
 		{"empty-list", realISC, nil, nil, false},
@@ -270,11 +246,7 @@ func TestDrop0BSDButKeepISC(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			use := lg
-			if tc.name == "phrase-below-cutoff-high-cutoff" {
-				use = high
-			}
-			got := use.drop0BSDButKeepISC(tc.content, tc.in)
+			got := lg.drop0BSDButKeepISC(tc.content, tc.in)
 			var ids []string
 			for _, m := range got {
 				ids = append(ids, m.LicenseIds...)

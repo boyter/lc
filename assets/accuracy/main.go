@@ -213,7 +213,7 @@ func run(o options) error {
 		return fmt.Errorf("cannot find assets/accuracy/negatives")
 	}
 
-	texts, err := readLicenceTexts(licDir)
+	src, err := readLicenceTexts(licDir)
 	if err != nil {
 		return err
 	}
@@ -225,7 +225,7 @@ func run(o options) error {
 	}
 	var builtSets []built
 	add := func(name string, cases []Case) { builtSets = append(builtSets, built{name, cases}) }
-	spdx, err := buildSpdxCases(licDir)
+	spdx, err := buildSpdxCases(src)
 	if err != nil {
 		return err
 	}
@@ -234,7 +234,7 @@ func run(o options) error {
 		return err
 	}
 	add("spdx", spdx)
-	add("changed", buildChangedCases(texts))
+	add("changed", buildChangedCases(src))
 	add("negative", negatives)
 
 	// Keep only the chosen sets; --sample thins the changed set.

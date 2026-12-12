@@ -5,7 +5,9 @@ tallies right, extra (expected plus others), wrong, missed and top (highest
 scoring match is the expected one). Identical-text ids count as the same.
 
 - `spdx` — the 423 texts in `assets/database/licenses/`; a floor, not real
-  accuracy, since the database was built from them.
+  accuracy, since the database was built from them. A text whose id SPDX has
+  deprecated is labelled with the current id of the same text, so a bare
+  GNU text expects the `-only` id and not the retired bare one.
 - `changed` — each text under six changes: `copyright` (placeholders filled
   in), `rewrap` (60 columns), `slashes` (`// `), `block` (`/* ... */`),
   `surrounded` (prose around), `cut` (last quarter removed).

@@ -16,7 +16,7 @@ import (
 func inheritLicence(path string, ids ...string) FileResult {
 	return FileResult{Path: path, Detection: Detection{
 		LicenceFile: true,
-		Matches:     []Match{{LicenseIDs: ids, Score: 96.7, Method: MatchTypeKeyword}},
+		Matches:     []Match{{LicenseIDs: ids, Score: 96.7, Method: MatchTypeText}},
 	}}
 }
 

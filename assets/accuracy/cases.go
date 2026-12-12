@@ -42,14 +42,37 @@ func capContent(b []byte) []byte {
 	return b
 }
 
+// spdxSource is the SPDX list as the accuracy sets read it.
+type spdxSource struct {
+	// Texts holds every licence text by id.
+	Texts map[string]string
+	// Current maps an id SPDX has deprecated to the id, alphabetically
+	// first, that holds the same cleaned text and is not deprecated: the
+	// name such a file is given now. A bare GNU text says neither only
+	// nor or-later, so it is labelled with a current id and not with the
+	// bare id SPDX retired. An id with no current twin keeps its own id:
+	// a miss is better than a wrong answer, and so is an old name.
+	Current map[string]string
+}
+
+// expected returns the id a text of id is counted against.
+func (s spdxSource) expected(id string) string {
+	if cur, ok := s.Current[id]; ok {
+		return cur
+	}
+	return id
+}
+
 // readLicenceTexts reads the SPDX licence texts from dir. Each file is one
-// licence with a "licenseId" and a "licenseText".
-func readLicenceTexts(dir string) (map[string]string, error) {
+// licence with a "licenseId" and a "licenseText", and says whether SPDX
+// has deprecated the id.
+func readLicenceTexts(dir string) (spdxSource, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return nil, fmt.Errorf("reading %s: %w", dir, err)
+		return spdxSource{}, fmt.Errorf("reading %s: %w", dir, err)
 	}
 	texts := make(map[string]string)
+	deprecated := make(map[string]string)
 	for _, e := range entries {
 		name := e.Name()
 		if e.IsDir() || !strings.HasSuffix(name, ".json") {
@@ -57,39 +80,75 @@ func readLicenceTexts(dir string) (map[string]string, error) {
 		}
 		raw, err := os.ReadFile(filepath.Join(dir, name))
 		if err != nil {
-			return nil, fmt.Errorf("reading %s: %w", name, err)
+			return spdxSource{}, fmt.Errorf("reading %s: %w", name, err)
 		}
 		var data struct {
-			LicenseID   string `json:"licenseId"`
-			LicenseText string `json:"licenseText"`
+			LicenseID             string `json:"licenseId"`
+			LicenseText           string `json:"licenseText"`
+			IsDeprecatedLicenseId bool   `json:"isDeprecatedLicenseId"`
 		}
 		if err := json.Unmarshal(raw, &data); err != nil {
-			return nil, fmt.Errorf("parsing %s: %w", name, err)
+			return spdxSource{}, fmt.Errorf("parsing %s: %w", name, err)
 		}
 		if data.LicenseID == "" || data.LicenseText == "" {
-			return nil, fmt.Errorf("%s: no licenseId or licenseText", name)
+			return spdxSource{}, fmt.Errorf("%s: no licenseId or licenseText", name)
 		}
 		texts[data.LicenseID] = data.LicenseText
+		if data.IsDeprecatedLicenseId {
+			deprecated[data.LicenseID] = processor.LcCleanText(data.LicenseText)
+		}
 	}
 	if len(texts) == 0 {
-		return nil, fmt.Errorf("no licences found in %s", dir)
+		return spdxSource{}, fmt.Errorf("no licences found in %s", dir)
 	}
-	return texts, nil
+	return spdxSource{Texts: texts, Current: currentIDs(texts, deprecated)}, nil
+}
+
+// currentIDs maps each deprecated id to the id, alphabetically first, that
+// holds the same cleaned text and is not itself deprecated. Both the flag
+// and the sameness of the texts come from the data, so no licence is named
+// here.
+func currentIDs(texts, deprecated map[string]string) map[string]string {
+	if len(deprecated) == 0 {
+		return nil
+	}
+	byText := map[string][]string{}
+	for _, id := range sortedKeys(texts) {
+		if deprecated[id] != "" {
+			continue
+		}
+		c := processor.LcCleanText(texts[id])
+		byText[c] = append(byText[c], id)
+	}
+	out := map[string]string{}
+	for _, id := range sortedKeys(deprecated) {
+		if cands := byText[deprecated[id]]; len(cands) > 0 {
+			out[id] = cands[0]
+		}
+	}
+	return out
+}
+
+// sortedKeys returns the keys of a map in order, so a run never depends on
+// Go's map order.
+func sortedKeys[V any](m map[string]V) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // buildSpdxCases returns one case per SPDX text in dir.
-func buildSpdxCases(dir string) ([]Case, error) {
-	texts, err := readLicenceTexts(dir)
-	if err != nil {
-		return nil, err
-	}
-	cases := make([]Case, 0, len(texts))
-	for id, text := range texts {
+func buildSpdxCases(src spdxSource) ([]Case, error) {
+	cases := make([]Case, 0, len(src.Texts))
+	for id, text := range src.Texts {
 		cases = append(cases, Case{
 			Set:      "spdx",
 			Name:     id,
 			Content:  capContent([]byte(text)),
-			Expected: id,
+			Expected: src.expected(id),
 		})
 	}
 	sort.Slice(cases, func(i, j int) bool { return cases[i].Name < cases[j].Name })
@@ -98,7 +157,8 @@ func buildSpdxCases(dir string) ([]Case, error) {
 
 // buildChangedCases returns every SPDX text under every change, as its own
 // case. The order is fixed: sorted by name within each change.
-func buildChangedCases(texts map[string]string) []Case {
+func buildChangedCases(src spdxSource) []Case {
+	texts := src.Texts
 	ids := make([]string, 0, len(texts))
 	for id := range texts {
 		ids = append(ids, id)
@@ -113,7 +173,7 @@ func buildChangedCases(texts map[string]string) []Case {
 				Group:    c.name,
 				Name:     c.caseName(id),
 				Content:  capContent([]byte(c.apply(texts[id]))),
-				Expected: id,
+				Expected: src.expected(id),
 			})
 		}
 	}

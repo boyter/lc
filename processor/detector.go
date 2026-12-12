@@ -32,22 +32,17 @@ type Detection struct {
 // Detector runs licence detection on file contents. One Detector loads the
 // licence database once and is safe to use from many goroutines at once.
 type Detector struct {
-	common LicenceGuesser
-	full   LicenceGuesser
+	matcher *licenceMatcher
 }
 
 // NewDetector loads the licence data once and returns a Detector ready for
-// use. Both the common and full guessers share the one loaded database.
+// use.
 func NewDetector() (*Detector, error) {
-	common := LicenceGuesser{keyword: true, vectorspace: true, cutoffPercentage: 60}
-	if err := common.loadDatabase(); err != nil {
+	m, err := newLicenceMatcher()
+	if err != nil {
 		return nil, err
 	}
-	// The full guesser is a copy of the struct value with the full database
-	// switched on, so the data above is loaded once and shared.
-	full := common
-	full.UseFullDatabase = true
-	return &Detector{common: common, full: full}, nil
+	return &Detector{matcher: m}, nil
 }
 
 // Detect runs all detection for one file and never touches the disk. It is
@@ -79,12 +74,7 @@ func (d *Detector) Detect(filename string, content []byte) Detection {
 		return Detection{Matches: ids, Expressions: expressions}
 	}
 
-	// Guess against the common database first, and only use the full one
-	// when nothing was found
-	license := d.common.GuessLicense(content)
-	if len(license) == 0 {
-		license = d.full.GuessLicense(content)
-	}
+	license := d.matcher.guess(content)
 
 	if len(license) == 0 {
 		return Detection{LicenceFile: true, Matches: ids, Expressions: expressions}

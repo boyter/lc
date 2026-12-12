@@ -6,18 +6,13 @@ import (
 	"testing"
 )
 
-func TestNgamOne(t *testing.T) {
-	ngrams := findNgrams([]string{"1", "2", "3", "4"}, 1)
-
-	if len(ngrams) != 4 {
-		t.Errorf("should be 4")
+func TestDedupeStrings(t *testing.T) {
+	got := dedupeStrings([]string{"b", "b", "a"})
+	if len(got) != 2 || got[0] != "b" || got[1] != "a" {
+		t.Errorf("got %v", got)
 	}
-}
-
-func TestNgamThree(t *testing.T) {
-	ngrams := findNgrams([]string{"1", "2", "3", "4"}, 3)
-
-	if len(ngrams) != 2 {
-		t.Errorf("should be 2")
+	got = dedupeStrings(nil)
+	if got != nil {
+		t.Errorf("nil in, nil out, got %v", got)
 	}
 }

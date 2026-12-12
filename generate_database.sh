@@ -9,7 +9,7 @@ go build
 popd || exit
 
 echo "copying the database..."
-cp ./assets/database/database_keywords.json .
+cp ./assets/database/licence_database.json .
 
 echo "running go generate..."
 go generate

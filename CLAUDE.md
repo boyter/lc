@@ -25,7 +25,7 @@ golangci-lint run               # Lint
 ./generate_database.sh          # Build DB, copy JSON, run go generate, test
 ```
 
-This builds `assets/database/`, produces `database_keywords.json`, then `go generate` (via `scripts/include.go`) embeds it as base64 in `processor/constants.go`.
+This builds `assets/database/`, produces `licence_database.json`, then `go generate` (via `scripts/include.go`) embeds it as base64 in `processor/constants.go`.
 
 ## Architecture
 
@@ -43,7 +43,7 @@ This builds `assets/database/`, produces `database_keywords.json`, then `go gene
 - `common.go` — Shared utilities and compiled regex patterns for license filename detection
 
 
-**`assets/database/`** — Database builder that processes 425+ SPDX license definition files into `database_keywords.json`.
+**`assets/database/`** — Database builder that processes 425+ SPDX license definition files into `licence_database.json`.
 
 ## Detection Pipeline
 
