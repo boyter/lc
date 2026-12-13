@@ -163,6 +163,10 @@ func TestIscRuleLicences(t *testing.T) {
 		{"go-spew", filepath.Join("testdata", "isc", "davecgh_go-spew_v1.1.1.txt"), "", []string{"ISC"}},
 		{"coder-websocket", filepath.Join("testdata", "isc", "coder_websocket_v1.8.15.txt"), "", []string{"ISC"}},
 		{"secp256k1", filepath.Join("testdata", "isc", "secp256k1_v4_v4.0.1.txt"), "", []string{"ISC"}},
+		// The honk LICENSE from the abandoned 2.0 branch: a short
+		// preamble, then the ISC licence in // comments. Saved exactly
+		// as v2_license_test.go held it. ISC and nothing else.
+		{"honk-isc-preamble", filepath.Join("testdata", "isc", "honk_isc.txt"), "", []string{"ISC"}},
 		// Genuine 0BSD (the xz source file). No condition sentence, so
 		// the rule does not touch it. The matcher confirms 0BSD on its
 		// own text; the extra ISC the old keyword pass used to add on
