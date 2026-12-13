@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 #
 # Runs every check on the code: formatting, vet (including the fuzz code
-# built with -tags fuzz), lint, tests and builds for all supported
-# platforms. Exits non-zero on the first failure. The race detector and
+# built with -tags fuzz), lint, tests, SPDX output validation (when
+# docker is found) and builds for all supported platforms. Exits
+# non-zero on the first failure. The race detector and
 # the fuzz targets are NOT part of this: run them by hand with ./race.sh
 # and ./fuzz.sh.
 
@@ -71,7 +72,23 @@ go build -o "$BUILD_DIR/accuracy" ./assets/accuracy || bad "build accuracy"
   --check assets/accuracy/baseline.json || bad "accuracy dropped"
 good "accuracy"
 
-# 6. Cross builds.
+# 6. SPDX output, validated with the official tools in a pinned Docker
+# image (plan 4.8). The first run builds the image, the only network
+# step; later runs reuse it. Never fails for a missing or unanswering
+# docker: the step is skipped with a clear line instead.
+step "spdx"
+if ! command -v docker >/dev/null 2>&1; then
+  echo "SKIPPED: spdx (docker not found)"
+elif ! docker info >/dev/null 2>&1; then
+  echo "SKIPPED: spdx (docker daemon not answering)"
+else
+  echo "   note: the first run builds the validator image; later runs reuse it"
+  spdx_start=$SECONDS
+  ./scripts/spdxcheck.sh || bad "spdxcheck"
+  good "spdx ($((SECONDS - spdx_start))s)"
+fi
+
+# 7. Cross builds.
 step "cross builds"
 for goos in linux darwin windows; do
   for goarch in amd64 arm64; do

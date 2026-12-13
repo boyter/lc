@@ -471,11 +471,23 @@ under: [GPL-3.0-only]
 ### Development
 
 ```
-./check.sh        # formatting, vet, lint, tests, accuracy, cross builds
+./check.sh        # formatting, vet, lint, tests, accuracy, SPDX output, cross builds
 ./race.sh         # race detector (by hand; minutes and several GB)
 ./fuzz.sh 60      # fuzz targets for 60s each (by hand)
+./scripts/spdxcheck.sh   # validate the SPDX output with the official tools (needs docker)
 ./scripts/fetch_spdx.sh 3.29.0  # fetch and check a SPDX licence list release
 ./generate_database.sh   # rebuild the licence database from it
 ```
+
+check.sh validates the SPDX output (`-f spdx`, `-f spdx-json`) with the
+official SPDX tools when docker is found: it builds them into a pinned
+Docker image (the first run builds it, later runs reuse it) and the
+validators run in a container with `--network none`. Without docker the
+step prints "SKIPPED: spdx (docker not found)" and carries on, so a
+machine without it never fails. The corpus and dataset samples used by
+the validation live outside the repo; when they are not on the machine
+(in CI, a fresh checkout) it falls back to the in-repo inputs — the repo
+itself, the detect testdata and generated edge cases — and says which
+inputs it used. CI runs check.sh as it is, docker included.
 
 See [CLAUDE.md](CLAUDE.md) for the architecture.

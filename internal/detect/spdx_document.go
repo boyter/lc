@@ -48,16 +48,12 @@ const (
 // tag-value and the JSON writer render it, so the two formats cannot
 // disagree. The JSON tags follow the SPDX 2.3 JSON schema.
 type spdxDocument struct {
-	SPDXVersion string `json:"spdxVersion"`
-	DataLicense string `json:"dataLicense"`
-	SPDXID      string `json:"SPDXID"`
-	Name        string `json:"name"`
-	Namespace   string `json:"documentNamespace"`
-	// LicenseListVersion is the version of the SPDX licence list the
-	// ids in this document come from, as the SPDX 2.3 document format
-	// asks for.
-	LicenseListVersion string           `json:"licenseListVersion"`
-	Creation           spdxCreationInfo `json:"creationInfo"`
+	SPDXVersion string           `json:"spdxVersion"`
+	DataLicense string           `json:"dataLicense"`
+	SPDXID      string           `json:"SPDXID"`
+	Name        string           `json:"name"`
+	Namespace   string           `json:"documentNamespace"`
+	Creation    spdxCreationInfo `json:"creationInfo"`
 	// Comment is free text about the document, wrapped in <text>...</text>
 	// by the tag-value writer.
 	Comment  string        `json:"comment,omitempty"`
@@ -70,10 +66,16 @@ type spdxDocument struct {
 	Extracted []spdxExtractedLicence `json:"hasExtractedLicensingInfos,omitempty"`
 }
 
-// spdxCreationInfo is the creation info of the document.
+// spdxCreationInfo is the creation info of the document. The SPDX 2.3
+// JSON schema puts the licence list version here, not at the top of the
+// document.
 type spdxCreationInfo struct {
 	Created  string   `json:"created"`
 	Creators []string `json:"creators"`
+	// LicenseListVersion is the version of the SPDX licence list the
+	// ids in this document come from, as major.minor, which the SPDX
+	// 2.3 document format requires.
+	LicenseListVersion string `json:"licenseListVersion"`
 }
 
 // spdxPackage is the one package lc describes: every file of the scan.
@@ -231,18 +233,30 @@ func newSpdxDocument(report Report, options FormatOptions) *spdxDocument {
 		SPDXID:      spdxDocumentID,
 		Name:        spdxEscapeName(documentName),
 		Namespace:   namespace,
-		// The licence list the ids in the document are named after,
-		// the release the embedded data was built from.
-		LicenseListVersion: SpdxDataVersion(),
 		Creation: spdxCreationInfo{
 			Created:  created.UTC().Format(time.RFC3339),
 			Creators: []string{spdxCreator()},
+			// The licence list the ids in the document are named
+			// after, the release the embedded data was built from.
+			LicenseListVersion: spdxLicenseListVersion(),
 		},
 		Packages:  []spdxPackage{pkg},
 		Files:     docFiles,
 		Relations: rels,
 		Extracted: mapper.extractedLicences(),
 	}
+}
+
+// spdxLicenseListVersion is the licence-list version as the SPDX 2.3
+// document format writes it: major.minor (spec clause 6.7), derived
+// from the full release of the embedded data, so "3.29.0" becomes
+// "3.29". SpdxDataVersion itself keeps the full release.
+func spdxLicenseListVersion() string {
+	parts := strings.SplitN(SpdxDataVersion(), ".", 3)
+	if len(parts) > 2 {
+		parts = parts[:2]
+	}
+	return strings.Join(parts, ".")
 }
 
 // spdxCreator is the Creator of every document: the tool name and

@@ -143,7 +143,7 @@ Relationship: SPDXRef-DOCUMENT DESCRIBES SPDXRef-Package
 Relationship: SPDXRef-Package CONTAINS SPDXRef-File-bc043b8060b669377e6b14ea3a0bc9f696bd707f
 Relationship: SPDXRef-Package CONTAINS SPDXRef-File-61adfc52225bff6a3fe4baa8cb567f418e02c5d2
 Relationship: SPDXRef-Package CONTAINS SPDXRef-File-187e5239da33cd8cf9a96ffdd641266f768fe117
-`, SpdxDataVersion(), spdxGoldenCreator())
+`, spdxLicenseListVersion(), spdxGoldenCreator())
 	if got := buf.String(); got != want {
 		t.Errorf("tag-value output differs\nwant:\n%s\ngot:\n%s", want, got)
 	}
@@ -167,12 +167,12 @@ func TestSPDXJSONExactOutput(t *testing.T) {
   "SPDXID": "SPDXRef-DOCUMENT",
   "name": "sample",
   "documentNamespace": "https://spdx.org/spdxdocs/sample-fixed",
-  "licenseListVersion": "%s",
   "creationInfo": {
     "created": "2026-12-11T10:30:00Z",
     "creators": [
       "%s"
-    ]
+    ],
+    "licenseListVersion": "%s"
   },
   "packages": [
     {
@@ -288,7 +288,7 @@ func TestSPDXJSONExactOutput(t *testing.T) {
     }
   ]
 }
-`, SpdxDataVersion(), spdxGoldenCreator())
+`, spdxGoldenCreator(), spdxLicenseListVersion())
 	if got := buf.String(); got != want {
 		t.Errorf("JSON output differs\nwant:\n%s\ngot:\n%s", want, got)
 	}
@@ -363,7 +363,7 @@ PackageLicenseDeclared: NOASSERTION
 PackageCopyrightText: NOASSERTION
 
 Relationship: SPDXRef-DOCUMENT DESCRIBES SPDXRef-Package
-`, SpdxDataVersion(), spdxGoldenCreator())
+`, spdxLicenseListVersion(), spdxGoldenCreator())
 	if got := tag.String(); got != wantTag {
 		t.Errorf("empty tag-value output differs\nwant:\n%s\ngot:\n%s", wantTag, got)
 	}
@@ -818,16 +818,28 @@ func TestSPDXDefaults(t *testing.T) {
 }
 
 // TestSPDXLicenseListVersion checks both formats name the SPDX licence
-// list release the ids come from: the version of the embedded data, and
-// never an empty field, which would say nothing about the data.
+// list release the ids come from, as major.minor, which is the shape the
+// SPDX 2.3 document format requires (clause 6.7) and the shape the
+// tools accept: "3.29.0" is rejected by pyspdxtools. The JSON schema
+// places licenseListVersion inside creationInfo, not at the top of the
+// document, and tools-java rejects the top-level property.
 func TestSPDXLicenseListVersion(t *testing.T) {
-	want := SpdxDataVersion()
-	if want == "" {
+	data := SpdxDataVersion()
+	if data == "" {
 		t.Fatal("SpdxDataVersion() is empty: the data carries no version")
 	}
+	parts := strings.Split(data, ".")
+	if len(parts) < 2 {
+		t.Fatalf("SpdxDataVersion() = %q has no major.minor", data)
+	}
+	want := parts[0] + "." + parts[1]
+	if got := spdxLicenseListVersion(); got != want {
+		t.Errorf("spdxLicenseListVersion() = %q, want %q", got, want)
+	}
+
 	doc := newSpdxDocument(emptyReport(), spdxGoldenOptions())
-	if doc.LicenseListVersion != want {
-		t.Errorf("LicenseListVersion = %q, want %q", doc.LicenseListVersion, want)
+	if doc.Creation.LicenseListVersion != want {
+		t.Errorf("LicenseListVersion = %q, want %q", doc.Creation.LicenseListVersion, want)
 	}
 
 	var tag bytes.Buffer
@@ -846,8 +858,15 @@ func TestSPDXLicenseListVersion(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &parsed); err != nil {
 		t.Fatalf("the JSON does not parse: %v", err)
 	}
-	if got := parsed["licenseListVersion"]; got != want {
-		t.Errorf("licenseListVersion = %v, want %q", got, want)
+	if _, ok := parsed["licenseListVersion"]; ok {
+		t.Error("licenseListVersion is at the top of the document; the SPDX 2.3 schema puts it in creationInfo")
+	}
+	creation, ok := parsed["creationInfo"].(map[string]any)
+	if !ok {
+		t.Fatalf("creationInfo is missing or not an object:\n%s", out.String())
+	}
+	if got := creation["licenseListVersion"]; got != want {
+		t.Errorf("creationInfo.licenseListVersion = %v, want %q", got, want)
 	}
 }
 

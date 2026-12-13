@@ -6,6 +6,16 @@
 
 * If you're unable to find an open issue addressing the problem, [open a new one](https://github.com/boyter/lc/issues/new). Be sure to include a **title and clear description**, as much relevant information as possible, and a **code sample** or an **executable test case** demonstrating the expected behavior that is not occurring.
 
+#### **Running the checks**
+
+* Run `./check.sh` before pushing: formatting, vet, lint, tests, accuracy
+  and cross builds. It also validates the SPDX output (`-f spdx`,
+  `-f spdx-json`) with the official SPDX tools when docker is found —
+  the tools run in a pinned Docker container, so nothing is installed on
+  the host. Without docker the SPDX step prints
+  "SKIPPED: spdx (docker not found)" and the rest of the checks carry
+  on. CI runs the same script.
+
 #### **Did you write a patch that fixes a bug?**
 
 * Open a new GitHub pull request with the patch.
