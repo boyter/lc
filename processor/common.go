@@ -8,19 +8,68 @@ import (
 	"strings"
 )
 
-var alphaNumericRegex = regexp.MustCompile("[^a-zA-Z0-9 ]")
-var multipleSpacesRegex = regexp.MustCompile(`\s+`)
-
 // Very specific cleaner which is designed to clean to the format lc uses to match things
 // so be very careful if you choose to use this
+//
+// The two replacements are byte loops rather than the regexps they stand
+// for, which is what the corpus spends its time on: every byte outside
+// [a-z0-9 ] becomes a space, and then every run of spaces becomes one.
+// The answer is the answer the regexps gave. A non-ASCII rune covered by
+// the first regexp became one space and its bytes become several here,
+// but the second step collapses a run of spaces either way, and the
+// bytes of a rune are never in [a-z0-9 ]: what survives the first step
+// is only lowercase letters, digits and spaces, so the only whitespace
+// left to collapse is a space.
 func LcCleanText(content string) string {
 	content = strings.ToLower(content)
 
-	content = alphaNumericRegex.ReplaceAllString(content, " ")
-	content = multipleSpacesRegex.ReplaceAllString(content, " ")
-	content = strings.TrimSpace(content)
+	if !needsCleaning(content) {
+		return strings.TrimSpace(content)
+	}
+	clean := make([]byte, 0, len(content))
+	space := false
+	for i := 0; i < len(content); i++ {
+		c := content[i]
+		if c < 'a' || c > 'z' {
+			if c < '0' || c > '9' {
+				// Everything else is a space: what the first regexp
+				// replaced and the whitespace the second collapsed.
+				c = ' '
+			}
+		}
+		if c == ' ' {
+			// A space only ever stands for one, and never opens the
+			// cleaned text: the leading ones go with TrimSpace.
+			if space || len(clean) == 0 {
+				continue
+			}
+			space = true
+		} else {
+			space = false
+		}
+		clean = append(clean, c)
+	}
+	return strings.TrimSpace(string(clean))
+}
 
-	return content
+// needsCleaning reports whether content holds anything the cleaner
+// changes: an uppercase letter, a byte outside [a-z0-9 ] or two spaces
+// in a row. A string that holds none goes back as it came.
+func needsCleaning(content string) bool {
+	for i := 0; i < len(content); i++ {
+		c := content[i]
+		switch {
+		case c >= 'a' && c <= 'z':
+		case c >= '0' && c <= '9':
+		case c == ' ':
+			if i+1 < len(content) && content[i+1] == ' ' {
+				return true
+			}
+		default:
+			return true
+		}
+	}
+	return false
 }
 
 const (

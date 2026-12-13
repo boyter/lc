@@ -237,8 +237,8 @@ const nameMinWords = 3
 
 // licenceText is one text of one licence, prepared for matching: the
 // words with the placeholders out and their marks aligned, the cleaned
-// words before the placeholders went out, and the word counts the vector
-// comparison scores against.
+// words before the placeholders went out, the word counts the vector
+// comparison scores against, and the count of every word the text holds.
 type licenceText struct {
 	words []string
 	harm  []bool
@@ -246,6 +246,34 @@ type licenceText struct {
 	opt   []bool
 	plain []string
 	con   Concordance
+	// count is how many times each word appears in words, held so a
+	// file is not counted against every text again and again. Built in
+	// newLicenceMatcher, read only after; nil in a text a test made by
+	// hand, which wordCount then counts on the spot.
+	count map[string]int
+	// mag is the magnitude of con, counted once here rather than once
+	// per file. Built with con in newLicenceMatcher; 0 for a hand-made
+	// text, whose con is nil and whose relation is 0 either way.
+	mag float64
+}
+
+// wordCount is the count of every word of the text. A text built without
+// count, which only a test does, is counted here instead: the result is
+// the same map either way.
+func (t licenceText) wordCount() map[string]int {
+	if t.count != nil {
+		return t.count
+	}
+	return countWords(t.words)
+}
+
+// countWords counts how many times each word appears.
+func countWords(words []string) map[string]int {
+	counts := make(map[string]int, len(words))
+	for _, w := range words {
+		counts[w]++
+	}
+	return counts
 }
 
 // licenceRecord is one database record. texts is empty for a record
@@ -364,10 +392,13 @@ func newLicenceMatcher() (*licenceMatcher, error) {
 				}
 			}
 			words, h, hd, o, _ := filterPlaceholders(et.Words, harm, head, opt, nil)
+			con := BuildConcordance(words)
 			rec.texts = append(rec.texts, licenceText{
 				words: words, harm: h, head: hd, opt: o,
 				plain: et.Words,
-				con:   BuildConcordance(words),
+				con:   con,
+				count: countWords(words),
+				mag:   con.magnitude(),
 			})
 		}
 		for _, ng := range rec.ngrams {
@@ -1216,10 +1247,7 @@ func (m *licenceMatcher) guessTextsRest(content []byte) ([]License, int) {
 				// that are not in what is left at all can never be
 				// found, so a text already missing too much cannot be
 				// accepted and is not aligned.
-				licCount := make(map[string]int, len(lw.words))
-				for _, w := range lw.words {
-					licCount[w]++
-				}
+				licCount := lw.wordCount()
 				matched := 0
 				for w, c := range licCount {
 					if r := restCount[w]; r > 0 {
@@ -1720,6 +1748,29 @@ func holdsRun(words, run []string) bool {
 	return false
 }
 
+// vectorRanks scores every record against a file by the vector
+// comparison, the best of its texts, in record order. The file's
+// concordance and its magnitude are counted once here rather than once
+// per record and text, and each text's magnitude is the one its record
+// was built with: relation divides by the same numbers Relation would,
+// so the scores are the scores Relation gives.
+func (m *licenceMatcher) vectorRanks(words []string) []float64 {
+	fileCon := BuildConcordance(words)
+	fileMag := fileCon.magnitude()
+	rels := make([]float64, len(m.recs))
+	for i := range m.recs {
+		best := 0.0
+		for ti := range m.recs[i].texts {
+			t := &m.recs[i].texts[ti]
+			if v := relation(fileCon, fileMag, t.con, t.mag); v > best {
+				best = v
+			}
+		}
+		rels[i] = best
+	}
+	return rels
+}
+
 // shortlist builds the records worth aligning against: the vector
 // comparison's widest slice, then the records with ngram hits, most hits
 // first, then the records whose words the file holds most of. A record
@@ -1727,17 +1778,7 @@ func holdsRun(words, run []string) bool {
 // distinctive words and is left out, unless it defines too few to tell
 // or the rescue below keeps it in.
 func (m *licenceMatcher) shortlist(words []string, hits []int) []int {
-	fileCon := BuildConcordance(words)
-	rels := make([]float64, len(m.recs))
-	for i := range m.recs {
-		best := 0.0
-		for _, t := range m.recs[i].texts {
-			if v := Relation(fileCon, t.con); v > best {
-				best = v
-			}
-		}
-		rels[i] = best
-	}
+	rels := m.vectorRanks(words)
 	idx := make([]int, len(m.recs))
 	for i := range idx {
 		idx[i] = i
@@ -1806,10 +1847,7 @@ func (m *licenceMatcher) shortlist(words []string, hits []int) []int {
 				continue
 			}
 			matched := 0
-			licCount := make(map[string]int, len(t.words))
-			for _, w := range t.words {
-				licCount[w]++
-			}
+			licCount := t.wordCount()
 			for w, c := range licCount {
 				if r := fileCount[w]; r > 0 {
 					if r < c {

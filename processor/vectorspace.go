@@ -29,6 +29,14 @@ func BuildConcordance(words []string) Concordance {
 }
 
 func Relation(con1 Concordance, con2 Concordance) float64 {
+	return relation(con1, con1.magnitude(), con2, con2.magnitude())
+}
+
+// relation is Relation given both magnitudes already counted. A caller
+// that compares one concordance against many holds the magnitudes of the
+// ones it reuses instead of counting them again every time round; the
+// product and the division are the same, so the answer is the same.
+func relation(con1 Concordance, mag1 float64, con2 Concordance, mag2 float64) float64 {
 	topValue := 0.0
 
 	for name, count := range con1 {
@@ -39,7 +47,7 @@ func Relation(con1 Concordance, con2 Concordance) float64 {
 		}
 	}
 
-	mag := con1.magnitude() * con2.magnitude()
+	mag := mag1 * mag2
 
 	if mag != 0 {
 		return topValue / mag

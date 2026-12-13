@@ -4,6 +4,7 @@ package processor
 
 import (
 	"context"
+	"strings"
 	"testing"
 )
 
@@ -53,6 +54,38 @@ func BenchmarkScanEmptyDirectory(b *testing.B) {
 		}
 		if err := s.detector.Err(); err != nil {
 			b.Fatal(err)
+		}
+	}
+}
+
+// BenchmarkShortlist is the cost of the shortlist over one licence file,
+// which the profile of the corpus put at 86% of every allocation before
+// the word counts of the licence texts were built once with the data
+// (plan 4.7). The file is a whole licence text, the kind that reaches the
+// shortlist at all: a source file never gets here. What the benchmark
+// holds is that the counts come from the database and not from the file,
+// so a run over the corpus does not count the same texts again.
+func BenchmarkShortlist(b *testing.B) {
+	m := sharedMatcher()
+	rec := -1
+	for i, r := range m.recs {
+		if len(r.texts) > 0 && len(r.texts[0].plain) > 200 {
+			rec = i
+			break
+		}
+	}
+	if rec < 0 {
+		b.Fatal("the data holds no record with a text of over 200 words")
+	}
+	content := []byte(strings.Join(m.recs[rec].texts[0].plain, "\n"))
+	words, _ := m.fileWords(content)
+	hits := m.ngramHits(words)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for range b.N {
+		got := m.shortlist(words, hits)
+		if len(got) == 0 {
+			b.Fatal("the shortlist is empty for a file holding a whole licence text")
 		}
 	}
 }

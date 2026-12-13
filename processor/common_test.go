@@ -3,6 +3,9 @@
 package processor
 
 import (
+	"math/rand"
+	"regexp"
+	"strings"
 	"testing"
 )
 
@@ -100,5 +103,70 @@ func TestContainsString(t *testing.T) {
 				t.Errorf("ContainsString() = %v, want %v", got, tt.want)
 			}
 		})
+	}
+}
+
+// regexpCleanText is LcCleanText as it was before the byte loops: the
+// two regexps it now does by hand. The test below holds it as the
+// standard the loops are checked against.
+func regexpCleanText(content string) string {
+	content = strings.ToLower(content)
+	content = regexp.MustCompile("[^a-zA-Z0-9 ]").ReplaceAllString(content, " ")
+	content = regexp.MustCompile(`\s+`).ReplaceAllString(content, " ")
+	return strings.TrimSpace(content)
+}
+
+// TestLcCleanTextMatchesTheRegexps checks the byte loops against the
+// regexps they replaced. The loops treat a non-ASCII rune as the bytes
+// it is made of rather than the one rune the first regexp matched, so
+// the two agree only because the second step collapses a run of spaces
+// to one; the cases here are the ones that could show it: tabs, newlines
+// and other whitespace, invalid UTF-8, multi-byte runes next to words,
+// runs of punctuation and the fast path of an already clean string.
+func TestLcCleanTextMatchesTheRegexps(t *testing.T) {
+	cases := []string{
+		"",
+		" ",
+		"   ",
+		"mit license",
+		"MIT License",
+		"Mixed Case 123",
+		"a\tb",
+		"a\n\nb",
+		"a\r\n\t b",
+		"  leading and trailing  ",
+		"tab\tseparated   words",
+		"café latte",
+		"naïve\u00a0notice",
+		"日本語 の テキスト",
+		"emoji \U0001F600 here",
+		"\xff\xfe invalid utf8",
+		"a\xffb",
+		"!!!***,,,",
+		"apache-2.0 / gpl-3.0-or-later",
+		"vertical\vform\vfeed\f space",
+		"a  b   c    d",
+		"the\nquick\tbrown\r\nFox",
+		strings.Repeat("x ", 40) + "  " + strings.Repeat(" y", 40),
+		"\t\n \t",
+		"  \t a  \t ",
+	}
+	// And a spread of random strings over the same alphabet, so the
+	// cases above are not the only thing checked.
+	rnd := rand.New(rand.NewSource(1))
+	alphabet := []byte("aAbB \t\n\r\v\f019-_.é日本\u00a0\xff\x80\xfe")
+	for i := 0; i < 2000; i++ {
+		n := rnd.Intn(40)
+		b := make([]byte, n)
+		for j := range b {
+			b[j] = alphabet[rnd.Intn(len(alphabet))]
+		}
+		cases = append(cases, string(b))
+	}
+
+	for _, c := range cases {
+		if got, want := LcCleanText(c), regexpCleanText(c); got != want {
+			t.Errorf("LcCleanText(%q) = %q, the regexps give %q", c, got, want)
+		}
 	}
 }

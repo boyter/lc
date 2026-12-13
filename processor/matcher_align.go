@@ -139,6 +139,11 @@ func align(idx map[string][]int, file, lic []string) (start, end, overlap int, o
 
 	bestOK := false
 	bStart, bEnd, bOv, bShare := 0, 0, 0, 0.0
+	// win counts the words of the window being considered. It is one map
+	// for every window align looks at, cleared before each, rather than a
+	// map per window: the counts it holds are the same either way and the
+	// corpus asks for this thousands of times a second.
+	win := map[string]int{}
 	consider := func(lo, hi int) {
 		const slack = 3
 		start := max(0, lo-slack)
@@ -150,7 +155,7 @@ func align(idx map[string][]int, file, lic []string) (start, end, overlap int, o
 		// the diagonals that chose the span, and a greedy walk in
 		// order collapses on wording drift, where one absent word
 		// sends the walk far ahead and loses the rest.
-		win := make(map[string]int, end-start)
+		clear(win)
 		for _, w := range file[start:end] {
 			win[w]++
 		}

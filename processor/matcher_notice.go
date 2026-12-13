@@ -805,17 +805,7 @@ func (m *licenceMatcher) leftoverIsLicenceText(rest []string, noticeWords int) b
 	if len(rest) < minSearch {
 		return false
 	}
-	fileCon := BuildConcordance(rest)
-	rels := make([]float64, len(m.recs))
-	for i := range m.recs {
-		best := 0.0
-		for _, t := range m.recs[i].texts {
-			if v := Relation(fileCon, t.con); v > best {
-				best = v
-			}
-		}
-		rels[i] = best
-	}
+	rels := m.vectorRanks(rest)
 	order := make([]int, len(m.recs))
 	for i := range order {
 		order[i] = i
