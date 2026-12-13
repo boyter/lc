@@ -209,6 +209,36 @@ func TestTabularFormatInherit(t *testing.T) {
 	checkNarrowWidth(t, buf.String())
 }
 
+// TestTabularFormatInheritKeepsException checks an inherited row shows
+// the exception like the stated match does, never the plain id alone.
+func TestTabularFormatInheritKeepsException(t *testing.T) {
+	results := []FileResult{
+		{Path: "LICENSE", Detection: Detection{LicenceFile: true, Matches: []Match{
+			{LicenseIDs: []string{"GPL-2.0-only"}, Exceptions: []string{"Classpath-exception-2.0"},
+				Score: 96.7, Method: MatchTypeText},
+		}}},
+		inheritPlain("a.go"),
+	}
+	f, err := NewFormatter("tabular", FormatOptions{Inherit: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	if err := f.Format(&buf, NewReport(results)); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(buf.String(), "GPL-2.0-only WITH Classpath-exception-2.0") {
+		t.Errorf("tabular format has no inherited WITH expression:\n%s", buf.String())
+	}
+	// The plain id alone must not stand where the exception belongs.
+	for _, line := range strings.Split(buf.String(), "\n") {
+		if strings.HasPrefix(line, "a.go") && !strings.Contains(line, " WITH ") {
+			t.Errorf("the inherited row dropped the exception: %q", line)
+		}
+	}
+	checkNarrowWidth(t, buf.String())
+}
+
 // TestTabularFormatInheritOff checks the narrow table without the
 // option lists no inherit-only file and carries no inherited text, and
 // the wide table with the option gives the inherited ids rows of their

@@ -14,6 +14,7 @@ import (
 func exceptionMatcher() *licenceMatcher {
 	return &licenceMatcher{excByLic: map[string]string{
 		"Fake-2.0-with-fake-exception":  "Fake-exception",
+		"Fake-2.0-with-other-exception": "Other-exception",
 		"Fake-3.0-with-other-exception": "Other-exception",
 	}}
 }
@@ -71,6 +72,63 @@ func TestFoldCombinedWithRefusesAnotherLicencesText(t *testing.T) {
 	got := m.foldCombinedWith(lic)
 	if len(got) != 2 {
 		t.Fatalf("want both matches kept, got %v", got)
+	}
+}
+
+func TestFoldCombinedWithKeepsASingleExceptionPerBase(t *testing.T) {
+	// Two different combined records of one licence, both folding into
+	// the same base: SPDX allows one WITH per licence, so the base
+	// keeps the single best exception — the combined record whose text
+	// matched best — and never "A WITH B WITH C".
+	m := exceptionMatcher()
+	lic := []License{
+		{LicenseIds: []string{"Fake-2.0-only"}, ScorePercentage: 98, MatchType: MatchTypeText},
+		{LicenseIds: []string{"Fake-2.0-with-fake-exception"}, ScorePercentage: 90, MatchType: MatchTypeText},
+		{LicenseIds: []string{"Fake-2.0-with-other-exception"}, ScorePercentage: 96, MatchType: MatchTypeText},
+	}
+	got := m.foldCombinedWith(lic)
+	if len(got) != 1 {
+		t.Fatalf("want one match, got %v", got)
+	}
+	if !slices.Equal(got[0].Exceptions, []string{"Other-exception"}) {
+		t.Errorf("exceptions = %v, want the higher scoring [Other-exception]", got[0].Exceptions)
+	}
+}
+
+func TestFoldCombinedWithBreaksATieOnTheLowestExceptionID(t *testing.T) {
+	// The scores tie: the lowest exception id is the one kept, so the
+	// answer is the same whatever order the matches arrive in.
+	m := exceptionMatcher()
+	lic := []License{
+		{LicenseIds: []string{"Fake-2.0-only"}, ScorePercentage: 98, MatchType: MatchTypeText},
+		{LicenseIds: []string{"Fake-2.0-with-other-exception"}, ScorePercentage: 95, MatchType: MatchTypeText},
+		{LicenseIds: []string{"Fake-2.0-with-fake-exception"}, ScorePercentage: 95, MatchType: MatchTypeText},
+	}
+	got := m.foldCombinedWith(lic)
+	if len(got) != 1 {
+		t.Fatalf("want one match, got %v", got)
+	}
+	if !slices.Equal(got[0].Exceptions, []string{"Fake-exception"}) {
+		t.Errorf("exceptions = %v, want the lowest id [Fake-exception]", got[0].Exceptions)
+	}
+}
+
+func TestFoldCombinedWithKeepsTheTextFoundException(t *testing.T) {
+	// The base already carries the exception the text pass found in the
+	// file's own words: it stays the one exception, and the combined
+	// record that would add a second is left as it is.
+	m := exceptionMatcher()
+	lic := []License{
+		{LicenseIds: []string{"Fake-2.0-only"}, ScorePercentage: 98, MatchType: MatchTypeText,
+			Exceptions: []string{"Fake-exception"}},
+		{LicenseIds: []string{"Fake-2.0-with-other-exception"}, ScorePercentage: 96, MatchType: MatchTypeText},
+	}
+	got := m.foldCombinedWith(lic)
+	if len(got) != 2 {
+		t.Fatalf("want the base and the left-as-it-is combined record, got %v", got)
+	}
+	if !slices.Equal(got[0].Exceptions, []string{"Fake-exception"}) {
+		t.Errorf("exceptions = %v, want the text-found [Fake-exception] kept", got[0].Exceptions)
 	}
 }
 

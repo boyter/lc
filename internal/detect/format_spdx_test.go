@@ -416,10 +416,11 @@ func spdxDocForOneFile(t *testing.T, r FileResult) (*spdxDocument, spdxPackage, 
 // and LicenseConcluded.
 func TestSPDXFileLicenseInfoRules(t *testing.T) {
 	cases := []struct {
-		name      string
-		detection Detection
-		wantInfo  []string
-		wantConcl string
+		name         string
+		detection    Detection
+		wantInfo     []string
+		wantConcl    string
+		wantComments string
 	}{
 		{
 			name:      "nothing found",
@@ -462,6 +463,39 @@ func TestSPDXFileLicenseInfoRules(t *testing.T) {
 			}},
 			wantInfo:  []string{"NONE"},
 			wantConcl: "NOASSERTION",
+		},
+		{
+			// lc never concludes from a text match: the WITH goes into
+			// LicenseComments, not LicenseConcluded.
+			name: "match with an SPDX exception is a comment, not a conclusion",
+			detection: Detection{Matches: []Match{
+				{LicenseIDs: []string{"GPL-2.0-only"}, Exceptions: []string{"Classpath-exception-2.0"}, Score: 96.7},
+			}},
+			wantInfo:     []string{"GPL-2.0-only"},
+			wantConcl:    "NOASSERTION",
+			wantComments: "lc found: GPL-2.0-only WITH Classpath-exception-2.0",
+		},
+		{
+			// The match without an exception adds no comment.
+			name: "two matches, one with an exception",
+			detection: Detection{Matches: []Match{
+				{LicenseIDs: []string{"GPL-2.0-only"}, Exceptions: []string{"Classpath-exception-2.0"}, Score: 96.7},
+				{LicenseIDs: []string{"MIT"}, Score: 94.3},
+			}},
+			wantInfo:     []string{"GPL-2.0-only", "MIT"},
+			wantConcl:    "NOASSERTION",
+			wantComments: "lc found: GPL-2.0-only WITH Classpath-exception-2.0",
+		},
+		{
+			// An exception SPDX does not list is still recorded as
+			// what lc found, in its own spelling.
+			name: "match with an exception SPDX does not list",
+			detection: Detection{Matches: []Match{
+				{LicenseIDs: []string{"GPL-2.0-only"}, Exceptions: []string{"Made-up-exception"}, Score: 96.7},
+			}},
+			wantInfo:     []string{"GPL-2.0-only"},
+			wantConcl:    "NOASSERTION",
+			wantComments: "lc found: GPL-2.0-only WITH Made-up-exception",
 		},
 		{
 			name: "expression and its match",
@@ -572,6 +606,9 @@ func TestSPDXFileLicenseInfoRules(t *testing.T) {
 			}
 			if file.LicenseConcluded != tc.wantConcl {
 				t.Errorf("LicenseConcluded = %q, want %q", file.LicenseConcluded, tc.wantConcl)
+			}
+			if file.LicenseComments != tc.wantComments {
+				t.Errorf("LicenseComments = %q, want %q", file.LicenseComments, tc.wantComments)
 			}
 		})
 	}
@@ -941,5 +978,107 @@ func TestSPDXWithExceptionInBothFormats(t *testing.T) {
 	}
 	if !slices.Equal(doc.Files[0].LicenseInfoInFiles, []string{"Apache-2.0"}) {
 		t.Errorf("licenseInfoInFiles = %v, want [Apache-2.0]", doc.Files[0].LicenseInfoInFiles)
+	}
+}
+
+// TestSPDXFormatsCarryTheMatchedExceptionAsAComment checks both SPDX
+// formats record a text match's exception in LicenseComments — SPDX
+// 2.3 file element 8.6, "LicenseComments: <text>...</text>" and JSON
+// "licenseComments" — while LicenseConcluded stays NOASSERTION: lc
+// never concludes from a text match, only a declared SPDX line
+// concludes. Files without a match carrying an exception keep the
+// empty field out of both formats entirely.
+func TestSPDXFormatsCarryTheMatchedExceptionAsAComment(t *testing.T) {
+	results := []FileResult{
+		{
+			Path:   "LICENSE",
+			MD5:    "900150983cd24fb0d6963f7d28e17f72",
+			SHA1:   "60f7a51208a50e4639fc53af2d60b808f4429a1e",
+			SHA256: "990cb8ebd0afb7150da453a213036a92f2c05e091df0d803e62d257ea7796c27",
+			Detection: Detection{LicenceFile: true, Matches: []Match{
+				{LicenseIDs: []string{"GPL-2.0-only"}, Exceptions: []string{"Classpath-exception-2.0"},
+					Score: 96.7, Method: MatchTypeText},
+			}},
+		},
+	}
+	const wantComment = "lc found: GPL-2.0-only WITH Classpath-exception-2.0"
+
+	t.Run("tag-value", func(t *testing.T) {
+		f, err := NewFormatter("spdx", spdxGoldenOptions())
+		if err != nil {
+			t.Fatal(err)
+		}
+		var buf strings.Builder
+		if err := f.Format(&buf, NewReport(results)); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(buf.String(), "LicenseConcluded: NOASSERTION\n") {
+			t.Errorf("tag-value output concludes from a text match:\n%s", buf.String())
+		}
+		if !strings.Contains(buf.String(), "LicenseComments: <text>"+wantComment+"</text>\n") {
+			t.Errorf("tag-value output lacks the LicenseComments field:\n%s", buf.String())
+		}
+		for _, line := range strings.Split(buf.String(), "\n") {
+			if strings.HasPrefix(line, "LicenseInfoInFile:") && strings.Contains(line, " WITH ") {
+				t.Errorf("LicenseInfoInFile carries an expression, which SPDX does not allow there: %q", line)
+			}
+		}
+		if !strings.Contains(buf.String(), "LicenseInfoInFile: GPL-2.0-only\n") {
+			t.Errorf("tag-value output lacks the plain base id in LicenseInfoInFile:\n%s", buf.String())
+		}
+	})
+
+	t.Run("json", func(t *testing.T) {
+		f, err := NewFormatter("spdx-json", spdxGoldenOptions())
+		if err != nil {
+			t.Fatal(err)
+		}
+		var buf bytes.Buffer
+		if err := f.Format(&buf, NewReport(results)); err != nil {
+			t.Fatal(err)
+		}
+		var doc struct {
+			Files []struct {
+				LicenseConcluded   string   `json:"licenseConcluded"`
+				LicenseInfoInFiles []string `json:"licenseInfoInFiles"`
+				LicenseComments    string   `json:"licenseComments"`
+			} `json:"files"`
+		}
+		if err := json.Unmarshal(buf.Bytes(), &doc); err != nil {
+			t.Fatalf("the JSON does not parse: %v", err)
+		}
+		if len(doc.Files) != 1 {
+			t.Fatalf("files = %v, want one", doc.Files)
+		}
+		if doc.Files[0].LicenseConcluded != "NOASSERTION" {
+			t.Errorf("licenseConcluded = %q, want NOASSERTION", doc.Files[0].LicenseConcluded)
+		}
+		if doc.Files[0].LicenseComments != wantComment {
+			t.Errorf("licenseComments = %q, want %q", doc.Files[0].LicenseComments, wantComment)
+		}
+		if !slices.Equal(doc.Files[0].LicenseInfoInFiles, []string{"GPL-2.0-only"}) {
+			t.Errorf("licenseInfoInFiles = %v, want only the plain base id", doc.Files[0].LicenseInfoInFiles)
+		}
+	})
+
+	// A file whose match carries no exception keeps the field out of
+	// the JSON entirely, so its output stays byte-identical.
+	results = []FileResult{{
+		Path:   "LICENSE",
+		SHA256: "990cb8ebd0afb7150da453a213036a92f2c05e091df0d803e62d257ea7796c27",
+		Detection: Detection{LicenceFile: true, Matches: []Match{
+			{LicenseIDs: []string{"GPL-2.0-only"}, Score: 96.7, Method: MatchTypeText},
+		}},
+	}}
+	f, err := NewFormatter("spdx-json", spdxGoldenOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	if err := f.Format(&buf, NewReport(results)); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(buf.String(), "licenseComments") {
+		t.Errorf("a file with no exception match carries licenseComments:\n%s", buf.String())
 	}
 }

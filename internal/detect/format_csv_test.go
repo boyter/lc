@@ -144,6 +144,33 @@ func TestCsvFormatInherited(t *testing.T) {
 	}
 }
 
+// TestCsvFormatInheritedKeepsException checks an inherited match shows
+// its exception in inherited_licenses, in the same " WITH " shape the
+// licenses column uses, so inheriting never drops the exception.
+func TestCsvFormatInheritedKeepsException(t *testing.T) {
+	results := []FileResult{
+		{Path: "LICENSE", Detection: Detection{LicenceFile: true, Matches: []Match{
+			{LicenseIDs: []string{"GPL-2.0-only"}, Exceptions: []string{"Classpath-exception-2.0"},
+				Score: 96.7, Method: MatchTypeText},
+		}}},
+		inheritPlain("a.go"),
+	}
+	f, err := NewFormatter("csv", FormatOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	if err := f.Format(&buf, NewReport(results)); err != nil {
+		t.Fatal(err)
+	}
+	want := "path,licenses,confidence,start_line,end_line,expressions,license_file,truncated,binary,not_regular,inherited_licenses,inherited_from,error\n" +
+		"LICENSE,GPL-2.0-only WITH Classpath-exception-2.0,96.7,,,,true,false,false,false,,,\n" +
+		"a.go,,,,,,false,false,false,false,GPL-2.0-only WITH Classpath-exception-2.0,LICENSE,\n"
+	if buf.String() != want {
+		t.Errorf("csv format =\n%q\nwant\n%q", buf.String(), want)
+	}
+}
+
 // TestCsvFormatInheritedAllMatches checks that every match of an
 // inherited licence file gets its own entry in inherited_licenses and
 // its path repeated in inherited_from, so both columns have the same

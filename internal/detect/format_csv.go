@@ -58,15 +58,7 @@ func (f *csvFormatter) Format(w io.Writer, report Report) error {
 			return strconv.Itoa(n)
 		}
 		for _, m := range r.Matches {
-			if len(m.LicenseIDs) == 0 {
-				licenses = append(licenses, firstLicenseID(m))
-			} else {
-				ids := strings.Join(m.LicenseIDs, "|")
-				for _, e := range m.Exceptions {
-					ids += " WITH " + e
-				}
-				licenses = append(licenses, ids)
-			}
+			licenses = append(licenses, matchCell(m))
 			confidences = append(confidences, fmt.Sprintf("%.1f", m.Score))
 			startLines = append(startLines, line(m.StartLine))
 			endLines = append(endLines, line(m.EndLine))
@@ -78,11 +70,7 @@ func (f *csvFormatter) Format(w io.Writer, report Report) error {
 		inheritedFrom := make([]string, 0, len(r.Inherited))
 		for _, in := range r.Inherited {
 			for _, m := range in.Matches {
-				ids := m.LicenseIDs
-				if len(ids) == 0 {
-					ids = []string{firstLicenseID(m)}
-				}
-				inheritedLicenses = append(inheritedLicenses, strings.Join(ids, "|"))
+				inheritedLicenses = append(inheritedLicenses, matchCell(m))
 				inheritedFrom = append(inheritedFrom, in.Path)
 			}
 		}

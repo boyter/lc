@@ -122,3 +122,30 @@ func TestSummaryFormatWithException(t *testing.T) {
 		t.Errorf("summary format =\n%q\nwant\n%q", buf.String(), want)
 	}
 }
+
+// TestSummaryFormatCountsTheTextFoundWithExpression checks the summary
+// counts a match that carries an exception as the whole " BASE WITH
+// EXC" answer, the way every other table shows it, and not the plain
+// licence id alone.
+func TestSummaryFormatCountsTheTextFoundWithExpression(t *testing.T) {
+	results := []FileResult{
+		{Path: "LICENSE", Detection: Detection{LicenceFile: true, Matches: []Match{
+			{LicenseIDs: []string{"GPL-2.0-only"}, Exceptions: []string{"Classpath-exception-2.0"},
+				Score: 96.7, Method: MatchTypeText},
+		}}},
+	}
+	f, err := NewFormatter("summary", FormatOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	if err := f.Format(&buf, NewReport(results)); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(buf.String(), "GPL-2.0-only WITH Classpath-exception-2.0") {
+		t.Errorf("summary format has no WITH expression:\n%s", buf.String())
+	}
+	if !strings.Contains(buf.String(), "\n1 file checked") {
+		t.Errorf("summary format lost its counts line:\n%s", buf.String())
+	}
+}

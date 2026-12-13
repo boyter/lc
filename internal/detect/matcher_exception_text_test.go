@@ -148,3 +148,42 @@ func TestDetectNeverFoldsTextFoundExceptionWithoutItsBase(t *testing.T) {
 		t.Errorf("a WITH was answered with no base licence text: %v", res.Matches)
 	}
 }
+
+func TestDetectNeverChainsTwoExceptionsOnOneBase(t *testing.T) {
+	// The GPL-2.0 text with the texts of two of its combined records,
+	// the GCC and the Bison exception records: SPDX allows one WITH per
+	// licence, so the answer carries the single best exception and
+	// never "GPL-2.0-only WITH GCC-exception-2.0 WITH
+	// Bison-exception-2.2".
+	var b strings.Builder
+	write := func(id string) {
+		for _, w := range embeddedRecordWithID(t, id).Texts[0].Words {
+			b.WriteString(w)
+			b.WriteString("\n")
+		}
+	}
+	write("GPL-2.0-only")
+	write("GPL-2.0-with-GCC-exception")
+	write("GPL-2.0-with-bison-exception")
+	res := NewDetector().Detect("LICENSE", []byte(b.String()))
+	if err := NewDetector().Err(); err != nil {
+		t.Fatal(err)
+	}
+	m := withAnswer(t, res)
+	if m == nil {
+		t.Fatalf("no exception was answered at all: %v", res.Matches)
+	}
+	if len(m.Exceptions) != 1 {
+		t.Errorf("exceptions = %v, want the single best one", m.Exceptions)
+	}
+	for _, x := range res.Matches {
+		if strings.Count(matchDisplay(x), " WITH ") > 1 {
+			t.Errorf("a match chains two exceptions: %q", matchDisplay(x))
+		}
+		for _, id := range x.LicenseIDs {
+			if strings.Contains(strings.ToLower(id), "-with-") {
+				t.Errorf("a deprecated combined id is still answered: %q", id)
+			}
+		}
+	}
+}

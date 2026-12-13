@@ -110,6 +110,7 @@ type spdxFile struct {
 	Checksums          []spdxChecksum `json:"checksums"`
 	LicenseConcluded   string         `json:"licenseConcluded"`
 	LicenseInfoInFiles []string       `json:"licenseInfoInFiles"`
+	LicenseComments    string         `json:"licenseComments,omitempty"`
 	CopyrightText      string         `json:"copyrightText"`
 }
 
@@ -285,6 +286,7 @@ func newSpdxFile(r FileResult, mapper *spdxLicenseRefMapper, root string, takenN
 		SPDXID:             spdxFileID(name, r.Path, takenNames),
 		LicenseConcluded:   mapper.concluded(r),
 		LicenseInfoInFiles: info,
+		LicenseComments:    mapper.licenseComments(r),
 		CopyrightText:      spdxNoAssertion,
 	}
 	if r.MD5 != "" {
@@ -649,6 +651,40 @@ func (m *spdxLicenseRefMapper) concluded(r FileResult) string {
 		}
 	}
 	return m.renderExpression(text)
+}
+
+// licenseComments records what lc found in the file's own text when a
+// match carries an exception: "lc found: BASE WITH EXC", one entry per
+// such match, joined with "; ". A text match never concludes a licence
+// — only a declared SPDX line does — so this is where the exception lc
+// matched in the text is written, as the LicenseComments field of
+// SPDX 2.3 (file element, tag-value and JSON alike). It is empty when
+// no match carries an exception, and those files keep their output
+// byte-identical.
+func (m *spdxLicenseRefMapper) licenseComments(r FileResult) string {
+	var out []string
+	for i := range r.Matches {
+		x := &r.Matches[i]
+		if len(x.Exceptions) == 0 || len(x.LicenseIDs) == 0 {
+			continue
+		}
+		var b strings.Builder
+		b.WriteString("lc found: ")
+		b.WriteString(m.ref(x.LicenseIDs[0]))
+		for _, e := range x.Exceptions {
+			b.WriteString(" WITH ")
+			// The lookup map is keyed on the lowercased id and
+			// holds the canonical spelling: print that when SPDX
+			// lists the exception, the match's own text otherwise.
+			if canon, ok := spdxExceptionIdMap()[strings.ToLower(e)]; ok {
+				b.WriteString(canon)
+			} else {
+				b.WriteString(e)
+			}
+		}
+		out = append(out, b.String())
+	}
+	return strings.Join(out, "; ")
 }
 
 // renderExpression rebuilds a normalised expression with unknown ids

@@ -397,16 +397,19 @@ type inheritedLicence struct {
 	id, path string
 }
 
-// inheritedRows returns the distinct licence ids a file inherits with
-// the path of the licence file each was first found in, in order:
-// every id of every match of every inherited licence file, each shown
-// once. Both tables give each of them a row of their own.
+// inheritedRows returns the distinct licence answers a file inherits
+// with the path of the licence file each was first found in, in order:
+// every match of every inherited licence file, each shown once, as
+// matchDisplay gives it — the first id, and " WITH " and the exception
+// after it when the match carries one, so an inherited row shows what
+// the stated match shows and never drops the exception. Both tables
+// give each of them a row of their own.
 func inheritedRows(inherited []Inherited) []inheritedLicence {
 	var out []inheritedLicence
 	seen := map[string]bool{}
 	for _, in := range inherited {
 		for _, m := range in.Matches {
-			id := firstLicenseID(m)
+			id := matchDisplay(m)
 			if seen[id] {
 				continue
 			}

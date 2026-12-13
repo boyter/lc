@@ -101,6 +101,9 @@ func writeSpdxTagValue(w io.Writer, doc *spdxDocument) error {
 		for _, id := range f.LicenseInfoInFiles {
 			field("LicenseInfoInFile", id)
 		}
+		if f.LicenseComments != "" {
+			free("LicenseComments", f.LicenseComments)
+		}
 		field("FileCopyrightText", f.CopyrightText)
 	}
 

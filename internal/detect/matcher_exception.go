@@ -26,11 +26,29 @@ import (
 // path uses. A combined match whose licence's text is not also confirmed
 // in the file is left as it is: WITH is never answered when the base
 // licence's text is absent.
+//
+// SPDX allows one WITH per licence, so a base match carries at most one
+// exception, and a file holding two combined records of one licence —
+// the GPL-2.0 text with the GCC and the Bison exception records, say —
+// never answers "A WITH B WITH C". The single exception kept on the base
+// is the best of the ones that fold into it: the combined record whose
+// text matched best, the highest score, the lowest exception id on a
+// tie. A base that already carries an exception — the text pass,
+// foldTextExceptions, runs before this fold and chooses the exception
+// the file holds the most words of — keeps it, and the combined record
+// that would add a second is left as it is.
 func (m *licenceMatcher) foldCombinedWith(lic []License) []License {
 	if m == nil || len(lic) < 2 || len(m.excByLic) == 0 {
 		return lic
 	}
 	dropped := make([]bool, len(lic))
+	// folded keeps, per base match, the single exception that folds into
+	// it, by the rule above.
+	type fold struct {
+		exc   string
+		score float64
+	}
+	folded := make(map[int]fold)
 	for i := range lic {
 		exc, id := m.exceptionOf(lic[i].LicenseIds)
 		if exc == "" {
@@ -42,13 +60,24 @@ func (m *licenceMatcher) foldCombinedWith(lic []License) []License {
 			// combined record's own id stays the answer.
 			continue
 		}
-		if !slices.Contains(lic[j].Exceptions, exc) {
-			lic[j].Exceptions = append(lic[j].Exceptions, exc)
+		if len(lic[j].Exceptions) > 0 {
+			// The base already carries the exception the file's
+			// own words proved: it stays the one exception, and
+			// this combined record is left as it is.
+			continue
 		}
 		dropped[i] = true
+		if best, ok := folded[j]; !ok ||
+			lic[i].ScorePercentage > best.score ||
+			(lic[i].ScorePercentage == best.score && exc < best.exc) {
+			folded[j] = fold{exc: exc, score: lic[i].ScorePercentage}
+		}
 	}
 	if !slices.Contains(dropped, true) {
 		return lic
+	}
+	for j, f := range folded {
+		lic[j].Exceptions = []string{f.exc}
 	}
 	out := make([]License, 0, len(lic))
 	for i := range lic {

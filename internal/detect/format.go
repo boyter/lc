@@ -190,6 +190,24 @@ func matchDisplay(x Match) string {
 	return b.String()
 }
 
+// matchCell returns how a match goes into the CSV licenses column: the
+// ids of the match joined with "|", and after them " WITH " and each
+// exception in turn — the same shape stated and inherited matches share,
+// so an inherited match never drops the exception its licence file was
+// found with.
+func matchCell(m Match) string {
+	if len(m.LicenseIDs) == 0 {
+		return firstLicenseID(m)
+	}
+	var b strings.Builder
+	b.WriteString(strings.Join(m.LicenseIDs, "|"))
+	for _, e := range m.Exceptions {
+		b.WriteString(" WITH ")
+		b.WriteString(e)
+	}
+	return b.String()
+}
+
 // matchNote is the Note cell a match method earns on its own: the short
 // notices of plan 2.6 say how the licence was found, and the table
 // prints them in words.
