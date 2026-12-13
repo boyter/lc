@@ -125,7 +125,7 @@ func run() int {
 		&flags.Wide,
 		"wide",
 		false,
-		"print the fixed 109-column table, with the notes whole, instead of the 80-column one",
+		"print the 109-column table with notes in full, instead of the 79-column one",
 	)
 	cmdFlags.BoolVar(
 		&flags.CI,

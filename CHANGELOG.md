@@ -92,6 +92,12 @@ GNU Affero General Public License v3.0 only. The Go module is
   `Apache-2.0 WITH LLVM-exception` no longer counts as plain Apache-2.0.
 - A match says how it was made: `Text`, `SPDX`, `Notice`, `notice in
   README`, `named in README` or `named`.
+- Every match carries the lines it was found on: `start_line` and
+  `end_line` in JSON, two columns of the same names in CSV, 1-based and
+  inclusive. An SPDX line is its own line; a licence text or a notice,
+  including a notice inside a comment, is the span it was matched over.
+  A licence named in prose and an inherited match carry none, and the
+  SPDX formats are unchanged: SPDX 2.3 has no per-file line range.
 - Read errors are reported per file instead of ignored (plan 1.4).
 - `-o` overwrites its file and writes it only after the whole scan. 1.3.1's
   CSV mode appended, so a second run doubled the file.

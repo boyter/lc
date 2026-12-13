@@ -28,7 +28,7 @@ go install github.com/boyter/lc/v2@latest
 ```
 $ lc --help
 Check directory/file for licenses and list what license(s) a file is under.
-Version 2.0.0-rc.1 (commit fb65f9452c17269411b374971cf10f536cf0dc35, SPDX data 3.29.0)
+Version 2.0.0-rc.1 (commit 91d72a1d1b8caa7bddd4ebdf1551525c92916401, SPDX data 3.29.0)
 Ben Boyter <ben@boyter.org>
 
 Usage:
@@ -51,7 +51,7 @@ Flags:
   -o, --output string               write results to a file
       --package-name string         name of the SPDX package [default: the base name of the package root]
   -v, --version                     version for lc
-      --wide                        print the fixed 109-column table, with the notes whole, instead of the 80-column one
+      --wide                        print the 109-column table with notes in full, instead of the 79-column one
 ```
 
 With no arguments `lc` scans the current directory. `.git`, `.hg` and `.svn`
@@ -115,7 +115,11 @@ notes are.
 
 Every file is listed in `json` and `csv`, whether or not a licence was
 found; the table above lists only files with a result, then a count line.
-Part of `lc -f json`:
+Each match also carries `start_line` and `end_line`: the 1-based,
+inclusive lines the match was found on. An SPDX line is its own line; a
+licence text or a notice, including a notice inside a comment, is the
+span it was matched over. A licence named in prose carries none, and so
+do inherited matches, which come from another file. Part of `lc -f json`:
 
 ```
 $ lc -f json
@@ -129,7 +133,9 @@ $ lc -f json
           "MIT"
         ],
         "score": 100,
-        "method": "Text"
+        "method": "Text",
+        "start_line": 1,
+        "end_line": 21
       }
     ],
     ...
@@ -143,7 +149,9 @@ $ lc -f json
           "Apache-2.0"
         ],
         "score": 100,
-        "method": "SPDX"
+        "method": "SPDX",
+        "start_line": 3,
+        "end_line": 3
       }
     ],
     ...
@@ -151,15 +159,17 @@ $ lc -f json
 ]
 ```
 
-CSV, one row per file:
+CSV, one row per file, with `start_line` and `end_line` giving the same
+lines as the JSON, joined with `; ` where a file holds several matches
+and empty where lc cannot say:
 
 ```
 $ lc -f csv
-path,licenses,confidence,expressions,license_file,truncated,binary,not_regular,inherited_licenses,inherited_from,error
-LICENSE,MIT,100.0,,true,false,false,false,,,
-README.md,,,,false,false,false,false,MIT,LICENSE,
-src/main.go,Apache-2.0,100.0,Apache-2.0,false,false,false,false,,,
-src/util.py,Apache-2.0,90.0,,false,false,false,false,,,
+path,licenses,confidence,start_line,end_line,expressions,license_file,truncated,binary,not_regular,inherited_licenses,inherited_from,error
+LICENSE,MIT,100.0,1,21,,true,false,false,false,,,
+README.md,,,,,,false,false,false,false,MIT,LICENSE,
+src/main.go,Apache-2.0,100.0,3,3,Apache-2.0,false,false,false,false,,,
+src/util.py,Apache-2.0,90.0,3,13,,false,false,false,false,,,
 ```
 
 A summary of licences and how many files hold each:

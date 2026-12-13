@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-`lc` (licensechecker) is a CLI tool that recursively scans directories and files to identify software licences. It matches files against the SPDX licence list using: SPDX expression parsing (`SPDX-License-Identifier:` lines), span matching of full licence texts, and short notices and headers in comments and READMEs. Written in Go, currently at v2.0.0 alpha. Licence detection is fuzzy and is not legal advice. See `docs/how-it-works.md` for the detection rules.
+`lc` (licensechecker) is a CLI tool that recursively scans directories and files to identify software licences. It matches files against the SPDX licence list using: SPDX expression parsing (`SPDX-License-Identifier:` lines), span matching of full licence texts, and short notices and headers in comments and READMEs. Written in Go, currently at 2.0.0-rc.1. Licence detection is fuzzy and is not legal advice. See `docs/how-it-works.md` for the detection rules.
 
 ## Build & Development Commands
 
@@ -48,7 +48,11 @@ go run ./assets/accuracy        # Run all sets, print a table
 - `filekind.go` — sorts files into kinds (licence file, licence-named source, README, other); detection differs per kind
 - `matcher.go` — span matching of licence texts; `matcher_notice.go` — short notices and headers
 - `matcher_align.go`, `vectorspace.go` — alignment and vector space similarity used by the matcher
+- `licence_clean.go` — the cleaning into words and word marking the database builder and the matcher share
+- `licence_rules.go` — the "not evil" and ISC/0BSD safety-net rules that run on whatever the matcher found
 - `inherit.go` — the licence each file inherits from the nearest licence file in its folder
+- `processor.go` — `Version`, `Commit`, `CommitID` and `VersionString` the command line prints; `errors_unix.go`/`errors_other.go` — symlink-loop detection on the walk
+- `spdx_document.go` — the SPDX constants shared by the tag-value and JSON writers; `spdx_ids.go` — generated: the SPDX id list and data version
 - `format.go` — `Formatter` interface and `NewFormatter`; one file per format (`format_tabular.go`, `format_json.go`, `format_csv.go`, `format_summary.go`, `format_spdx.go`); a new format is a new file and one line in `format.go`
 - `licence_data.go` — embeds `licence_database.json` (built by `assets/database`, copied by `go generate`); do not edit either by hand
 - `structs.go` — `License`, one licence a file matched
@@ -63,7 +67,7 @@ go run ./assets/accuracy        # Run all sets, print a table
 1. Read at most `--max-size` bytes; skip binary files (null byte) unless `--binary`
 2. Read `SPDX-License-Identifier:` lines first: a valid expression with known ids is the answer and no text matching runs
 3. Licence-named plain-text files are matched against the licence texts, then the short notices
-4. Source files give their first comment block (first 4 KB) and READMEs the whole file to the notices, at reduced confidence (90 for source, 60 for README notices, 40 for a bare name in a README)
+4. Notices also run on the other kinds: a source file gives its first comment block (first 4 KB) to the notices, at most 90, and a block big enough to hold a whole licence is also run through the texts; a README is scanned whole: texts and notices at most 60, then its bare names ("License: MIT") at most 40
 5. Files with no stated licence inherit the nearest identified licence file's licence, kept apart from what the file states
 
 ## Conventions

@@ -163,6 +163,26 @@ identified, nothing is inherited rather than looking further up. Stated and
 inherited licences are always kept apart; the table shows inheritance only
 with `--inherit`, JSON and CSV always carry it.
 
+## The lines of a match
+
+Every match in the JSON and CSV output carries the 1-based, inclusive
+lines of the file it was found on: `start_line` and `end_line` in JSON,
+two columns of the same names in CSV.
+
+- An SPDX match is the line its `SPDX-License-Identifier:` marker sits
+  on, so `start_line` and `end_line` are that one line.
+- A licence text match is the first and last line of the span the text
+  was aligned onto; a notice match, including a notice inside a comment,
+  is the first and last line of the notice itself.
+- A licence named in prose, which has no span to point at, carries no
+  lines.
+- Inherited matches carry no lines: they were found in the licence file
+  they come from, not in the file inheriting them.
+
+The lines are of the content lc read: for a file cut by `--max-size`, the
+cut part. SPDX 2.3 has no per-file line range, so the `spdx` and
+`spdx-json` output carries none of these.
+
 ## The table
 
 The default table is 79 columns wide, rules included, like `scc`'s: a rule
