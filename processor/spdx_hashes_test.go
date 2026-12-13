@@ -4,17 +4,20 @@ package processor
 
 import (
 	"bytes"
+	"crypto/md5"
 	"crypto/sha1"
 	"crypto/sha256"
 	"encoding/hex"
 	"testing"
 )
 
-// testHashes returns the SHA-1 and SHA-256 of content in lower-case hex.
-func testHashes(content []byte) (string, string) {
+// testHashes returns the MD5, SHA-1 and SHA-256 of content in lower-
+// case hex.
+func testHashes(content []byte) (string, string, string) {
+	m := md5.Sum(content)
 	s1 := sha1.Sum(content)
 	s2 := sha256.Sum256(content)
-	return hex.EncodeToString(s1[:]), hex.EncodeToString(s2[:])
+	return hex.EncodeToString(m[:]), hex.EncodeToString(s1[:]), hex.EncodeToString(s2[:])
 }
 
 // TestScanHashesWholeFile checks the hashes cover the WHOLE file even
@@ -36,7 +39,10 @@ func TestScanHashesWholeFile(t *testing.T) {
 	if !r.Truncated {
 		t.Errorf("big.txt = %+v, want Truncated", r)
 	}
-	wantSHA1, wantSHA256 := testHashes(content)
+	wantMD5, wantSHA1, wantSHA256 := testHashes(content)
+	if r.MD5 != wantMD5 {
+		t.Errorf("big.txt MD5 = %q, want the hash of the whole file %q", r.MD5, wantMD5)
+	}
 	if r.SHA1 != wantSHA1 {
 		t.Errorf("big.txt SHA1 = %q, want the hash of the whole file %q", r.SHA1, wantSHA1)
 	}
@@ -61,9 +67,9 @@ func TestScanHashesBinaryFile(t *testing.T) {
 	if !r.Binary {
 		t.Errorf("bin.dat = %+v, want Binary", r)
 	}
-	wantSHA1, wantSHA256 := testHashes(content)
-	if r.SHA1 != wantSHA1 || r.SHA256 != wantSHA256 {
-		t.Errorf("bin.dat hashes = %q %q, want %q %q", r.SHA1, r.SHA256, wantSHA1, wantSHA256)
+	wantMD5, wantSHA1, wantSHA256 := testHashes(content)
+	if r.MD5 != wantMD5 || r.SHA1 != wantSHA1 || r.SHA256 != wantSHA256 {
+		t.Errorf("bin.dat hashes = %q %q %q, want %q %q %q", r.MD5, r.SHA1, r.SHA256, wantMD5, wantSHA1, wantSHA256)
 	}
 }
 
@@ -80,8 +86,8 @@ func TestScanHashesExactSize(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wExact, _ := testHashes(bytes.Repeat([]byte("a"), maxSize))
-	wOver, _ := testHashes(bytes.Repeat([]byte("b"), maxSize+1))
+	_, wExact, _ := testHashes(bytes.Repeat([]byte("a"), maxSize))
+	_, wOver, _ := testHashes(bytes.Repeat([]byte("b"), maxSize+1))
 	if r := got[exact]; r.Truncated || r.SHA1 != wExact {
 		t.Errorf("exact.txt = %+v, want the whole file hashed %q", r, wExact)
 	}
@@ -101,7 +107,7 @@ func TestScanHashesOff(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := got[path]
-	if r.SHA1 != "" || r.SHA256 != "" {
-		t.Errorf("a.txt hashes = %q %q, want empty with Hashes off", r.SHA1, r.SHA256)
+	if r.MD5 != "" || r.SHA1 != "" || r.SHA256 != "" {
+		t.Errorf("a.txt hashes = %q %q %q, want empty with Hashes off", r.MD5, r.SHA1, r.SHA256)
 	}
 }

@@ -36,12 +36,13 @@ func spdxGoldenCreator() string {
 // spdxGoldenResults is the one set of results both golden formats are
 // written from: a file with an SPDX expression and a match, a plain
 // file, a file with a newline in its name, and a file that could not be
-// read. The hashes are the SHA-1 and SHA-256, in lower-case hex, of the
-// short strings "odd", "plain" and "a".
+// read. The hashes are the MD5, SHA-1 and SHA-256, in lower-case hex,
+// of the short strings "odd", "plain" and "a".
 func spdxGoldenResults() []FileResult {
 	return []FileResult{
 		{
 			Path:   "odd\nname.go",
+			MD5:    "a2b6f2a6066ed8700d83335fc50a2b8e",
 			SHA1:   "60f7a51208a50e4639fc53af2d60b808f4429a1e",
 			SHA256: "990cb8ebd0afb7150da453a213036a92f2c05e091df0d803e62d257ea7796c27",
 			Detection: Detection{Matches: []Match{
@@ -50,11 +51,13 @@ func spdxGoldenResults() []FileResult {
 		},
 		{
 			Path:   "plain.txt",
+			MD5:    "ac7938d40cfc2307e2bf325d28e7884e",
 			SHA1:   "68c46e84d76d2e7e686e5158bf598909abd4e45b",
 			SHA256: "a116c9ed46d6207734a43317d30fd88f52ac8634c37d904bbf4e41d865f90475",
 		},
 		{
 			Path:   "src/a.go",
+			MD5:    "0cc175b9c0f1b6a831c399e269772661",
 			SHA1:   "86f7e437faa5a7fce15d1ddcb9eaeaea377667b8",
 			SHA256: "ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb",
 			Detection: Detection{
@@ -109,6 +112,7 @@ PackageComment: <text>1 file(s) could not be read and are not part of this packa
 
 FileName: ./odd%%0Aname.go
 SPDXID: SPDXRef-File-bc043b8060b669377e6b14ea3a0bc9f696bd707f
+FileChecksum: MD5: a2b6f2a6066ed8700d83335fc50a2b8e
 FileChecksum: SHA1: 60f7a51208a50e4639fc53af2d60b808f4429a1e
 FileChecksum: SHA256: 990cb8ebd0afb7150da453a213036a92f2c05e091df0d803e62d257ea7796c27
 LicenseConcluded: NOASSERTION
@@ -117,6 +121,7 @@ FileCopyrightText: NOASSERTION
 
 FileName: ./plain.txt
 SPDXID: SPDXRef-File-61adfc52225bff6a3fe4baa8cb567f418e02c5d2
+FileChecksum: MD5: ac7938d40cfc2307e2bf325d28e7884e
 FileChecksum: SHA1: 68c46e84d76d2e7e686e5158bf598909abd4e45b
 FileChecksum: SHA256: a116c9ed46d6207734a43317d30fd88f52ac8634c37d904bbf4e41d865f90475
 LicenseConcluded: NOASSERTION
@@ -125,6 +130,7 @@ FileCopyrightText: NOASSERTION
 
 FileName: ./src/a.go
 SPDXID: SPDXRef-File-187e5239da33cd8cf9a96ffdd641266f768fe117
+FileChecksum: MD5: 0cc175b9c0f1b6a831c399e269772661
 FileChecksum: SHA1: 86f7e437faa5a7fce15d1ddcb9eaeaea377667b8
 FileChecksum: SHA256: ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb
 LicenseConcluded: MIT OR Apache-2.0
@@ -191,6 +197,10 @@ func TestSPDXJSONExactOutput(t *testing.T) {
       "SPDXID": "SPDXRef-File-bc043b8060b669377e6b14ea3a0bc9f696bd707f",
       "checksums": [
         {
+          "algorithm": "MD5",
+          "checksumValue": "a2b6f2a6066ed8700d83335fc50a2b8e"
+        },
+        {
           "algorithm": "SHA1",
           "checksumValue": "60f7a51208a50e4639fc53af2d60b808f4429a1e"
         },
@@ -210,6 +220,10 @@ func TestSPDXJSONExactOutput(t *testing.T) {
       "SPDXID": "SPDXRef-File-61adfc52225bff6a3fe4baa8cb567f418e02c5d2",
       "checksums": [
         {
+          "algorithm": "MD5",
+          "checksumValue": "ac7938d40cfc2307e2bf325d28e7884e"
+        },
+        {
           "algorithm": "SHA1",
           "checksumValue": "68c46e84d76d2e7e686e5158bf598909abd4e45b"
         },
@@ -228,6 +242,10 @@ func TestSPDXJSONExactOutput(t *testing.T) {
       "fileName": "./src/a.go",
       "SPDXID": "SPDXRef-File-187e5239da33cd8cf9a96ffdd641266f768fe117",
       "checksums": [
+        {
+          "algorithm": "MD5",
+          "checksumValue": "0cc175b9c0f1b6a831c399e269772661"
+        },
         {
           "algorithm": "SHA1",
           "checksumValue": "86f7e437faa5a7fce15d1ddcb9eaeaea377667b8"

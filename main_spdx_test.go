@@ -50,6 +50,7 @@ func TestLCSPDXTwoRuns(t *testing.T) {
 		"FilesAnalyzed: true",
 		"LicenseConcluded: MIT",
 		"LicenseInfoInFile: MIT",
+		"FileChecksum: MD5: ",
 		"FileChecksum: SHA1: ",
 		"FileChecksum: SHA256: ",
 	} {

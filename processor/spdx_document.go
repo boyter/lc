@@ -274,6 +274,9 @@ func newSpdxFile(r FileResult, mapper *spdxLicenseRefMapper, root string, takenN
 		LicenseInfoInFiles: info,
 		CopyrightText:      spdxNoAssertion,
 	}
+	if r.MD5 != "" {
+		f.Checksums = append(f.Checksums, spdxChecksum{Algorithm: "MD5", Value: r.MD5})
+	}
 	if r.SHA1 != "" {
 		f.Checksums = append(f.Checksums, spdxChecksum{Algorithm: "SHA1", Value: r.SHA1})
 	}

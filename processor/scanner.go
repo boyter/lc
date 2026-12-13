@@ -4,6 +4,7 @@ package processor
 
 import (
 	"context"
+	"crypto/md5"
 	"crypto/sha1"
 	"crypto/sha256"
 	"encoding/hex"
@@ -63,8 +64,9 @@ type Options struct {
 
 	// Hashes is set by the SPDX output formats. When true, every regular
 	// file that is opened is hashed in full, streamed, into
-	// FileResult.SHA1 and FileResult.SHA256, even when detection was cut
-	// short by MaxSize and even for files skipped as binary.
+	// FileResult.MD5, FileResult.SHA1 and FileResult.SHA256, even when
+	// detection was cut short by MaxSize and even for files skipped as
+	// binary.
 	Hashes bool
 }
 
@@ -91,9 +93,10 @@ type FileResult struct {
 	// regular file: a pipe, socket, device, directory behind a symlink,
 	// or broken symlink.
 	NotRegular bool
-	// SHA1 and SHA256 are the lower-case hex hashes of the whole file,
-	// filled in only when Options.Hashes is set. A file that was not
-	// read, such as one with an Err, has neither.
+	// MD5, SHA1 and SHA256 are the lower-case hex hashes of the whole
+	// file, filled in only when Options.Hashes is set. A file that was
+	// not read, such as one with an Err, has none of them.
+	MD5    string
 	SHA1   string
 	SHA256 string
 }
@@ -496,10 +499,11 @@ func (s *Scanner) scanFile(location string, filename string) FileResult {
 	// into the two hash writers, streamed: the file is never held twice
 	// in memory. What is left past the limit is drained below, so the
 	// hashes always cover the whole file.
-	var sha1Hash, sha256Hash hash.Hash
+	var md5Hash, sha1Hash, sha256Hash hash.Hash
 	if s.Options.Hashes {
-		sha1Hash, sha256Hash = sha1.New(), sha256.New()
-		reader = io.TeeReader(reader, io.MultiWriter(sha1Hash, sha256Hash))
+		md5Hash, sha1Hash, sha256Hash = md5.New(), sha1.New(), sha256.New()
+		readers := []io.Writer{md5Hash, sha1Hash, sha256Hash}
+		reader = io.TeeReader(reader, io.MultiWriter(readers...))
 	}
 	data, err := io.ReadAll(reader)
 	if err != nil {
@@ -513,13 +517,15 @@ func (s *Scanner) scanFile(location string, filename string) FileResult {
 			// Hash the rest of the file, which detection did not read.
 			// The file is still open at the byte detection stopped
 			// at: copy the rest into the hash writers.
-			if _, derr := io.Copy(io.MultiWriter(sha1Hash, sha256Hash), file); derr != nil {
+			writers := []io.Writer{md5Hash, sha1Hash, sha256Hash}
+			if _, derr := io.Copy(io.MultiWriter(writers...), file); derr != nil {
 				result.Err = errCause(derr)
 				return result
 			}
 		}
 	}
 	if sha1Hash != nil {
+		result.MD5 = hex.EncodeToString(md5Hash.Sum(nil))
 		result.SHA1 = hex.EncodeToString(sha1Hash.Sum(nil))
 		result.SHA256 = hex.EncodeToString(sha256Hash.Sum(nil))
 	}
