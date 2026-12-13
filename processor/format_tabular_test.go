@@ -8,16 +8,51 @@ import (
 	"testing"
 )
 
-const wantTabularSample = `Path              Licence       Confidence  Note
-COPYING           unidentified  -
-a,b.txt           Apache-2.0    100%
-cut.go            MIT           100%        cut short
-gpl.txt           GPL-3.0       100.0%
-multi.txt         MIT           96.7%
-multi.txt         JSON          94.4%
-quote"x.txt       Unknown       93.5%
-spdx.go           MIT           100%
-"weird\nname.go"  MIT           80.0%
+// narrowRuleLine is the ─ rule a narrow table writes above and below
+// the header and at the end, and wideRuleLine the same for the 109-
+// column --wide table.
+const (
+	narrowRuleLine = "───────────────────────────────────────────────────────────────────────────────"
+	wideRuleLine   = "─────────────────────────────────────────────────────────────────────────────────────────────────────────────"
+)
+
+// wantTabularSample is the exact 79-column table the shared sample
+// results must produce: rules, a header, the rows with the confidence
+// right-aligned, and the counts line after the closing rule.
+const wantTabularSample = narrowRuleLine + `
+Path              Licence       Confidence  Note
+` + narrowRuleLine + `
+COPYING           unidentified           -
+a,b.txt           Apache-2.0        100.0%
+cut.go            MIT               100.0%  short
+gpl.txt           GPL-3.0           100.0%
+multi.txt         MIT                96.7%
+multi.txt         JSON               94.4%
+quote"x.txt       Unknown            93.5%
+spdx.go           MIT               100.0%
+"weird\nname.go"  MIT                80.0%
+` + narrowRuleLine + `
+
+10 files checked, 3 files with no licence found, 2 cut short
+`
+
+// wantTabularWideSample is the exact 109-column table the same results
+// must produce with the Wide option: the fixed printf widths of the
+// wide layout, rules included, the notes whole and the confidence
+// right-aligned.
+const wantTabularWideSample = wideRuleLine + `
+Path                                 Licence                      Confidence Note
+` + wideRuleLine + `
+COPYING                              unidentified                          -
+a,b.txt                              Apache-2.0                       100.0%
+cut.go                               MIT                              100.0% cut short
+gpl.txt                              GPL-3.0                          100.0%
+multi.txt                            MIT                               96.7%
+multi.txt                            JSON                              94.4%
+quote"x.txt                          Unknown                           93.5%
+spdx.go                              MIT                              100.0%
+"weird\nname.go"                     MIT                               80.0%
+` + wideRuleLine + `
 
 10 files checked, 3 files with no licence found, 2 cut short
 `
@@ -25,8 +60,8 @@ spdx.go           MIT           100%
 const wantTabularEmpty = `0 files checked, 0 files with no licence found
 `
 
-// TestTabularFormat checks the tabular format against the exact output the
-// shared sample results must produce.
+// TestTabularFormat checks the default (narrow) format against the
+// exact 80-column output the shared sample results must produce.
 func TestTabularFormat(t *testing.T) {
 	f, err := NewFormatter("tabular", FormatOptions{})
 	if err != nil {
@@ -38,6 +73,18 @@ func TestTabularFormat(t *testing.T) {
 	}
 	if buf.String() != wantTabularSample {
 		t.Errorf("tabular format =\n%q\nwant\n%q", buf.String(), wantTabularSample)
+	}
+	checkNarrowWidth(t, buf.String())
+}
+
+// checkNarrowWidth checks no line of a narrow table is wider than the
+// 79 columns the format promises.
+func checkNarrowWidth(t *testing.T, out string) {
+	t.Helper()
+	for i, line := range strings.Split(out, "\n") {
+		if w := len([]rune(line)); w > narrowWidth {
+			t.Errorf("line %d is %d columns wide, want at most %d: %q", i+1, w, narrowWidth, line)
+		}
 	}
 }
 
@@ -70,7 +117,7 @@ func TestTabularFormatWriteError(t *testing.T) {
 }
 
 // TestTabularFormatQuietFiles checks a scan where nothing was found has
-// no header and no rows, only the counts line, in the singular.
+// no header, no rules and no rows, only the counts line, in the singular.
 func TestTabularFormatQuietFiles(t *testing.T) {
 	f, err := NewFormatter("tabular", FormatOptions{})
 	if err != nil {
@@ -86,10 +133,10 @@ func TestTabularFormatQuietFiles(t *testing.T) {
 	}
 }
 
-// TestTabularNoteAlignment checks that a row without a note leaves the
-// Note column aligned: every row terminates all four cells, so "cut
-// short" starts in the same column as the "Note" header.
-func TestTabularNoteAlignment(t *testing.T) {
+// TestTabularNarrowNoteOnRowLine checks the Note column holds the note
+// cut to its short word, right after the confidence, and that no line
+// of the table is wider than 79 columns.
+func TestTabularNarrowNoteOnRowLine(t *testing.T) {
 	results := []FileResult{
 		{Path: "a.txt", Detection: Detection{Matches: []Match{
 			{LicenseIDs: []string{"MIT"}, Score: 100, Method: MatchTypeSpdx},
@@ -109,27 +156,25 @@ func TestTabularNoteAlignment(t *testing.T) {
 	if err := f.Format(&buf, NewReport(results)); err != nil {
 		t.Fatal(err)
 	}
-	want := "Path   Licence  Confidence  Note\n" +
-		"a.txt  MIT      100%\n" +
-		"b.txt  MIT      100%        cut short\n" +
-		"c.txt  MIT      100%\n" +
+	want := narrowRuleLine + "\n" +
+		"Path   Licence  Confidence  Note\n" +
+		narrowRuleLine + "\n" +
+		"a.txt  MIT          100.0%\n" +
+		"b.txt  MIT          100.0%  short\n" +
+		"c.txt  MIT          100.0%\n" +
+		narrowRuleLine + "\n" +
 		"\n" +
 		"3 files checked, 0 files with no licence found, 1 cut short\n"
 	if buf.String() != want {
 		t.Errorf("tabular format =\n%q\nwant\n%q", buf.String(), want)
 	}
-	lines := strings.Split(buf.String(), "\n")
-	noteCol := strings.Index(lines[0], "Note")
-	cutCol := strings.Index(lines[2], "cut short")
-	if noteCol != cutCol {
-		t.Errorf("%q starts at column %d, want the %d of %q", "cut short", cutCol, noteCol, "Note")
-	}
+	checkNarrowWidth(t, buf.String())
 }
 
-// TestTabularFormatInherit checks the exact table with the Inherit
-// option: an Inherited column between Confidence and Note, files that
-// only inherit listed with "-" in the Licence and Confidence cells, and
-// the counts line unchanged.
+// TestTabularFormatInherit checks the exact narrow table with the
+// Inherit option: files that only inherit get one row per inherited
+// id, the id in the Licence column with "-" as the confidence and
+// "inh." as the note, and the counts line is unchanged.
 func TestTabularFormatInherit(t *testing.T) {
 	results := []FileResult{
 		inheritLicence("LICENSE", "MIT"),
@@ -147,31 +192,32 @@ func TestTabularFormatInherit(t *testing.T) {
 	if err := f.Format(&buf, NewReport(results)); err != nil {
 		t.Fatal(err)
 	}
-	// Columns are padded to the widest cell plus two spaces, the
-	// trailing padding of each line is stripped by writeAligned:
-	// Path 15, Licence 12, Confidence 12, Inherited 44. The counts
-	// line is unchanged: a.go counts as checked with no licence found.
-	want := "Path            Licence     Confidence  Inherited                                   Note\n" +
-		"LICENSE         MIT         96.7%       -\n" +
-		"LICENSE-APACHE  Apache-2.0  96.7%       -\n" +
-		"a.go            -           -           MIT (LICENSE), Apache-2.0 (LICENSE-APACHE)\n" +
-		"spdx.go         MIT         100%        -\n" +
+	want := narrowRuleLine + "\n" +
+		"Path            Licence     Confidence  Note\n" +
+		narrowRuleLine + "\n" +
+		"LICENSE         MIT              96.7%\n" +
+		"LICENSE-APACHE  Apache-2.0       96.7%\n" +
+		"a.go            MIT                  -  inh.\n" +
+		"a.go            Apache-2.0           -  inh.\n" +
+		"spdx.go         MIT             100.0%\n" +
+		narrowRuleLine + "\n" +
 		"\n" +
 		"4 files checked, 1 file with no licence found\n"
 	if buf.String() != want {
 		t.Errorf("tabular format =\n%q\nwant\n%q", buf.String(), want)
 	}
+	checkNarrowWidth(t, buf.String())
 }
 
-// TestTabularFormatInheritOff checks the table without the option is
-// byte for byte the table it always was: no Inherited column and no
-// rows for files that only inherit.
+// TestTabularFormatInheritOff checks the narrow table without the
+// option lists no inherit-only file and carries no inherited text, and
+// the wide table with the option has the Inherited column.
 func TestTabularFormatInheritOff(t *testing.T) {
 	results := []FileResult{
 		inheritLicence("LICENSE", "MIT"),
 		inheritPlain("a.go"),
 	}
-	with, err := NewFormatter("tabular", FormatOptions{Inherit: true})
+	with, err := NewFormatter("tabular", FormatOptions{Inherit: true, Wide: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,7 +226,10 @@ func TestTabularFormatInheritOff(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !strings.Contains(withBuf.String(), "Inherited") {
-		t.Fatalf("table with the option has no Inherited column: %q", withBuf.String())
+		t.Fatalf("wide table with the option has no Inherited column: %q", withBuf.String())
+	}
+	if !strings.Contains(withBuf.String(), "MIT (LICENSE)") {
+		t.Fatalf("wide table with the option does not show the inherited licence: %q", withBuf.String())
 	}
 
 	f, err := NewFormatter("tabular", FormatOptions{})
@@ -191,13 +240,18 @@ func TestTabularFormatInheritOff(t *testing.T) {
 	if err := f.Format(&buf, NewReport(results)); err != nil {
 		t.Fatal(err)
 	}
-	want := "Path     Licence  Confidence  Note\n" +
-		"LICENSE  MIT      96.7%\n" +
+	// Without the option a.go, which only inherits, gets no row.
+	want := narrowRuleLine + "\n" +
+		"Path     Licence  Confidence\n" +
+		narrowRuleLine + "\n" +
+		"LICENSE  MIT           96.7%\n" +
+		narrowRuleLine + "\n" +
 		"\n" +
 		"2 files checked, 1 file with no licence found\n"
 	if buf.String() != want {
 		t.Errorf("tabular format =\n%q\nwant\n%q", buf.String(), want)
 	}
+	checkNarrowWidth(t, buf.String())
 }
 
 // TestTabularFormatInheritUnidentified checks that with the Inherit
@@ -224,8 +278,10 @@ func TestTabularFormatInheritUnidentified(t *testing.T) {
 }
 
 // TestTabularFormatInheritAllMatches checks that every match of an
-// inherited licence file is shown, each with its own "licence (path)"
-// entry, not only the first.
+// inherited licence file is shown in the wide table, each with its own
+// "licence (path)" entry, not only the first, and that the narrow
+// table gives the inherited ids rows of their own with "inh." as the
+// note.
 func TestTabularFormatInheritAllMatches(t *testing.T) {
 	results := []FileResult{
 		{Path: "LICENSE", Detection: Detection{LicenceFile: true, Matches: []Match{
@@ -234,6 +290,18 @@ func TestTabularFormatInheritAllMatches(t *testing.T) {
 		}}},
 		inheritPlain("a.go"),
 	}
+	wide, err := NewFormatter("tabular", FormatOptions{Inherit: true, Wide: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wideBuf bytes.Buffer
+	if err := wide.Format(&wideBuf, NewReport(results)); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(wideBuf.String(), "MIT (LICENSE), JSON (LICENSE)") {
+		t.Errorf("wide inherited column printed as %q, want it to hold %q", wideBuf.String(), "MIT (LICENSE), JSON (LICENSE)")
+	}
+
 	f, err := NewFormatter("tabular", FormatOptions{Inherit: true})
 	if err != nil {
 		t.Fatal(err)
@@ -242,16 +310,16 @@ func TestTabularFormatInheritAllMatches(t *testing.T) {
 	if err := f.Format(&buf, NewReport(results)); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(buf.String(), "MIT (LICENSE), JSON (LICENSE)") {
-		t.Errorf("inherited column =\n%q\nwant it to hold %q", buf.String(), "MIT (LICENSE), JSON (LICENSE)")
+	if !strings.Contains(buf.String(), "inh.") {
+		t.Errorf("narrow table printed as %q, want the short note %q", buf.String(), "inh.")
 	}
 }
 
-// TestTabularFormatExpressions checks the exact table for SPDX
-// expressions: one row per distinct expression text at 100% in place
-// of the rows of the SPDX matches, "unknown licence" for an unknown id
-// or exception, the known ids joined with ", " and "malformed" for a
-// broken line, and the expression notes after "cut short". A file
+// TestTabularFormatExpressions checks the exact narrow table for SPDX
+// expressions: one row per distinct expression text at 100.0% in place
+// of the rows of the SPDX matches, "unknown" for an unknown id or
+// exception, the known ids joined with ", " and "malformed" for a
+// broken line, all as the short words of the Note column. A file
 // stating only an unknown id is listed and does not count as "no
 // licence found".
 func TestTabularFormatExpressions(t *testing.T) {
@@ -263,19 +331,23 @@ func TestTabularFormatExpressions(t *testing.T) {
 	if err := f.Format(&buf, NewReport(spdxExpressionResults())); err != nil {
 		t.Fatal(err)
 	}
-	want := "Path        Licence                        Confidence  Note\n" +
-		"both.go     MIT OR Apache-2.0              100%\n" +
-		"broken.go   MIT, Unlicense, GPL-2.0        100%        malformed\n" +
-		"cut.go      Apache-2.0                     100%        cut short\n" +
-		"dup.go      MIT                            100%\n" +
-		"mixed.go    MIT OR FooBar-9                100%        unknown licence\n" +
-		"unknown.go  FooBar-9                       100%        unknown licence\n" +
-		"with.go     GPL-2.0 WITH FooException-1.0  100%        unknown licence\n" +
+	want := narrowRuleLine + "\n" +
+		"Path        Licence                        Confidence  Note\n" +
+		narrowRuleLine + "\n" +
+		"both.go     MIT OR Apache-2.0                  100.0%\n" +
+		"broken.go   MIT, Unlicense, GPL-2.0            100.0%  malformed\n" +
+		"cut.go      Apache-2.0                         100.0%  short\n" +
+		"dup.go      MIT                                100.0%\n" +
+		"mixed.go    MIT OR FooBar-9                    100.0%  unknown\n" +
+		"unknown.go  FooBar-9                           100.0%  unknown\n" +
+		"with.go     GPL-2.0 WITH FooException-1.0      100.0%  unknown\n" +
+		narrowRuleLine + "\n" +
 		"\n" +
 		"8 files checked, 1 file with no licence found, 1 cut short\n"
 	if buf.String() != want {
 		t.Errorf("tabular format =\n%q\nwant\n%q", buf.String(), want)
 	}
+	checkNarrowWidth(t, buf.String())
 }
 
 // TestTabularFormatWithException checks the TO-FIX case in the table:
@@ -294,12 +366,219 @@ func TestTabularFormatWithException(t *testing.T) {
 	if err := f.Format(&buf, NewReport(results)); err != nil {
 		t.Fatal(err)
 	}
-	want := "Path  Licence                         Confidence  Note\n" +
-		"a.c   Apache-2.0 WITH LLVM-exception  100%\n" +
-		"b.c   Apache-2.0                      100%\n" +
+	want := narrowRuleLine + "\n" +
+		"Path  Licence                         Confidence\n" +
+		narrowRuleLine + "\n" +
+		"a.c  Apache-2.0 WITH LLVM-exception      100.0%\n" +
+		"b.c  Apache-2.0                          100.0%\n" +
+		narrowRuleLine + "\n" +
 		"\n" +
 		"2 files checked, 0 files with no licence found\n"
 	if buf.String() != want {
 		t.Errorf("tabular format =\n%q\nwant\n%q", buf.String(), want)
+	}
+	checkNarrowWidth(t, buf.String())
+}
+
+// TestTabularFormatWide checks the Wide option prints the fixed 109-
+// column table: the rules, header and rows of the wide layout, the
+// sample results with the notes whole, and no line wider than 109
+// columns.
+func TestTabularFormatWide(t *testing.T) {
+	f, err := NewFormatter("tabular", FormatOptions{Wide: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	if err := f.Format(&buf, NewReport(sampleResults())); err != nil {
+		t.Fatal(err)
+	}
+	if buf.String() != wantTabularWideSample {
+		t.Errorf("wide tabular format =\n%q\nwant\n%q", buf.String(), wantTabularWideSample)
+	}
+	checkWideWidth(t, buf.String())
+}
+
+// checkWideWidth checks no line of a wide table is wider than the 109
+// columns the format promises.
+func checkWideWidth(t *testing.T, out string) {
+	t.Helper()
+	for i, line := range strings.Split(out, "\n") {
+		if w := len([]rune(line)); w > wideWidth {
+			t.Errorf("line %d is %d columns wide, want at most %d: %q", i+1, w, wideWidth, line)
+		}
+	}
+}
+
+// TestTabularFormatNarrowLongPath checks a path too long for its
+// column is shortened from the front with "~", keeping the file name
+// and the last whole path component it can, and the table stays within
+// 79 columns.
+func TestTabularFormatNarrowLongPath(t *testing.T) {
+	long := "a/very/long/path/full/of/directories/and/files/some-source-file-with-a-long-name.go"
+	results := []FileResult{
+		{Path: long, Detection: Detection{Matches: []Match{
+			{LicenseIDs: []string{"MIT"}, Score: 100, Method: MatchTypeSpdx},
+		}}},
+		{Path: "b.go", Detection: Detection{Matches: []Match{
+			{LicenseIDs: []string{"Apache-2.0"}, Score: 100, Method: MatchTypeSpdx},
+		}}},
+	}
+	f, err := NewFormatter("tabular", FormatOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	if err := f.Format(&buf, NewReport(results)); err != nil {
+		t.Fatal(err)
+	}
+	want := narrowRuleLine + "\n" +
+		"Path                                                     Licence     Confidence\n" +
+		narrowRuleLine + "\n" +
+		"~and/files/some-source-file-with-a-long-name.go          MIT             100.0%\n" +
+		"b.go                                                     Apache-2.0      100.0%\n" +
+		narrowRuleLine + "\n" +
+		"\n" +
+		"2 files checked, 0 files with no licence found\n"
+	if buf.String() != want {
+		t.Errorf("tabular format =\n%q\nwant\n%q", buf.String(), want)
+	}
+	checkNarrowWidth(t, buf.String())
+}
+
+// TestTabularFormatNarrowShortNote checks a note beside a long licence
+// id and a long path is shown as its short word: the Note column is
+// sized to it, the licence id is never cut, and the table still ends
+// within 79 columns.
+func TestTabularFormatNarrowShortNote(t *testing.T) {
+	longID := "GPL-2.0-with-Classpath-exception-linking"
+	long := "a/very/long/path/full/of/directories/and/files/some-source-file.go"
+	results := []FileResult{
+		{Path: long, Truncated: true, Detection: Detection{Matches: []Match{
+			{LicenseIDs: []string{longID}, Score: 96.7, Method: MatchTypeText},
+		}}},
+	}
+	f, err := NewFormatter("tabular", FormatOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	if err := f.Format(&buf, NewReport(results)); err != nil {
+		t.Fatal(err)
+	}
+	checkNarrowWidth(t, buf.String())
+	if !strings.Contains(buf.String(), longID) {
+		t.Errorf("licence id cut from %q, want it whole", buf.String())
+	}
+	if !strings.Contains(buf.String(), "short") {
+		t.Errorf("note of %q is not the short word: %q", buf.String(), "short")
+	}
+	for _, line := range strings.Split(buf.String(), "\n") {
+		if !strings.Contains(line, longID) {
+			continue
+		}
+		if strings.Contains(line, "cut short") {
+			t.Errorf("row %q prints the whole note, want the short word in the narrow table", line)
+		}
+	}
+}
+
+// TestJoinUnique checks the notes of a row are joined in order with
+// ", " and repeats dropped, so a file with several malformed lines says
+// "malformed" once and the joined note stays inside the columns.
+func TestJoinUnique(t *testing.T) {
+	got := joinUnique([]string{"cut short", "malformed", "cut short", "", "unknown"})
+	if got != "cut short, malformed, unknown" {
+		t.Errorf("joinUnique = %q, want %q", got, "cut short, malformed, unknown")
+	}
+	if got := joinUnique([]string{"malformed", "malformed"}); got != "malformed" {
+		t.Errorf("joinUnique = %q, want %q", got, "malformed")
+	}
+	if got := joinUnique(nil); got != "" {
+		t.Errorf("joinUnique(nil) = %q, want empty", got)
+	}
+}
+
+// TestShortNote checks the whole notes are cut to the words of the
+// narrow Note column and the ones already short are kept.
+func TestShortNote(t *testing.T) {
+	cases := map[string]string{
+		"notice":           "notice",
+		"named":            "named",
+		"malformed":        "malformed",
+		"notice in README": "README",
+		"named in README":  "README",
+		"unknown licence":  "unknown",
+		"cut short":        "short",
+	}
+	for whole, short := range cases {
+		if got := shortNote(whole); got != short {
+			t.Errorf("shortNote(%q) = %q, want %q", whole, got, short)
+		}
+	}
+}
+
+// TestTabularFormatCI checks the CI option draws the rules of both
+// widths with ASCII "-" and writes no other non-ASCII rule character,
+// and that the tables keep their widths.
+func TestTabularFormatCI(t *testing.T) {
+	results := []FileResult{
+		{Path: "a.txt", Truncated: true, Detection: Detection{Matches: []Match{
+			{LicenseIDs: []string{"MIT"}, Score: 100, Method: MatchTypeSpdx},
+		}}},
+	}
+	f, err := NewFormatter("tabular", FormatOptions{CI: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	if err := f.Format(&buf, NewReport(results)); err != nil {
+		t.Fatal(err)
+	}
+	checkNarrowWidth(t, buf.String())
+	if strings.Contains(buf.String(), "─") {
+		t.Errorf("CI narrow table holds the Unicode rule: %q", buf.String())
+	}
+	if !strings.Contains(buf.String(), strings.Repeat("-", narrowWidth)+"\n") {
+		t.Errorf("CI narrow table has no %d-column ASCII rule: %q", narrowWidth, buf.String())
+	}
+
+	wide, err := NewFormatter("tabular", FormatOptions{CI: true, Wide: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wideBuf bytes.Buffer
+	if err := wide.Format(&wideBuf, NewReport(results)); err != nil {
+		t.Fatal(err)
+	}
+	checkWideWidth(t, wideBuf.String())
+	if strings.Contains(wideBuf.String(), "─") {
+		t.Errorf("CI wide table holds the Unicode rule: %q", wideBuf.String())
+	}
+	if !strings.Contains(wideBuf.String(), strings.Repeat("-", wideWidth)+"\n") {
+		t.Errorf("CI wide table has no %d-column ASCII rule: %q", wideWidth, wideBuf.String())
+	}
+}
+
+// TestShortenPath checks a path is only touched when it is wider than
+// the column, keeps its end, gains a "~" and, where the kept end holds
+// one, is cut after a "/" so a whole path component survives.
+func TestShortenPath(t *testing.T) {
+	if got := shortenPath("a.go", 10); got != "a.go" {
+		t.Errorf("shortenPath(\"a.go\", 10) = %q, want it unchanged", got)
+	}
+	long := "some/directory/with-a-fairly-long-name/source-file.go"
+	got := shortenPath(long, 20)
+	if len([]rune(got)) > 20 {
+		t.Errorf("shortenPath returned %d columns, want at most 20: %q", len([]rune(got)), got)
+	}
+	if !strings.HasPrefix(got, "~") || !strings.HasSuffix(got, "source-file.go") {
+		t.Errorf("shortenPath(%q, 20) = %q, want a \"~\" front and the file name kept", long, got)
+	}
+	if strings.Contains(got[1:], "/") && strings.HasPrefix(got[1:], "/") {
+		t.Errorf("shortenPath(%q, 20) = %q, want the cut after a \"/\"", long, got)
+	}
+	if got := shortenPath("abcdef", 1); got != "~" {
+		t.Errorf("shortenPath(\"abcdef\", 1) = %q, want \"~\"", got)
 	}
 }

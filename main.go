@@ -121,6 +121,18 @@ func run() int {
 		false,
 		"show the licence each file inherits from its folder in the table",
 	)
+	cmdFlags.BoolVar(
+		&flags.Wide,
+		"wide",
+		false,
+		"print the fixed 109-column table, with the notes whole, instead of the 80-column one",
+	)
+	cmdFlags.BoolVar(
+		&flags.CI,
+		"ci",
+		false,
+		"draw the table rules with ASCII dashes instead of the Unicode one, for logs that are not UTF-8",
+	)
 	cmdFlags.StringVarP(
 		&flags.Format,
 		"format",
@@ -172,6 +184,12 @@ type flagValues struct {
 	// Inherit shows the licence each file inherits from its folder in
 	// the table, the value of the --inherit flag.
 	Inherit bool
+	// Wide prints the fixed 109-column table, the value of the
+	// --wide flag.
+	Wide bool
+	// CI draws the table rules with ASCII dashes, the value of the
+	// --ci flag.
+	CI bool
 	// The SPDX document settings, used by the spdx and spdx-json
 	// formats.
 	DocumentName, PackageName, DocumentNamespace string
@@ -201,6 +219,8 @@ func work(cmd *cobra.Command, args []string, options *processor.Options, flags *
 	// A bad format is rejected here, before anything is loaded or printed.
 	formatter, err := processor.NewFormatter(flags.Format, processor.FormatOptions{
 		Inherit:           flags.Inherit,
+		Wide:              flags.Wide,
+		CI:                flags.CI,
 		DocumentName:      flags.DocumentName,
 		PackageName:       flags.PackageName,
 		PackageRoot:       packageRoot,

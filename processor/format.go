@@ -50,6 +50,16 @@ type FormatOptions struct {
 	// an extra column in the table.
 	Inherit bool
 
+	// Wide prints the fixed 109-column table, like scc's wide table:
+	// the notes whole and a path shortened only if it is still too
+	// long for its column, instead of the default table fitted to 79
+	// columns.
+	Wide bool
+
+	// CI writes the table rules with ASCII "-" instead of the Unicode
+	// box drawing character, both widths, for logs that are not UTF-8.
+	CI bool
+
 	// The next five options are used by the SPDX formats only.
 	//
 	// DocumentName is the name of the SPDX document; empty uses the
@@ -180,11 +190,9 @@ func matchNote(m Match) string {
 }
 
 // confidence formats the score of a match for the screen: one decimal
-// place, and exactly "100%" for an SPDX match, as has always been printed.
+// place, in every table, so SPDX matches print "100.0%" like every
+// other score.
 func confidence(m Match) string {
-	if m.Method == MatchTypeSpdx {
-		return "100%"
-	}
 	return fmt.Sprintf("%.1f%%", m.Score)
 }
 

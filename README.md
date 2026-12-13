@@ -36,6 +36,7 @@ Usage:
 
 Flags:
       --binary                      include binary files
+      --ci                          draw the table rules with ASCII dashes instead of the Unicode one, for logs that are not UTF-8
       --document-name string        name of the SPDX document [default: the package name]
       --document-namespace string   namespace of the SPDX document [default: a random one]
       --exclude-dir strings         directory names to skip [comma separated list: e.g. vendor,node_modules]
@@ -50,6 +51,7 @@ Flags:
   -o, --output string               write results to a file
       --package-name string         name of the SPDX package [default: the base name of the package root]
   -v, --version                     version for lc
+      --wide                        print the fixed 109-column table, with the notes whole, instead of the 80-column one
 ```
 
 With no arguments `lc` scans the current directory. `.git`, `.hg` and `.svn`
@@ -60,7 +62,9 @@ are always skipped; `.gitignore` and `.ignore` rules are obeyed unless
 |---|---|
 | `-f`, `--format` | Output format: `tabular` (default), `json`, `csv`, `summary`, `spdx` or `spdx-json`. |
 | `-o`, `--output` | Write the results to a file instead of stdout (`-` means stdout). The file is written once, after the whole scan, and replaces what was there. |
-| `--inherit` | Add a column showing the licence each file inherits from the nearest identified licence file in its folder or a parent folder. |
+| `--inherit` | Show the licence each file inherits from the nearest identified licence file in its folder or a parent folder. The default table gives each inherited id a row of its own, with the note `inh.`; `--wide` gives it an `Inherited` column. |
+| `--wide` | Print the fixed 109-column table, like `scc`'s wide table: the notes whole, a path shortened only if it is still too long, and an `Inherited` column with `--inherit`. |
+| `--ci` | Draw the table rules with ASCII `-` instead of `─`, in both table widths, for logs that are not UTF-8. |
 | `-i`, `--include-ext` | Only check files with these extensions. Licence-named files are still checked. |
 | `--exclude-dir` | Directory names to skip. |
 | `--binary` | Also scan binary files. Without it, files with a null byte are skipped. |
@@ -91,13 +95,23 @@ Run from inside `demo/`:
 
 ```
 $ lc
+───────────────────────────────────────────────────────────────────────────────
 Path         Licence     Confidence  Note
-LICENSE      MIT         100.0%
-src/main.go  Apache-2.0  100%
-src/util.py  Apache-2.0  90.0%       notice
+───────────────────────────────────────────────────────────────────────────────
+LICENSE      MIT             100.0%
+src/main.go  Apache-2.0      100.0%
+src/util.py  Apache-2.0       90.0%  notice
+───────────────────────────────────────────────────────────────────────────────
 
 4 files checked, 1 file with no licence found
 ```
+
+The default table fits 80 columns, in the style of `scc`: rules above
+and below the header and at the end, the confidence right-aligned, long
+paths shortened from the front with `~` while keeping the file name, and
+a note cut to a short word (`notice`, `named`, `README`, `inh.`,
+`short`, `unknown`, `malformed`) so the Note column fits whatever the
+notes are.
 
 Every file is listed in `json` and `csv`, whether or not a licence was
 found; the table above lists only files with a result, then a count line.
@@ -160,15 +174,55 @@ MIT         1
 ```
 
 `--inherit` shows what the nearest licence file in a folder says, without
-mixing it into what the file itself states:
+mixing it into what the file itself states: the default table gives each
+inherited id a row of its own, with the note `inh.`; the licence file
+path is shown in the `Inherited` column of `--wide`.
 
 ```
 $ lc --inherit
-Path         Licence     Confidence  Inherited      Note
-LICENSE      MIT         100.0%      -
-README.md    -           -           MIT (LICENSE)
-src/main.go  Apache-2.0  100%        -
-src/util.py  Apache-2.0  90.0%       -              notice
+───────────────────────────────────────────────────────────────────────────────
+Path         Licence     Confidence  Note
+───────────────────────────────────────────────────────────────────────────────
+LICENSE      MIT             100.0%
+README.md    MIT                  -  inh.
+src/main.go  Apache-2.0      100.0%
+src/util.py  Apache-2.0       90.0%  notice
+───────────────────────────────────────────────────────────────────────────────
+
+4 files checked, 1 file with no licence found
+```
+
+`--wide` prints the fixed 109-column table, in the style of `scc`'s wide
+table: fixed column widths, the notes whole and, with `--inherit`, an
+`Inherited` column with the full text; a path is shortened with `~` only
+if it is still too long for its column.
+
+```
+$ lc --wide --inherit
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────
+Path                       Licence                      Confidence Inherited              Note
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────
+LICENSE                    MIT                              100.0% -
+README.md                  -                                     - MIT (LICENSE)
+src/main.go                Apache-2.0                       100.0% -
+src/util.py                Apache-2.0                        90.0% -                      notice
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+4 files checked, 1 file with no licence found
+```
+
+`--ci` draws the rules with ASCII dashes, in both table widths, for
+logs that are not UTF-8.
+
+```
+$ lc --ci
+-------------------------------------------------------------------------------
+Path         Licence     Confidence  Note
+-------------------------------------------------------------------------------
+LICENSE      MIT             100.0%
+src/main.go  Apache-2.0      100.0%
+src/util.py  Apache-2.0       90.0%  notice
+-------------------------------------------------------------------------------
 
 4 files checked, 1 file with no licence found
 ```
@@ -177,16 +231,22 @@ Files and directories can be mixed as arguments, and their results merged:
 
 ```
 $ lc src
+───────────────────────────────────────────────────────────────────────────────
 Path         Licence     Confidence  Note
-src/main.go  Apache-2.0  100%
-src/util.py  Apache-2.0  90.0%       notice
+───────────────────────────────────────────────────────────────────────────────
+src/main.go  Apache-2.0      100.0%
+src/util.py  Apache-2.0       90.0%  notice
+───────────────────────────────────────────────────────────────────────────────
 
 2 files checked, 0 files with no licence found
 
 $ lc LICENSE src/main.go
-Path         Licence     Confidence  Note
-LICENSE      MIT         100.0%
-src/main.go  Apache-2.0  100%
+───────────────────────────────────────────────────────────────────────────────
+Path         Licence     Confidence
+───────────────────────────────────────────────────────────────────────────────
+LICENSE      MIT             100.0%
+src/main.go  Apache-2.0      100.0%
+───────────────────────────────────────────────────────────────────────────────
 
 2 files checked, 0 files with no licence found
 ```
@@ -195,9 +255,12 @@ Limit the scan to one language (`-i go`; licence files are always checked):
 
 ```
 $ lc -i go
-Path         Licence     Confidence  Note
-LICENSE      MIT         100.0%
-src/main.go  Apache-2.0  100%
+───────────────────────────────────────────────────────────────────────────────
+Path         Licence     Confidence
+───────────────────────────────────────────────────────────────────────────────
+LICENSE      MIT             100.0%
+src/main.go  Apache-2.0      100.0%
+───────────────────────────────────────────────────────────────────────────────
 
 2 files checked, 0 files with no licence found
 ```
