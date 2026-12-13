@@ -218,6 +218,25 @@ type embeddedRecord struct {
 	Exception string `json:"exception,omitempty"`
 }
 
+// embeddedException is one SPDX exception as assets/database bakes it:
+// the cleaned words of its text, and the ids of the deprecated combined
+// records whose text carries it, cut at "-with-": SPDX's own saying of
+// which licence an exception joins. Empty Bases leaves the exception to
+// any licence whose text matched in the same file. See
+// matcher_exception.go.
+type embeddedException struct {
+	LicenseExceptionId string   `json:"licenseExceptionId"`
+	Words              []string `json:"words"`
+	Bases              []string `json:"bases,omitempty"`
+}
+
+// embeddedDatabase is the whole licence_database.json: the licence
+// records, and the SPDX exception texts.
+type embeddedDatabase struct {
+	Records    []embeddedRecord    `json:"records"`
+	Exceptions []embeddedException `json:"exceptions,omitempty"`
+}
+
 // headerSample is one short notice of one licence, prepared for matching
 // like a text: the words with the placeholders out and their marks
 // aligned, and the word counts of those words in text.con, which the
@@ -364,6 +383,11 @@ type licenceMatcher struct {
 	// Empty for data the build tagged no record with. See
 	// matcher_exception.go.
 	excByLic map[string]string
+	// exceptions holds the text of every SPDX exception the build
+	// baked, with the bases SPDX's data ties it to, looked for in the
+	// part of a file a licence's span does not cover. See
+	// matcher_exception.go.
+	exceptions []exceptionSample
 	// net holds the record the named safety-net rules fall back on,
 	// prepared by licence_rules.go, which names the licences those
 	// rules look for.
@@ -405,10 +429,11 @@ type noticeWordRef struct {
 // The data is read only and never held on: everything prepared is a copy
 // the matcher owns, so one build may serve several matchers at once.
 func newLicenceMatcher() (*licenceMatcher, error) {
-	var embedded []embeddedRecord
-	if err := json.Unmarshal(licenceDatabase, &embedded); err != nil {
+	var db embeddedDatabase
+	if err := json.Unmarshal(licenceDatabase, &db); err != nil {
 		return nil, err
 	}
+	embedded := db.Records
 	m := &licenceMatcher{
 		recs:      make([]licenceRecord, len(embedded)),
 		owners:    make(map[string][]int),
@@ -614,6 +639,25 @@ func newLicenceMatcher() (*licenceMatcher, error) {
 		for _, id := range m.recs[i].ids {
 			m.excByLic[id] = m.recs[i].exception
 		}
+	}
+
+	// Every baked SPDX exception text, for foldTextExceptions: the words
+	// with their counts for the cheap bound, and the lowercased bases
+	// SPDX's data names, so the comparison needs no case folding later.
+	m.exceptions = make([]exceptionSample, 0, len(db.Exceptions))
+	for _, ee := range db.Exceptions {
+		if len(ee.Words) == 0 {
+			continue
+		}
+		es := exceptionSample{
+			id:    ee.LicenseExceptionId,
+			words: ee.Words,
+			count: countWords(ee.Words),
+		}
+		for _, b := range ee.Bases {
+			es.bases = append(es.bases, strings.ToLower(b))
+		}
+		m.exceptions = append(m.exceptions, es)
 	}
 
 	// The records that answer with each id. Collapsed records, texts
@@ -1591,6 +1635,12 @@ func (m *licenceMatcher) guessTextsRest(content []byte) ([]License, int) {
 	m.chooseTwin(accs, words, covered)
 
 	out := m.emit(accs, bigLeft, noticePolicy{})
+	// An SPDX exception pasted beside the licence's text is looked for
+	// in what the spans do not cover, and answers WITH when the base
+	// licence's text is here too (matcher_exception.go). It runs before
+	// setLines, which clears the word positions the exception's span is
+	// measured against.
+	out = m.foldTextExceptions(words, covered, out)
 	setLines(out, string(content), offs, 0)
 	out = dropMITOrJSON(content, out)
 	out = dropMIT0WithConditions(content, out)

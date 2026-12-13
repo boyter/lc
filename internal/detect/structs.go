@@ -9,8 +9,9 @@ type License struct {
 	LicenseIds []string
 	// Exceptions holds the SPDX exception ids of a WITH expression found
 	// in the text: the licence of LicenseIds with these exceptions pasted
-	// after it, in the shape SPDX retired the combined ids for. Empty on
-	// every match but a folded combined record (matcher_exception.go).
+	// after it, in the shape SPDX retired the combined ids for. Set on a
+	// text match only, when the exception's text was found in the file
+	// beside the licence's own (matcher_exception.go).
 	Exceptions      []string
 	ScorePercentage float64 // 0 to 100
 	MatchType       string  // one of the MatchType constants

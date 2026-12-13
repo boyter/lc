@@ -2,7 +2,11 @@
 
 package main
 
-import "testing"
+import (
+	"slices"
+	"strings"
+	"testing"
+)
 
 // fakeExceptionBody is a long exception text, well past
 // minExceptionWords, used as the text a combined record is built around.
@@ -94,5 +98,56 @@ func TestTagCombinedExceptionsSetsTheRecord(t *testing.T) {
 	tagCombinedExceptions([]licenceRecord{combined}, out, exceptions)
 	if out[0].Exception != "Fake-exception" {
 		t.Errorf("Exception = %q, want Fake-exception", out[0].Exception)
+	}
+}
+
+func TestExceptionSamplesBakeTextsAndTheBasesFromTheData(t *testing.T) {
+	// The general path's data: every exception long enough to be told
+	// from prose is baked with its cleaned words, and an exception a
+	// deprecated combined record carries is baked with that record's
+	// base, cut at "-with-". An exception no combined record carries is
+	// baked with no bases: the matcher then lets any licence the file
+	// text-matches take it.
+	licenceBody := "The licence text of the fake base licence runs on and on with words of its own " +
+		"that no exception holds, past the point where the licence ends and the exception begins."
+	combined := licenceRecord{
+		licenseIds: []string{"Fake-2.0-with-fake-exception"},
+		texts:      []string{"insert fake licence text here\n\nFake Exception\n\n" + fakeExceptionBody},
+		deprecated: map[string]bool{"Fake-2.0-with-fake-exception": true},
+	}
+	plain := licenceRecord{
+		licenseIds: []string{"Fake-2.0-only"},
+		texts:      []string{licenceBody},
+	}
+	exceptions := []srcException{
+		{LicenseExceptionId: "Fake-exception", LicenseExceptionText: fakeExceptionBody},
+		{LicenseExceptionId: "Fake-unattached-exception", LicenseExceptionText: fakeExceptionBody},
+		{LicenseExceptionId: "Fake-tiny-exception", LicenseExceptionText: "a few words"},
+	}
+	out := []embeddedRecord{{LicenseIds: []string{"Fake-2.0-only"}}}
+
+	got := exceptionSamples([]licenceRecord{combined, plain}, out, exceptions)
+	byID := map[string]embeddedException{}
+	for _, e := range got {
+		byID[e.LicenseExceptionId] = e
+	}
+	if len(got) != 2 {
+		t.Fatalf("want the two long exceptions baked, got %d: %v", len(got), got)
+	}
+	attached, ok := byID["Fake-exception"]
+	if !ok {
+		t.Fatalf("Fake-exception is not baked: %v", got)
+	}
+	if len(attached.Words) == 0 || !strings.EqualFold(string(wordsOf(fakeExceptionBody)[0]), attached.Words[0]) {
+		t.Errorf("Fake-exception words = %v, want the cleaned text", attached.Words[:min(4, len(attached.Words))])
+	}
+	if !slices.Equal(attached.Bases, []string{"Fake-2.0"}) {
+		t.Errorf("Fake-exception bases = %v, want [Fake-2.0]: the combined record names the base", attached.Bases)
+	}
+	if _, ok := byID["Fake-unattached-exception"]; !ok {
+		t.Errorf("Fake-unattached-exception is not baked: %v", got)
+	}
+	if len(byID["Fake-unattached-exception"].Bases) != 0 {
+		t.Errorf("Fake-unattached-exception bases = %v, want none", byID["Fake-unattached-exception"].Bases)
 	}
 }

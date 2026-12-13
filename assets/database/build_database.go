@@ -149,7 +149,8 @@ func run(root string) error {
 
 	out := buildDatabase(licenses)
 	tagCombinedExceptions(licenses, out, exceptions)
-	data, err := json.Marshal(out)
+	excs := exceptionSamples(licenses, out, exceptions)
+	data, err := json.Marshal(embeddedDatabase{Records: out, Exceptions: excs})
 	if err != nil {
 		return fmt.Errorf("encoding the database: %w", err)
 	}
@@ -654,6 +655,66 @@ func tagCombinedExceptions(licenses []licenceRecord, out []embeddedRecord, excep
 			}
 		}
 	}
+}
+
+// embeddedException is one SPDX exception as the processor's
+// licenceMatcher reads it: the cleaned words of its text, and the base
+// licences SPDX's own data ties it to. Bases holds the ids of the
+// deprecated combined records — the "-with-...-exception" ids — whose
+// text carries this exception, cut at "-with-": a deprecated combined
+// record is SPDX saying which licence an exception joins. Empty when no
+// combined record carries the exception, and the matcher then lets any
+// licence whose text matched in the same file take it.
+type embeddedException struct {
+	LicenseExceptionId string   `json:"licenseExceptionId"`
+	Words              []string `json:"words"`
+	Bases              []string `json:"bases,omitempty"`
+}
+
+// embeddedDatabase is the whole licence_database.json: the licence
+// records, and the SPDX exception texts baked by the same cleaning code
+// detection uses at run time.
+type embeddedDatabase struct {
+	Records    []embeddedRecord    `json:"records"`
+	Exceptions []embeddedException `json:"exceptions,omitempty"`
+}
+
+// exceptionSamples bakes the SPDX exception texts the run-time matcher
+// looks for beside a licence: every exception with at least
+// minExceptionWords cleaned words, cleaned as detection cleans. A
+// shorter text sits, in order, in almost any long text, and only a text
+// long enough to be an exception of its own can be told from one. Each
+// carries the bases from the deprecated combined records whose text
+// holds it, as SPDX itself ties the two together.
+func exceptionSamples(licenses []licenceRecord, out []embeddedRecord, exceptions []srcException) []embeddedException {
+	exc := combinedExceptions(licenses, exceptions)
+	bases := map[string][]string{}
+	for combinedID, excID := range exc {
+		cut := strings.Index(strings.ToLower(combinedID), "-with-")
+		if cut <= 0 {
+			continue
+		}
+		b := combinedID[:cut]
+		if !slices.Contains(bases[excID], b) {
+			bases[excID] = append(bases[excID], b)
+		}
+	}
+	for _, bs := range bases {
+		sort.Strings(bs)
+	}
+	var samples []embeddedException
+	for _, e := range exceptions {
+		w, _, _ := detect.MatchWords(e.LicenseExceptionText)
+		if len(w) < minExceptionWords {
+			continue
+		}
+		samples = append(samples, embeddedException{
+			LicenseExceptionId: e.LicenseExceptionId,
+			Words:              w,
+			Bases:              bases[e.LicenseExceptionId],
+		})
+	}
+	return samples
 }
 
 // idSet returns every licence id of the records, deprecated ones included,

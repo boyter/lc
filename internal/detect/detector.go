@@ -17,9 +17,9 @@ type Match struct {
 	// in the licence's own text: the file holds the licence and the
 	// exception, and the answer is the expression LicenceIDs WITH
 	// Exceptions, the shape the SPDX-line path reports in Expressions.
-	// Empty on every match but a folded deprecated combined record, which
-	// is only ever folded when the base licence's text is also in the
-	// file (matcher_exception.go).
+	// Empty on every match but a text match whose licence the file also
+	// carries the exception's text for, be it found through a deprecated
+	// combined record or through the exception's own text (matcher_exception.go).
 	Exceptions []string
 	// Score is the confidence of the match in percent, 0 to 100.
 	Score float64

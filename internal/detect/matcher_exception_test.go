@@ -94,11 +94,11 @@ func TestFoldCombinedWithMergesSeveralExceptionsIntoOneBase(t *testing.T) {
 // answers the id, decoded straight from the data.
 func embeddedRecordWithID(t *testing.T, id string) embeddedRecord {
 	t.Helper()
-	var recs []embeddedRecord
-	if err := json.Unmarshal(licenceDatabase, &recs); err != nil {
+	var db embeddedDatabase
+	if err := json.Unmarshal(licenceDatabase, &db); err != nil {
 		t.Fatal(err)
 	}
-	for _, r := range recs {
+	for _, r := range db.Records {
 		if slices.Contains(r.LicenseIds, id) {
 			return r
 		}
@@ -165,10 +165,11 @@ func TestEveryTaggedRecordIsCombinedAndItsExceptionIsKnown(t *testing.T) {
 	// The data rule the fold relies on: only deprecated
 	// "-with-...-exception" records carry an exception, and every
 	// exception id it carries is one SPDX lists.
-	var recs []embeddedRecord
-	if err := json.Unmarshal(licenceDatabase, &recs); err != nil {
+	var db embeddedDatabase
+	if err := json.Unmarshal(licenceDatabase, &db); err != nil {
 		t.Fatal(err)
 	}
+	recs := db.Records
 	known := map[string]bool{}
 	for _, id := range spdxExceptionIds {
 		known[id] = true
