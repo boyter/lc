@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // Command accuracy measures how often licence detection gets the licence
-// right, so later changes can be judged. It calls processor.Detect on three
+// right, so later changes can be judged. It calls detect.Detect on three
 // offline sets: "spdx" (the SPDX texts themselves), "changed" (those texts
 // under small changes) and "negative" (files with no licence in them).
 //
@@ -22,7 +22,7 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/boyter/lc/v2/processor"
+	"github.com/boyter/lc/v2/internal/detect"
 )
 
 // setNames lists the sets in the order they are run and printed.
@@ -105,7 +105,7 @@ type timings struct {
 // handed out in order and results are stored by index, so the tally and the
 // failure list are the same on every run whatever order the workers finish
 // in.
-func runCases(det *processor.Detector, cases []Case, recordFailures bool) (SetResult, timings, []failure) {
+func runCases(det *detect.Detector, cases []Case, recordFailures bool) (SetResult, timings, []failure) {
 	outcomes := make([]Outcome, len(cases))
 	tops := make([]bool, len(cases))
 	durations := make([]time.Duration, len(cases))
@@ -256,7 +256,7 @@ func run(o options) error {
 
 	// The Detector loads the licence data on the first case that needs
 	// it, so a failed load only shows up afterwards.
-	det := processor.NewDetector()
+	det := detect.NewDetector()
 
 	report := &Report{Sets: map[string]SetResult{}}
 	failures := make([]failure, 0)

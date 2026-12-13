@@ -6,6 +6,8 @@ import (
 	"runtime/debug"
 	"strings"
 	"testing"
+
+	"github.com/boyter/lc/v2/internal/detect"
 )
 
 func TestVersionString(t *testing.T) {
@@ -14,7 +16,7 @@ func TestVersionString(t *testing.T) {
 	defer func() { Commit = commit }()
 
 	got := VersionString()
-	for _, want := range []string{Version, "0123456789abcdef0123456789abcdef01234567", SpdxDataVersion()} {
+	for _, want := range []string{detect.Version, "0123456789abcdef0123456789abcdef01234567", SpdxDataVersion()} {
 		if !strings.Contains(got, want) {
 			t.Errorf("VersionString() = %q, want it to contain %q", got, want)
 		}
@@ -26,13 +28,13 @@ func TestCommitID(t *testing.T) {
 	defer func() { Commit = commit }()
 
 	Commit = "abc123"
-	if got := CommitID(); got != "abc123" {
-		t.Errorf("CommitID() = %q, want abc123", got)
+	if got := commitID(); got != "abc123" {
+		t.Errorf("commitID() = %q, want abc123", got)
 	}
 
 	Commit = ""
-	if got := CommitID(); got == "" {
-		t.Error("CommitID() = \"\", want the recorded revision or unknown")
+	if got := commitID(); got == "" {
+		t.Error("commitID() = \"\", want the recorded revision or unknown")
 	}
 }
 

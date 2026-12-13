@@ -395,7 +395,7 @@ func TestIdListSourceAndVersionFile(t *testing.T) {
 		[]licenceRecord{{licenseIds: []string{"MIT"}, texts: []string{"x"}},
 			{licenseIds: []string{"Apache-2.0"}, texts: []string{"y"}}},
 		[]string{"GCC-exception-3.1", "LLVM-exception"})
-	for _, want := range []string{"package processor", `const spdxLicenceDataVersion = "3.29.0"`, `"Apache-2.0"`, `"LLVM-exception"`, "DO NOT EDIT"} {
+	for _, want := range []string{"package detect", `const spdxLicenceDataVersion = "3.29.0"`, `"Apache-2.0"`, `"LLVM-exception"`, "DO NOT EDIT"} {
 		if !strings.Contains(src, want) {
 			t.Errorf("the generated file does not hold %q", want)
 		}

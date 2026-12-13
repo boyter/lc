@@ -10,7 +10,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/boyter/lc/v2/processor"
+	"github.com/boyter/lc/v2/internal/detect"
 )
 
 // Case is one file to run detection on.
@@ -39,8 +39,8 @@ const licenceFileName = "LICENSE"
 // capContent limits content to processor's default maximum size, the way
 // the Scanner does before calling Detect.
 func capContent(b []byte) []byte {
-	if int64(len(b)) > processor.DefaultMaxSize {
-		return b[:processor.DefaultMaxSize]
+	if int64(len(b)) > detect.DefaultMaxSize {
+		return b[:detect.DefaultMaxSize]
 	}
 	return b
 }
@@ -156,7 +156,7 @@ func readLicenceTexts(dir string) (spdxSource, error) {
 func sameTextIDs(texts map[string]string) map[string][]string {
 	byText := map[string][]string{}
 	for id, text := range texts {
-		c := processor.LcCleanText(text)
+		c := detect.LcCleanText(text)
 		byText[c] = append(byText[c], id)
 	}
 	out := map[string][]string{}

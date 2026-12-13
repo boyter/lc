@@ -15,14 +15,15 @@
 // built database is never left behind:
 //
 //   - licence_database.json, which scripts/include.go copies into the
-//     processor package to be embedded;
-//   - processor/spdx_ids.go, the lists of SPDX licence and exception ids
+//     detect package to be embedded;
+//   - internal/detect/spdx_ids.go, the lists of SPDX licence
+//     and exception ids
 //     the detector reads, so those come from the same data as the
 //     database and are never pasted by hand again.
 //
 // Everything the matcher needs is baked here with the same cleaning code
-// detection uses at run time (processor.MatchWords and
-// processor.MatchOptionalRanges), so the data and the file words can never
+// detection uses at run time (detect.MatchWords and
+// detect.MatchOptionalRanges), so the data and the file words can never
 // drift apart:
 //
 //   - per text, the cleaned words with a harmless mark and a heading mark
@@ -50,7 +51,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/boyter/lc/v2/processor"
+	"github.com/boyter/lc/v2/internal/detect"
 )
 
 // srcLicence is one SPDX JSON file. Deprecated records the SPDX list's
@@ -156,7 +157,7 @@ func run(root string) error {
 	if err != nil {
 		return err
 	}
-	idsPath := filepath.Join(root, "processor", "spdx_ids.go")
+	idsPath := filepath.Join(root, "processor", "internal", "detect", "spdx_ids.go")
 	src := idListSource(version, licenses, exceptions)
 	if err := os.WriteFile(idsPath, []byte(src), 0o644); err != nil {
 		return fmt.Errorf("writing %s: %w", idsPath, err)
@@ -238,13 +239,13 @@ func loadLicenses(dir string) ([]licenceRecord, error) {
 		if src.IsDeprecatedLicenseId {
 			rec.deprecated = map[string]bool{src.LicenseId: true}
 		}
-		if ranges := processor.MatchOptionalRanges(src.LicenseText, src.StandardLicenseTemplate); len(ranges) > 0 {
+		if ranges := detect.MatchOptionalRanges(src.LicenseText, src.StandardLicenseTemplate); len(ranges) > 0 {
 			rec.templates[src.LicenseId] = ranges
 		}
 		// The words of the slots a file fills in itself: a copyright
 		// line, a title, a name. Ngrams holding them are no file's
 		// evidence, so they are left out below.
-		if ranges := processor.MatchVarRanges(src.LicenseText, src.StandardLicenseTemplate); len(ranges) > 0 {
+		if ranges := detect.MatchVarRanges(src.LicenseText, src.StandardLicenseTemplate); len(ranges) > 0 {
 			rec.vars[src.LicenseId] = ranges
 		}
 
@@ -296,7 +297,7 @@ func mergeRetiredIds(licenses []licenceRecord) ([]licenceRecord, error) {
 	}
 	words := make([][]string, len(licenses))
 	for i := range licenses {
-		words[i] = strings.Fields(processor.LcCleanText(licenses[i].texts[0]))
+		words[i] = strings.Fields(detect.LcCleanText(licenses[i].texts[0]))
 	}
 	// The 3-word sequences of the records, computed for the records that
 	// need them: comparing every pair would cost more than the build.
@@ -407,7 +408,7 @@ func mergeRecords(licenses []licenceRecord) ([]licenceRecord, error) {
 	// identical: they are one licence under two or more ids.
 	cleaned := make([]string, len(licenses))
 	for i, lic := range licenses {
-		cleaned[i] = processor.LcCleanText(lic.texts[0])
+		cleaned[i] = detect.LcCleanText(lic.texts[0])
 	}
 	textCount := map[string]int{}
 	for _, c := range cleaned {
@@ -617,7 +618,7 @@ func buildDatabase(licenses []licenceRecord) []embeddedRecord {
 		// slot a file fills in itself, for the ngrams to stay clear of.
 		var dead []bool
 		if ranges := firstVars(lic); len(ranges) > 0 {
-			n0, _, _ := processor.MatchWords(lic.texts[0])
+			n0, _, _ := detect.MatchWords(lic.texts[0])
 			dead = make([]bool, len(n0))
 			for _, r := range ranges {
 				for i := r[0]; i < r[1] && i < len(dead); i++ {
@@ -633,7 +634,7 @@ func buildDatabase(licenses []licenceRecord) []embeddedRecord {
 		perText := map[string]int{}
 		for ti, text := range lic.texts {
 			// Clean exactly as detection does.
-			words, _, _ := processor.MatchWords(text)
+			words, _, _ := detect.MatchWords(text)
 			r.words = append(r.words, words)
 			n := len(words)
 			inText := map[string]bool{}
@@ -681,7 +682,7 @@ func buildDatabase(licenses []licenceRecord) []embeddedRecord {
 			if len(owners[g.text]) != 1 || owners[g.text][0] != j {
 				continue
 			}
-			if processor.MatchNgramHasPlaceholder(g.text) || ngramHasURL(g.text) {
+			if detect.MatchNgramHasPlaceholder(g.text) || ngramHasURL(g.text) {
 				continue
 			}
 			bucket := 0
@@ -780,7 +781,7 @@ func buildDatabase(licenses []licenceRecord) []embeddedRecord {
 			er.Deprecated = dep
 		}
 		for ti, text := range lic.texts {
-			words, harm, head := processor.MatchWords(text)
+			words, harm, head := detect.MatchWords(text)
 			var marks strings.Builder
 			marks.Grow(len(words))
 			for i, w := range words {
@@ -983,7 +984,7 @@ func buildNotices(licenses []licenceRecord) {
 	for j, lic := range licenses {
 		set := map[string]int{}
 		for _, text := range lic.texts {
-			words, _, _ := processor.MatchWords(text)
+			words, _, _ := detect.MatchWords(text)
 			for k, v := range phraseTrigrams(words) {
 				set[k] = v
 			}
@@ -1091,7 +1092,7 @@ func bakeHeader(id, text, tmpl string, phrase bool) *embeddedHeader {
 			marks.WriteByte('.')
 		}
 	} else {
-		ws, harm, head := processor.MatchWords(text)
+		ws, harm, head := detect.MatchWords(text)
 		words = ws
 		for i, w := range words {
 			switch {
@@ -1112,7 +1113,7 @@ func bakeHeader(id, text, tmpl string, phrase bool) *embeddedHeader {
 	}
 	er := &embeddedHeader{LicenseId: id, Words: words, Harm: marks.String(), Phrase: phrase}
 	if !phrase {
-		if ranges := processor.MatchOptionalRangesWithVars(text, tmpl); len(ranges) > 0 {
+		if ranges := detect.MatchOptionalRangesWithVars(text, tmpl); len(ranges) > 0 {
 			er.Opt = ranges
 		}
 	}
@@ -1143,7 +1144,7 @@ func derivedPhrase(text string) []string {
 		// the notice: a line whose first words are a copyright marker
 		// goes, a line that speaks of the copyright notice later, as
 		// the permission sentence does, stays.
-		if head := strings.Fields(processor.LcCleanText(t)); len(head) > 0 {
+		if head := strings.Fields(detect.LcCleanText(t)); len(head) > 0 {
 			n := min(3, len(head))
 			banner := false
 			for _, w := range head[:n] {
@@ -1158,7 +1159,7 @@ func derivedPhrase(text string) []string {
 		}
 		kept = append(kept, t)
 	}
-	words, harm, _ := processor.MatchWords(strings.Join(kept, "\n"))
+	words, harm, _ := detect.MatchWords(strings.Join(kept, "\n"))
 	i := 0
 	for i < len(words) && harm[i] {
 		i++
@@ -1174,7 +1175,7 @@ func derivedPhrase(text string) []string {
 	// so a notice never carries a "year" or a "name of" into the data.
 	for n := 1; n <= len(w); n++ {
 		end := min(n+3, len(w))
-		if processor.MatchNgramHasPlaceholder(strings.Join(w[n-1:end], " ")) {
+		if detect.MatchNgramHasPlaceholder(strings.Join(w[n-1:end], " ")) {
 			w = w[:n-1]
 			break
 		}

@@ -1,6 +1,6 @@
 # Accuracy benchmark
 
-Runs `processor.Detect` (file name `LICENSE`) over three offline sets and
+Runs the detection package (`internal/detect`, file name `LICENSE`) over three offline sets and
 tallies right, extra (expected plus others), wrong, missed and top (highest
 scoring match is the expected one).
 

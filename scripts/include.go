@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// Command include copies the licence database into the processor package,
-// where the //go:embed of processor/licence_data.go picks it up (plan 3.1).
+// Command include copies the licence database into the detect package,
+// where the //go:embed of internal/detect/licence_data.go picks
+// it up (plan 3.1).
 // It used to write the database out as base64 in a generated source file,
 // which cost a 9 MB source file and a decode at every start.
 //
@@ -17,7 +18,7 @@ import (
 
 const (
 	source = "./licence_database.json"
-	dest   = "./processor/licence_database.json"
+	dest   = "./internal/detect/licence_database.json"
 )
 
 func run() error {

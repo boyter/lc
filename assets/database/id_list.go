@@ -12,8 +12,8 @@ import (
 	"strings"
 )
 
-// idListSource returns processor/spdx_ids.go: the SPDX data version, the
-// licence ids and the exception ids, in that order.
+// idListSource returns internal/detect/spdx_ids.go: the SPDX
+// data version, the licence ids and the exception ids, in that order.
 func idListSource(version string, licenses []licenceRecord, exceptions []string) string {
 	var b strings.Builder
 	b.WriteString(`// SPDX-License-Identifier: AGPL-3.0-only
@@ -24,13 +24,14 @@ func idListSource(version string, licenses []licenceRecord, exceptions []string)
 // named below. Change them with scripts/fetch_spdx.sh VERSION, then
 // rebuild with ./generate_database.sh. Never edit this file by hand.
 
-package processor
+package detect
 
 `)
 
 	fmt.Fprintf(&b, "// spdxLicenceDataVersion is the release of SPDX license-list-data the\n")
-	fmt.Fprintf(&b, "// licence data and these lists come from. processor.SpdxDataVersion\n")
-	fmt.Fprintf(&b, "// returns it, and \"lc --version\" names it.\n")
+	fmt.Fprintf(&b, "// licence data and these lists come from. The processor package\n")
+	fmt.Fprintf(&b, "// exposes it as processor.SpdxDataVersion, and \"lc --version\"\n")
+	fmt.Fprintf(&b, "// names it.\n")
 	fmt.Fprintf(&b, "const spdxLicenceDataVersion = %q\n\n", version)
 
 	b.WriteString(idListDecl("spdxLicenseIds",

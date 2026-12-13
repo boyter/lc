@@ -17,7 +17,7 @@ set -euo pipefail
 echo "building the database..."
 go run ./assets/database
 
-echo "copying the database into the processor package..."
+echo "copying the database into the detect package..."
 go generate ./...
 
 echo "running all tests to see how it went..."
