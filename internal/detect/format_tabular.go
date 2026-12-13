@@ -18,46 +18,58 @@ const (
 	wideWidth = 109
 )
 
-// The --wide table has fixed column widths, like scc's wide table, and
-// the sum is written out as scc does (see history_hotspots.go in scc):
+// The --wide table has the widths scc's wide table has as its minimums
+// and the sum is written out as scc does (see history_hotspots.go in
+// scc):
 //
-//	36 + 1 + 28 + 1 + 10 + 1 + 32 = 109
+//	36 + 1 + 28 + 1 + 32 + 1 + 10 = 109
 //
-// The confidence column is right-aligned. A path longer than its column
-// is shortened from the front with "~", the notes are printed whole; a
-// licence or note longer than its column is printed whole too and the
-// row runs over, as it does in scc. With the Inherit option the rows
-// of inherited licences carry the path of the licence file the id was
-// found in in the Note column, shortened from the front with "~".
+// The confidence column is right-aligned and is always the rightmost
+// one, and the path column takes all of the width that is left, so
+// every header and row ends at column 109 whatever columns are
+// present. A licence or note wider than its minimum pushes the path
+// column to the left and is printed whole; a path is shortened from
+// the front with "~" as it has to be. Only when the licence and note
+// together leave the path no column at all does the row run over, as
+// it does in scc. With the Inherit option the rows of inherited
+// licences carry the path of the licence file the id was found in in
+// the Note column, shortened from the front with "~".
 
-// wideFormat is the fixed row format of the --wide table, both with
-// and without the Inherit option: 36 + 1 + 28 + 1 + 10 + 1 + 32 = 109.
-const wideFormat = "%-36s %-28s %10s %-32s"
+// wideFormat is the row format of the --wide table, both with and
+// without the Inherit option: the four columns and the one-column gaps
+// between them, the confidence last and right-aligned, every width a
+// column of the table and so the path column taking the rest.
+const wideFormat = "%-*s %-*s %-*s %*s"
 
-// The column widths of the --wide row format above.
+// The minimum column widths of the --wide table; the licence and note
+// columns grow past them when a row needs it and the path column gives
+// up the width. wideNoteWidth also cuts the path of the licence file
+// in the inherited rows of the Inherit option.
 const (
-	widePathWidth = 36
-	wideNoteWidth = 32
+	wideLicenceWidth = 28
+	wideNoteWidth    = 32
 )
 
 // tabularFormatter is the default output, in the style of scc: a ─
 // rule above and below the header and a closing rule, numbers
 // right-aligned, and long paths shortened from the front with "~",
-// keeping the file name.
+// keeping the file name. The confidence is always the rightmost
+// column, right-aligned, so every header and row ends exactly at the
+// table width.
 //
-// The default table is fitted to narrowWidth columns: the note is a
-// column of its own, cut to short words ("notice", "named", "README",
-// "inh.", "short", "unknown", "malformed") so the whole table fits the
-// 79 columns whatever the notes are. With
-// FormatOptions.Wide the table is a fixed 109-column layout, like
-// scc's wide table: the notes whole and a path shortened only if it is
-// still too long for its column. With FormatOptions.CI the rules are
+// The default table is fitted to narrowWidth columns and has no Note
+// column: path, licence, confidence, the path absorbing the spare
+// width. The Note column is shown only with FormatOptions.Wide, the
+// 109-column layout like scc's wide table: path, licence, the notes
+// whole and the confidence, the path taking the spare width and
+// shortened only if it is still too long for its column. With
+// FormatOptions.CI the rules are
 // ASCII "-" instead of "─", both widths, as scc does with its --ci
 // output. With FormatOptions.Inherit the inherited licences get a row
 // of their own in both tables, the id in the Licence column with "-"
-// as the confidence: "inh." as the note in the narrow table, the path
-// of the licence file, shortened from the front with "~", in the wide
-// one, and files that only inherit are listed too.
+// as the confidence: the path of the licence file, shortened from the
+// front with "~", as the note in the wide table, and files that only
+// inherit are listed too.
 //
 // Files stating nothing are not listed. There is no header or rules
 // when there are no rows. A file with SPDX expressions gets one row
@@ -76,10 +88,10 @@ func newTabularFormatter(options FormatOptions) Formatter {
 
 // tableRow is one row of the table: the cells shared by the narrow and
 // wide layouts. note holds every note of the row already joined whole
-// ("cut short, malformed"), short the same notes as the short words of
-// the narrow Note column ("short, malformed").
+// ("cut short, malformed"); the narrow table has no Note column and
+// does not show it.
 type tableRow struct {
-	path, licence, conf, note, short string
+	path, licence, conf, note string
 }
 
 // Format writes the report as a table, narrow (the default) or wide.
@@ -114,33 +126,28 @@ func (f *tabularFormatter) collect(report Report) []tableRow {
 		if !states(r) && !r.LicenceFile && !inheritOnly {
 			continue
 		}
-		// The notes of the row, whole and short, built in step and
-		// joined per row below.
-		var notes, shorts []string
+		// The note of the row, shown by the wide table only, built
+		// in step and joined per row below.
+		var notes []string
 		if r.Truncated {
 			notes = append(notes, "cut short")
-			shorts = append(shorts, "short")
 		}
 		if !states(r) {
 			// A file that only inherits gets, in both tables, one
 			// row per inherited id with the id in the Licence
-			// column and "-" as its confidence: the narrow table
-			// notes "inh.", the wide one shows the path of the
-			// licence file the id was found in, shortened from
-			// the front with "~". A licence file nothing was
-			// identified in prints "unidentified", as it does
-			// without the option.
+			// column and "-" as its confidence; the wide table
+			// notes the path of the licence file the id was
+			// found in, shortened from the front with "~", and
+			// the narrow one has no Note column. A licence file
+			// nothing was identified in prints "unidentified",
+			// as it does without the option.
 			if inheritOnly {
 				for _, inh := range inheritedRows(r.Inherited) {
-					note := "inh."
-					if f.options.Wide {
-						note = shortenPath(inh.path, wideNoteWidth)
-					}
-					rows = append(rows, tableRow{safePath(r.Path), inh.id, "-", note, "inh."})
+					rows = append(rows, tableRow{safePath(r.Path), inh.id, "-", shortenPath(inh.path, wideNoteWidth)})
 				}
 				continue
 			}
-			rows = append(rows, tableRow{safePath(r.Path), "unidentified", "-", joinUnique(notes), joinUnique(shorts)})
+			rows = append(rows, tableRow{safePath(r.Path), "unidentified", "-", joinUnique(notes)})
 			continue
 		}
 		// One row per distinct expression text, in order, in
@@ -152,12 +159,11 @@ func (f *tabularFormatter) collect(report Report) []tableRow {
 				continue
 			}
 			seen[e.Text] = true
-			licence, exprNote, exprShort := expressionCells(e)
+			licence, exprNote := expressionCells(e)
 			if exprNote != "" {
 				notes = append(notes, exprNote)
-				shorts = append(shorts, exprShort)
 			}
-			rows = append(rows, tableRow{safePath(r.Path), licence, "100.0%", joinUnique(notes), joinUnique(shorts)})
+			rows = append(rows, tableRow{safePath(r.Path), licence, "100.0%", joinUnique(notes)})
 		}
 		// Matches by another method keep their own rows. Only a
 		// licence file can have one, and those carry no
@@ -168,81 +174,76 @@ func (f *tabularFormatter) collect(report Report) []tableRow {
 			}
 			if mn := matchNote(m); mn != "" {
 				notes = append(notes, mn)
-				shorts = append(shorts, shortNote(mn))
 			}
-			rows = append(rows, tableRow{safePath(r.Path), matchDisplay(m), confidence(m), joinUnique(notes), joinUnique(shorts)})
+			rows = append(rows, tableRow{safePath(r.Path), matchDisplay(m), confidence(m), joinUnique(notes)})
 		}
 	}
 	return rows
 }
 
-// formatWide writes the fixed 109-column table: the rules and header
-// of the narrow table at wideWidth, then the rows through the fixed
-// printf formats, the notes whole and only the paths shortened, and
-// the closing rule.
+// formatWide writes the 109-column table: the rules and header of the
+// narrow table at wideWidth, then the rows through the printf formats,
+// the notes and licence ids whole, the path shortened as it has to be
+// and taking the width that is left, the confidence last and
+// right-aligned so every line ends at column 109, and the closing rule.
 func (f *tabularFormatter) formatWide(w io.Writer, report Report) error {
 	rows := f.collect(report)
 	if len(rows) == 0 {
 		_, err := fmt.Fprintf(w, "%s\n", summaryLine(report.Results))
 		return err
 	}
+	licenceW, noteW, confW := wideLicenceWidth, wideNoteWidth, len("Confidence")
+	for _, r := range rows {
+		licenceW = max(licenceW, utf8.RuneCountInString(r.licence))
+		noteW = max(noteW, utf8.RuneCountInString(r.note))
+		confW = max(confW, utf8.RuneCountInString(r.conf))
+	}
+	// The path takes all of the width that is left after the other
+	// columns and the three one-column gaps between them, so every
+	// header and row ends at column wideWidth.
+	pathW := wideWidth - licenceW - noteW - confW - 3
 	rule := f.rule(wideWidth)
-	header := fmt.Sprintf(wideFormat, "Path", "Licence", "Confidence", "Note")
+	header := fmt.Sprintf(wideFormat, pathW, "Path", licenceW, "Licence", noteW, "Note", confW, "Confidence")
 	lines := make([]string, 0, len(rows))
 	for _, r := range rows {
-		lines = append(lines, strings.TrimRight(fmt.Sprintf(wideFormat, shortenPath(r.path, widePathWidth), r.licence, r.conf, r.note), " "))
+		lines = append(lines, fmt.Sprintf(wideFormat, pathW, shortenPath(r.path, pathW), licenceW, r.licence, noteW, r.note, confW, r.conf))
 	}
-	return writeFramed(w, rule, strings.TrimRight(header, " "), lines, summaryLine(report.Results))
+	return writeFramed(w, rule, header, lines, summaryLine(report.Results))
 }
 
 // formatNarrow writes the 79-column table: ─ rules above and below the
 // header and at the end, the path, licence and confidence columns with
-// a two-column gap, the confidence right-aligned, and a Note column of
-// short words wide enough for the longest of them, so every note is
-// shown and no marker is needed. Paths too long for their column are
-// shortened from the front with "~", keeping the file name; a licence
-// id is never cut.
+// a two-column gap, no Note column, and the confidence right-aligned
+// and always the rightmost column, so every header and row ends at
+// column 79. The path takes the spare width. Paths too long for their
+// column are shortened from the front with "~", keeping the file name;
+// a licence id is never cut.
 func (f *tabularFormatter) formatNarrow(w io.Writer, report Report) error {
 	rows := f.collect(report)
 	if len(rows) == 0 {
 		_, err := fmt.Fprintf(w, "%s\n", summaryLine(report.Results))
 		return err
 	}
-	licenceW, confW, pathW, noteW := len("Licence"), len("Confidence"), 0, 0
+	licenceW, confW := len("Licence"), len("Confidence")
 	for _, r := range rows {
 		licenceW = max(licenceW, utf8.RuneCountInString(r.licence))
 		confW = max(confW, utf8.RuneCountInString(r.conf))
-		pathW = max(pathW, utf8.RuneCountInString(r.path))
-		noteW = max(noteW, utf8.RuneCountInString(r.short))
 	}
-	if noteW > 0 {
-		noteW = max(noteW, len("Note"))
-	}
-	// The path takes what is left of the width after the other three
-	// columns, their gaps and the Note column and its gap; a licence
-	// id is never cut, so with a licence alone nearly 80 columns wide
-	// the row is allowed to run over.
-	budget := narrowWidth - licenceW - confW - 4
-	if noteW > 0 {
-		budget -= 2 + noteW
-	}
-	if pathW > budget && budget > 1 {
-		pathW = budget
-	}
+	// The path takes all of the width that is left after the licence
+	// and confidence columns and the two two-column gaps between
+	// them, as scc's first column does, so every row ends at column
+	// narrowWidth; a licence id is never cut, so with a licence alone
+	// nearly 80 columns wide the row is allowed to run over. The
+	// confidence is the rightmost column and right-aligned, so every
+	// header and row ends at column narrowWidth.
+	pathW := narrowWidth - licenceW - confW - 4
 	rule := f.rule(narrowWidth)
-	header := padRight("Path", pathW) + "  " + padRight("Licence", licenceW) + "  " + padRight("Confidence", confW)
-	if noteW > 0 {
-		header += "  " + padRight("Note", noteW)
-	}
+	header := padRight("Path", pathW) + "  " + padRight("Licence", licenceW) + "  " + padLeft("Confidence", confW)
 	lines := make([]string, 0, len(rows))
 	for _, r := range rows {
-		line := padRight(shortenPath(r.path, pathW), pathW) + "  " + padRight(r.licence, licenceW) + "  " + padLeft(r.conf, confW)
-		if noteW > 0 {
-			line += "  " + padRight(r.short, noteW)
-		}
-		lines = append(lines, strings.TrimRight(line, " "))
+		lines = append(lines, padRight(shortenPath(r.path, pathW), pathW)+"  "+padRight(r.licence, licenceW)+"  "+padLeft(r.conf, confW))
 	}
-	return writeFramed(w, rule, strings.TrimRight(header, " "), lines, summaryLine(report.Results))
+	return writeFramed(w, rule, header, lines, summaryLine(report.Results))
 }
 
 // writeFramed writes the framed table both layouts share: the rule,
@@ -317,32 +318,15 @@ func padLeft(s string, w int) string {
 	return s
 }
 
-// shortNote is the word n is cut to in the narrow Note column, so the
-// table fits its columns whatever the notes are: the notes that say
-// how the licence was found keep their one word ("notice", "named",
-// "malformed"), the rest say the same in fewer.
-func shortNote(n string) string {
-	switch n {
-	case "notice in README", "named in README":
-		return "README"
-	case "unknown licence":
-		return "unknown"
-	case "cut short":
-		return "short"
-	}
-	return n
-}
-
-// expressionCells returns the Licence and the note cells, whole and
-// short, for one SPDX expression. The licence is the expression text,
-// through safePath, as it comes from the file. A malformed expression
-// cannot show its text as a licence: its ids are only the known ones of
-// a line lc could not parse, so the licence is those ids joined with
-// ", " and the note says "malformed". An expression holding an unknown
-// licence id or exception gets "unknown licence" in its note, "unknown"
-// in the short one.
-func expressionCells(e Expression) (licence, note, short string) {
-	var notes, shorts []string
+// expressionCells returns the Licence and the note cells for one SPDX
+// expression. The licence is the expression text, through safePath, as
+// it comes from the file. A malformed expression cannot show its text
+// as a licence: its ids are only the known ones of a line lc could not
+// parse, so the licence is those ids joined with ", " and the note says
+// "malformed". An expression holding an unknown licence id or exception
+// gets "unknown licence" in its note, shown by the wide table only.
+func expressionCells(e Expression) (licence, note string) {
+	var notes []string
 	licence = safePath(e.Text)
 	if e.Malformed {
 		ids := make([]string, 0, len(e.Licenses))
@@ -351,7 +335,6 @@ func expressionCells(e Expression) (licence, note, short string) {
 		}
 		licence = safePath(strings.Join(ids, ", "))
 		notes = append(notes, "malformed")
-		shorts = append(shorts, "malformed")
 	}
 	unknown := false
 	for _, id := range e.Licenses {
@@ -370,9 +353,8 @@ func expressionCells(e Expression) (licence, note, short string) {
 	}
 	if unknown {
 		notes = append(notes, "unknown licence")
-		shorts = append(shorts, "unknown")
 	}
-	return licence, strings.Join(notes, ", "), strings.Join(shorts, ", ")
+	return licence, strings.Join(notes, ", ")
 }
 
 // joinUnique joins the notes of a row with ", ", in order, dropping

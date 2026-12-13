@@ -62,7 +62,7 @@ are always skipped; `.gitignore` and `.ignore` rules are obeyed unless
 |---|---|
 | `-f`, `--format` | Output format: `tabular` (default), `json`, `csv`, `summary`, `spdx` or `spdx-json`. |
 | `-o`, `--output` | Write the results to a file instead of stdout (`-` means stdout). The file is written once, after the whole scan, and replaces what was there. |
-| `--inherit` | Show the licence each file inherits from the nearest identified licence file in its folder or a parent folder. The table gives each inherited id a row of its own, with the note `inh.`; `--wide` puts the path of the licence file in the Note column. |
+| `--inherit` | Show the licence each file inherits from the nearest identified licence file in its folder or a parent folder. The table gives each inherited id a row of its own with `-` as the confidence; `--wide` puts the path of the licence file in the Note column. |
 | `--wide` | Print the fixed 109-column table, like `scc`'s wide table: the notes whole, a path shortened only if it is still too long. |
 | `--ci` | Draw the table rules with ASCII `-` instead of `─`, in both table widths, for logs that are not UTF-8. |
 | `-i`, `--include-ext` | Only check files with these extensions. Licence-named files are still checked. |
@@ -96,11 +96,11 @@ Run from inside `demo/`:
 ```
 $ lc
 ───────────────────────────────────────────────────────────────────────────────
-Path         Licence     Confidence  Note
+Path                                                     Licence     Confidence
 ───────────────────────────────────────────────────────────────────────────────
-LICENSE      MIT             100.0%
-src/main.go  Apache-2.0      100.0%
-src/util.py  Apache-2.0       90.0%  notice
+LICENSE                                                  MIT             100.0%
+src/main.go                                              Apache-2.0      100.0%
+src/util.py                                              Apache-2.0       90.0%
 ───────────────────────────────────────────────────────────────────────────────
 
 4 files checked, 1 file with no licence found
@@ -108,10 +108,12 @@ src/util.py  Apache-2.0       90.0%  notice
 
 The default table fits 79 columns, rules included, in the style of
 `scc`: rules above and below the header and at the end, the confidence
-right-aligned, long paths shortened from the front with `~` while keeping
-the file name, and a note cut to a short word (`notice`, `named`, `README`, `inh.`,
-`short`, `unknown`, `malformed`) so the Note column fits whatever the
-notes are.
+always the rightmost column and right-aligned so every header and row
+ends at column 79, long paths shortened from the front with `~` while
+keeping the file name, and the path column taking the spare width. The
+default table has no Note column: the notes, `notice`, `named`,
+`README`, `short`, `unknown`, `malformed` and the rest, are shown by
+`--wide` only.
 
 Every file is listed in `json` and `csv`, whether or not a licence was
 found; the table above lists only files with a result, then a count line.
@@ -185,37 +187,38 @@ MIT         1
 
 `--inherit` shows what the nearest licence file in a folder says, without
 mixing it into what the file itself states: the table gives each
-inherited id a row of its own, with the note `inh.`; `--wide` shows the
-path of the licence file in the Note column instead, shortened with `~`
-if it is too long for the column.
+inherited id a row of its own with `-` as the confidence; `--wide` shows
+the path of the licence file in the Note column instead, shortened with
+`~` if it is too long for the column.
 
 ```
 $ lc --inherit
 ───────────────────────────────────────────────────────────────────────────────
-Path         Licence     Confidence  Note
+Path                                                     Licence     Confidence
 ───────────────────────────────────────────────────────────────────────────────
-LICENSE      MIT             100.0%
-README.md    MIT                  -  inh.
-src/main.go  Apache-2.0      100.0%
-src/util.py  Apache-2.0       90.0%  notice
+LICENSE                                                  MIT             100.0%
+README.md                                                MIT                  -
+src/main.go                                              Apache-2.0      100.0%
+src/util.py                                              Apache-2.0       90.0%
 ───────────────────────────────────────────────────────────────────────────────
 
 4 files checked, 1 file with no licence found
 ```
 
 `--wide` prints the fixed 109-column table, in the style of `scc`'s wide
-table: fixed column widths and the notes whole; a path is shortened with
-`~` only if it is still too long for its column.
+table: fixed column widths, the Note column before the confidence and
+the notes whole, every line ending at column 109; a path is shortened
+with `~` only if it is still too long for its column.
 
 ```
 $ lc --wide --inherit
 ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
-Path                                 Licence                      Confidence Note
+Path                                 Licence                      Note                             Confidence
 ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
-LICENSE                              MIT                              100.0%
-README.md                            MIT                                   - LICENSE
-src/main.go                          Apache-2.0                       100.0%
-src/util.py                          Apache-2.0                        90.0% notice
+LICENSE                              MIT                                                               100.0%
+README.md                            MIT                          LICENSE                                   -
+src/main.go                          Apache-2.0                                                        100.0%
+src/util.py                          Apache-2.0                   notice                                90.0%
 ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 4 files checked, 1 file with no licence found
@@ -227,11 +230,11 @@ logs that are not UTF-8.
 ```
 $ lc --ci
 -------------------------------------------------------------------------------
-Path         Licence     Confidence  Note
+Path                                                     Licence     Confidence
 -------------------------------------------------------------------------------
-LICENSE      MIT             100.0%
-src/main.go  Apache-2.0      100.0%
-src/util.py  Apache-2.0       90.0%  notice
+LICENSE                                                  MIT             100.0%
+src/main.go                                              Apache-2.0      100.0%
+src/util.py                                              Apache-2.0       90.0%
 -------------------------------------------------------------------------------
 
 4 files checked, 1 file with no licence found
@@ -242,20 +245,20 @@ Files and directories can be mixed as arguments, and their results merged:
 ```
 $ lc src
 ───────────────────────────────────────────────────────────────────────────────
-Path         Licence     Confidence  Note
+Path                                                     Licence     Confidence
 ───────────────────────────────────────────────────────────────────────────────
-src/main.go  Apache-2.0      100.0%
-src/util.py  Apache-2.0       90.0%  notice
+src/main.go                                              Apache-2.0      100.0%
+src/util.py                                              Apache-2.0       90.0%
 ───────────────────────────────────────────────────────────────────────────────
 
 2 files checked, 0 files with no licence found
 
 $ lc LICENSE src/main.go
 ───────────────────────────────────────────────────────────────────────────────
-Path         Licence     Confidence
+Path                                                     Licence     Confidence
 ───────────────────────────────────────────────────────────────────────────────
-LICENSE      MIT             100.0%
-src/main.go  Apache-2.0      100.0%
+LICENSE                                                  MIT             100.0%
+src/main.go                                              Apache-2.0      100.0%
 ───────────────────────────────────────────────────────────────────────────────
 
 2 files checked, 0 files with no licence found
@@ -266,10 +269,10 @@ Limit the scan to one language (`-i go`; licence files are always checked):
 ```
 $ lc -i go
 ───────────────────────────────────────────────────────────────────────────────
-Path         Licence     Confidence
+Path                                                     Licence     Confidence
 ───────────────────────────────────────────────────────────────────────────────
-LICENSE      MIT             100.0%
-src/main.go  Apache-2.0      100.0%
+LICENSE                                                  MIT             100.0%
+src/main.go                                              Apache-2.0      100.0%
 ───────────────────────────────────────────────────────────────────────────────
 
 2 files checked, 0 files with no licence found

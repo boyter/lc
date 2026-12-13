@@ -186,25 +186,26 @@ cut part. SPDX 2.3 has no per-file line range, so the `spdx` and
 ## The table
 
 The default table is 79 columns wide, rules included, like `scc`'s: a rule
-above and below the header and one at the end, the confidence
-right-aligned to one decimal, long paths shortened from the front with
-`~` while keeping the file name. The Note column is kept narrow so the
-whole table fits 79 columns whatever the notes are, so a note is one of a
-few short words:
-
-    notice, named, README, inh., short, unknown, malformed
+above and below the header and one at the end, the confidence always the
+rightmost column, right-aligned to one decimal so every header and row
+ends at column 79, long paths shortened from the front with `~` while
+keeping the file name and the path column taking the spare width. The
+default table has no Note column; the notes, `notice`, `named`, `README`,
+`inh.`, `short`, `unknown`, `malformed` and the rest, are shown by
+`--wide` only.
 
 A licence file nothing was identified in prints "unidentified" as its
 licence, not as a note.
 
-`--wide` prints a fixed 109-column table instead, the notes whole and a
-path shortened only if it is still too long for its column. `--ci` draws
-the rules with ASCII `-` in both widths, for logs that are not UTF-8.
+`--wide` prints a fixed 109-column table instead, path, licence, note,
+confidence, the notes whole and a path shortened only if it is still too
+long for its column, every line ending at column 109. `--ci` draws the
+rules with ASCII `-` in both widths, for logs that are not UTF-8.
 With `--inherit` every inherited licence gets its own row: the id in the
-Licence column with `-` as the confidence, `inh.` as the note in the narrow
-table and the path of the licence file in the wide one. A file with SPDX
-expressions gets one row per distinct expression text. Unreadable, binary
-and not-regular files get no row. The line at the end says how many files
+Licence column with `-` as the confidence, and the path of the licence
+file as the note in the wide table only. A file with SPDX expressions
+gets one row per distinct expression text. Unreadable, binary and
+not-regular files get no row. The line at the end says how many files
 were checked and how many were left with no licence found.
 
 ## Failures, panics and stopping

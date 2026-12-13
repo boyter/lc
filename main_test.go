@@ -649,9 +649,8 @@ func TestLCInheritFlag(t *testing.T) {
 	}
 
 	// With --inherit the plain files show the inherited licence: the
-	// narrow table marks them with the short note "inh.", the wide one
-	// gives the id in the Licence column and the licence file path as
-	// the note.
+	// narrow table gives the id in the Licence column with "-" as the
+	// confidence, the wide one the licence file path as the note.
 	stdout, stderr, code = runLC(t, root, "--inherit")
 	if code != 0 || stderr != "" {
 		t.Fatalf("exit code = %d, stderr %q", code, stderr)
@@ -662,16 +661,12 @@ func TestLCInheritFlag(t *testing.T) {
 			continue
 		}
 		switch fields[0] {
-		case "a.go":
-			if !strings.Contains(line, "inh.") {
-				t.Errorf("row %q does not show the inherited note", line)
-			}
-		case filepath.Join("sub", "b.go"):
-			if !strings.Contains(line, "inh.") {
-				t.Errorf("row %q does not show the inherited note", line)
+		case "a.go", filepath.Join("sub", "b.go"):
+			if !strings.Contains(line, "MIT") || !strings.HasSuffix(strings.TrimRight(line, " "), "-") {
+				t.Errorf("row %q does not show the inherited licence with \"-\" as its confidence", line)
 			}
 		case "spdx.go":
-			if strings.Contains(line, "inh.") {
+			if strings.Contains(line, "MIT") {
 				t.Errorf("row %q states its own licence and must not inherit", line)
 			}
 		}
@@ -685,8 +680,8 @@ func TestLCInheritFlag(t *testing.T) {
 		if len(fields) == 0 {
 			continue
 		}
-		if fields[0] == "a.go" && (!strings.Contains(line, "MIT") || !strings.HasSuffix(line, "LICENSE")) {
-			t.Errorf("wide row %q does not show MIT with the note LICENSE", line)
+		if fields[0] == "a.go" && (!strings.Contains(line, "MIT") || !strings.Contains(line, "LICENSE") || !strings.HasSuffix(strings.TrimRight(line, " "), "-")) {
+			t.Errorf("wide row %q does not show MIT with the note LICENSE and \"-\" confidence last", line)
 		}
 	}
 
@@ -724,9 +719,9 @@ func TestLCInheritFlag(t *testing.T) {
 }
 
 // TestLCWideFlag checks --wide prints the fixed 109-column table: the
-// rules and the Note header of the wide layout, which the 80-column
-// table does not have here, and that every line of the default table
-// stays within 80 columns.
+// rules and the Note header of the wide layout, before the confidence
+// which the 80-column table does not have here, and that every line of
+// the default table stays within 80 columns.
 func TestLCWideFlag(t *testing.T) {
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "a.go"), []byte("// SPDX-License-Identifier: MIT\n\npackage a\n"), 0o644); err != nil {
@@ -750,8 +745,14 @@ func TestLCWideFlag(t *testing.T) {
 	if code != 0 || stderr != "" {
 		t.Fatalf("exit code = %d, stderr %q", code, stderr)
 	}
-	if !strings.Contains(stdout, "Confidence Note") {
-		t.Errorf("wide table has no Note column: %q", stdout)
+	found := false
+	for _, line := range strings.Split(stdout, "\n") {
+		if strings.Contains(line, "Path") && strings.Contains(line, "Note") && strings.HasSuffix(line, "Confidence") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("wide table has no Note column before the confidence: %q", stdout)
 	}
 	if !strings.Contains(stdout, strings.Repeat("─", 109)+"\n") {
 		t.Errorf("wide table has no 109-column rule: %q", stdout)
@@ -797,10 +798,11 @@ func TestLCCiFlag(t *testing.T) {
 // TestLCSpdxExpressions runs the whole program over a tree whose files
 // state SPDX expressions and checks every format shows them: the
 // expression text at 100.0% in the table, unknown ids marked "unknown"
-// in its Note column, the expressions column in CSV, the expressions key in JSON
-// with the known flag, and "FooBar-9 (unknown)" in the summary. A file
-// stating an unknown licence counts as stating something: it is listed
-// and inherits nothing.
+// in the Note column of the --wide table only, the default table
+// carrying no note, the expressions column in CSV, the expressions key
+// in JSON with the known flag, and "FooBar-9 (unknown)" in the
+// summary. A file stating an unknown licence counts as stating
+// something: it is listed and inherits nothing.
 func TestLCSpdxExpressions(t *testing.T) {
 	root := t.TempDir()
 	files := map[string]string{
@@ -814,8 +816,9 @@ func TestLCSpdxExpressions(t *testing.T) {
 		}
 	}
 
-	// The table shows the expression text at 100.0%, marks the unknown id,
-	// and counts both files as having a licence found.
+	// The table shows the expression text at 100.0% and counts both
+	// files as having a licence found; the default table has no Note
+	// column, so the unknown mark stays out of it.
 	stdout, stderr, code := runLC(t, root)
 	if code != 0 || stderr != "" {
 		t.Fatalf("exit code = %d, stderr %q", code, stderr)
@@ -823,11 +826,25 @@ func TestLCSpdxExpressions(t *testing.T) {
 	if !strings.Contains(stdout, "MIT OR Apache-2.0") {
 		t.Errorf("table does not show the expression: %q", stdout)
 	}
-	if !strings.Contains(stdout, "FooBar-9") || !strings.Contains(stdout, "unknown") {
-		t.Errorf("table does not show the unknown id marked: %q", stdout)
+	if !strings.Contains(stdout, "FooBar-9") {
+		t.Errorf("table does not show the unknown id: %q", stdout)
+	}
+	for _, line := range strings.Split(stdout, "\n") {
+		if strings.Contains(line, "Path") && strings.Contains(line, "Note") {
+			t.Errorf("default table has a Note column: %q", line)
+		}
 	}
 	if !strings.Contains(stdout, "2 files checked, 0 files with no licence found") {
 		t.Errorf("counts line = %q, want both files as having a licence found", stdout)
+	}
+
+	// The --wide table has the Note column and marks the unknown id.
+	stdout, stderr, code = runLC(t, root, "--wide")
+	if code != 0 || stderr != "" {
+		t.Fatalf("exit code = %d, stderr %q", code, stderr)
+	}
+	if !strings.Contains(stdout, "unknown") {
+		t.Errorf("wide table does not mark the unknown id: %q", stdout)
 	}
 
 	// The CSV carries the texts in the new expressions column.
