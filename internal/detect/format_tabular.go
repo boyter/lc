@@ -18,36 +18,47 @@ const (
 	wideWidth = 109
 )
 
-// The --wide table has the widths scc's wide table has as its minimums
-// and the sum is written out as scc does (see history_hotspots.go in
+// The columns of both tables have fixed widths that never move, so
+// the layout of a run is the same whatever the ids in it are. The
+// licence and note columns are the widths scc's wide table has, and
+// the sum is written out as scc does (see history_hotspots.go in
 // scc):
 //
-//	36 + 1 + 28 + 1 + 32 + 1 + 10 = 109
+//	36 + 1 + 28 + 1 + 32 + 1 + 10 = 109   (--wide)
+//	47 + 2 + 18 + 2 + 10          = 79    (default)
 //
 // The confidence column is right-aligned and is always the rightmost
-// one, and the path column takes all of the width that is left, so
-// every header and row ends at column 109 whatever columns are
-// present. A licence or note wider than its minimum pushes the path
-// column to the left and is printed whole; a path is shortened from
-// the front with "~" as it has to be. Only when the licence and note
-// together leave the path no column at all does the row run over, as
-// it does in scc. With the Inherit option the rows of inherited
-// licences carry the path of the licence file the id was found in in
-// the Note column, shortened from the front with "~".
+// one, and the path column takes all of the width that is left. A
+// licence or note wider than its column is cut at the end and marked
+// with "~" as its last character, so the start of the id, the
+// informative part, is kept and the cell fits its column exactly:
+// "GPL-2.0-only WITH ~". A path is still shortened from the front.
+// With the Inherit option the rows of inherited licences carry the
+// path of the licence file the id was found in in the Note column,
+// shortened from the front with "~" as every path is.
 
 // wideFormat is the row format of the --wide table, both with and
 // without the Inherit option: the four columns and the one-column gaps
-// between them, the confidence last and right-aligned, every width a
-// column of the table and so the path column taking the rest.
+// between them, the confidence last and right-aligned. Every width is
+// a fixed column of the table; none of them ever grows.
 const wideFormat = "%-*s %-*s %-*s %*s"
 
-// The minimum column widths of the --wide table; the licence and note
-// columns grow past them when a row needs it and the path column gives
-// up the width. wideNoteWidth also cuts the path of the licence file
-// in the inherited rows of the Inherit option.
+// The fixed column widths of the tables. narrowLicenceWidth holds the
+// ids up to 18 characters whole - GPL-2.0-or-later, LGPL-2.1-or-later,
+// AGPL-3.0-or-later, BSD-3-Clause-Clear - and cuts anything longer at
+// the end with "~". The confidence column is the width of its header,
+// the longest a confidence can be. The path column takes all of the
+// width that is left in each table and is fixed too, so the column
+// positions never move from run to run. wideNoteWidth also cuts the
+// path of the licence file in the inherited rows of the Inherit
+// option.
 const (
-	wideLicenceWidth = 28
-	wideNoteWidth    = 32
+	narrowLicenceWidth = 18
+	wideLicenceWidth   = 28
+	wideNoteWidth      = 32
+	confWidth          = len("Confidence")
+	narrowPathWidth    = narrowWidth - narrowLicenceWidth - confWidth - 4             // 47
+	widePathWidth      = wideWidth - wideLicenceWidth - wideNoteWidth - confWidth - 3 // 36
 )
 
 // tabularFormatter is the default output, in the style of scc: a ─
@@ -58,14 +69,15 @@ const (
 // table width.
 //
 // The default table is fitted to narrowWidth columns and has no Note
-// column: path, licence, confidence, the path absorbing the spare
-// width. The Note column is shown only with FormatOptions.Wide, the
-// 109-column layout like scc's wide table: path, licence, the notes
-// whole and the confidence, the path taking the spare width and
-// shortened only if it is still too long for its column. With
-// FormatOptions.CI the rules are
-// ASCII "-" instead of "─", both widths, as scc does with its --ci
-// output. With FormatOptions.Inherit the inherited licences get a row
+// column: path, licence, confidence, every column a fixed width and
+// the path taking the spare width, so the column positions never move
+// from run to run. A licence longer than its column is cut at the end
+// with "~". The Note column is shown only with FormatOptions.Wide, the
+// 109-column layout like scc's wide table: path, licence, note and
+// confidence, all fixed, the path shortened only if it is still too
+// long for its column and the note cut at the end with "~" when it is
+// too long. With FormatOptions.CI the rules are ASCII "-" instead of
+// "─", both widths, as scc does with its --ci output. With FormatOptions.Inherit the inherited licences get a row
 // of their own in both tables, the id in the Licence column with "-"
 // as the confidence: the path of the licence file, shortened from the
 // front with "~", as the note in the wide table, and files that only
@@ -183,31 +195,22 @@ func (f *tabularFormatter) collect(report Report) []tableRow {
 }
 
 // formatWide writes the 109-column table: the rules and header of the
-// narrow table at wideWidth, then the rows through the printf formats,
-// the notes and licence ids whole, the path shortened as it has to be
-// and taking the width that is left, the confidence last and
-// right-aligned so every line ends at column 109, and the closing
-// rule, the counts lines inside the rules and the final rule.
+// narrow table at wideWidth, then the rows through the printf formats
+// at fixed column widths, a licence or note too long for its column
+// cut at the end with "~", the path shortened from the front as it has
+// to be, the confidence last and right-aligned so every line ends at
+// column 109, and the closing rule, the counts lines inside the rules
+// and the final rule.
 func (f *tabularFormatter) formatWide(w io.Writer, report Report) error {
 	rows := f.collect(report)
 	if len(rows) == 0 {
 		return writeEmpty(w, f.rule(wideWidth), summaryLine(report.Results, f.options.Inherit), wideWidth)
 	}
-	licenceW, noteW, confW := wideLicenceWidth, wideNoteWidth, len("Confidence")
-	for _, r := range rows {
-		licenceW = max(licenceW, utf8.RuneCountInString(r.licence))
-		noteW = max(noteW, utf8.RuneCountInString(r.note))
-		confW = max(confW, utf8.RuneCountInString(r.conf))
-	}
-	// The path takes all of the width that is left after the other
-	// columns and the three one-column gaps between them, so every
-	// header and row ends at column wideWidth.
-	pathW := wideWidth - licenceW - noteW - confW - 3
 	rule := f.rule(wideWidth)
-	header := fmt.Sprintf(wideFormat, pathW, "Path", licenceW, "Licence", noteW, "Note", confW, "Confidence")
+	header := fmt.Sprintf(wideFormat, widePathWidth, "Path", wideLicenceWidth, "Licence", wideNoteWidth, "Note", confWidth, "Confidence")
 	lines := make([]string, 0, len(rows))
 	for _, r := range rows {
-		lines = append(lines, fmt.Sprintf(wideFormat, pathW, shortenPath(r.path, pathW), licenceW, r.licence, noteW, r.note, confW, r.conf))
+		lines = append(lines, fmt.Sprintf(wideFormat, widePathWidth, shortenPath(r.path, widePathWidth), wideLicenceWidth, truncateEnd(r.licence, wideLicenceWidth), wideNoteWidth, truncateEnd(r.note, wideNoteWidth), confWidth, r.conf))
 	}
 	return writeFramed(w, rule, header, lines, summaryLine(report.Results, f.options.Inherit), wideWidth)
 }
@@ -216,32 +219,20 @@ func (f *tabularFormatter) formatWide(w io.Writer, report Report) error {
 // header and at the end, the path, licence and confidence columns with
 // a two-column gap, no Note column, and the confidence right-aligned
 // and always the rightmost column, so every header and row ends at
-// column 79. The path takes the spare width. Paths too long for their
+// column 79. The path takes the spare width and is fixed too, so the
+// column positions are the same in every run. Paths too long for their
 // column are shortened from the front with "~", keeping the file name;
-// a licence id is never cut.
+// a licence id too long for its column is cut at the end with "~".
 func (f *tabularFormatter) formatNarrow(w io.Writer, report Report) error {
 	rows := f.collect(report)
 	if len(rows) == 0 {
 		return writeEmpty(w, f.rule(narrowWidth), summaryLine(report.Results, f.options.Inherit), narrowWidth)
 	}
-	licenceW, confW := len("Licence"), len("Confidence")
-	for _, r := range rows {
-		licenceW = max(licenceW, utf8.RuneCountInString(r.licence))
-		confW = max(confW, utf8.RuneCountInString(r.conf))
-	}
-	// The path takes all of the width that is left after the licence
-	// and confidence columns and the two two-column gaps between
-	// them, as scc's first column does, so every row ends at column
-	// narrowWidth; a licence id is never cut, so with a licence alone
-	// nearly 80 columns wide the row is allowed to run over. The
-	// confidence is the rightmost column and right-aligned, so every
-	// header and row ends at column narrowWidth.
-	pathW := narrowWidth - licenceW - confW - 4
 	rule := f.rule(narrowWidth)
-	header := padRight("Path", pathW) + "  " + padRight("Licence", licenceW) + "  " + padLeft("Confidence", confW)
+	header := padRight("Path", narrowPathWidth) + "  " + padRight("Licence", narrowLicenceWidth) + "  " + padLeft("Confidence", confWidth)
 	lines := make([]string, 0, len(rows))
 	for _, r := range rows {
-		lines = append(lines, padRight(shortenPath(r.path, pathW), pathW)+"  "+padRight(r.licence, licenceW)+"  "+padLeft(r.conf, confW))
+		lines = append(lines, padRight(shortenPath(r.path, narrowPathWidth), narrowPathWidth)+"  "+padRight(truncateEnd(r.licence, narrowLicenceWidth), narrowLicenceWidth)+"  "+padLeft(r.conf, confWidth))
 	}
 	return writeFramed(w, rule, header, lines, summaryLine(report.Results, f.options.Inherit), narrowWidth)
 }
@@ -321,6 +312,25 @@ func indexByteRune(runes []rune, c rune) int {
 		}
 	}
 	return -1
+}
+
+// truncateEnd returns s for a column w columns wide: when s is no
+// longer than that it is returned unchanged, otherwise the first w-1
+// runes are kept and "~" is appended as the last character. The start
+// of a licence id is the informative part, so it is the end that is
+// cut, as paths are cut from the front.
+func truncateEnd(s string, w int) string {
+	if utf8.RuneCountInString(s) <= w {
+		return s
+	}
+	if w <= 0 {
+		return ""
+	}
+	if w == 1 {
+		return "~"
+	}
+	runes := []rune(s)
+	return string(runes[:w-1]) + "~"
 }
 
 // padRight pads s with spaces to w columns, rune counted.

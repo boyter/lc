@@ -182,12 +182,14 @@ func TestLCFileArgument(t *testing.T) {
 }
 
 // TestLCDirectoryAndMissingPath checks a missing path is reported on
-// stderr, the rest is still scanned and the exit code is non-zero.
+// stderr, the rest is still scanned and the exit code is non-zero. The
+// csv format carries the paths whole: the table's Path column is a
+// fixed 47 columns and shortens an absolute temp path from the front.
 func TestLCDirectoryAndMissingPath(t *testing.T) {
 	root := newTestTree(t)
 	missing := filepath.Join(root, "no-such-thing")
 
-	stdout, stderr, code := runLC(t, root, root, missing)
+	stdout, stderr, code := runLC(t, root, root, missing, "-f", "csv")
 	if code == 0 {
 		t.Errorf("exit code = 0, want non-zero")
 	}
@@ -403,7 +405,9 @@ func TestLCFormatFlag(t *testing.T) {
 
 // TestLCUnreadableFile checks a file that cannot be read makes the exit
 // code 1, is named exactly once on stderr, and the rest is still
-// reported on stdout.
+// reported on stdout. The paths are checked in the csv format, which
+// carries them whole: the table's Path column is a fixed 47 columns
+// and shortens an absolute temp path from the front.
 func TestLCUnreadableFile(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("running as root, chmod 0o000 does not make a file unreadable")
@@ -424,9 +428,20 @@ func TestLCUnreadableFile(t *testing.T) {
 	if n := strings.Count(stderr, bad); n != 1 {
 		t.Errorf("unreadable file named %d times on stderr %q, want once", n, stderr)
 	}
-	checkPaths(t, stdout, filepath.Join(root, "a.go"), filepath.Join(root, "sub", "b.go"))
 	if strings.Contains(stdout, "unreadable.go") {
 		t.Errorf("stdout %q reports the unreadable file", stdout)
+	}
+	// The paths are checked in the csv run: the table's Path column
+	// is a fixed 47 columns and shortens an absolute temp path from
+	// the front, and the table leaves the unreadable file out.
+	csvOut, _, code := runLC(t, root, root, "-f", "csv")
+	if code != 1 {
+		t.Errorf("csv exit code = %d, want 1", code)
+	}
+	for _, want := range []string{filepath.Join(root, "a.go"), filepath.Join(root, "sub", "b.go")} {
+		if !strings.Contains(csvOut, want+",") {
+			t.Errorf("csv stdout %q does not report %q", csvOut, want)
+		}
 	}
 }
 

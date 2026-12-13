@@ -24,17 +24,17 @@ const (
 // with the confidence right-aligned as the rightmost column so every
 // line ends at column 79, and the counts line after the closing rule.
 const wantTabularSample = narrowRuleLine + `
-Path                                                   Licence       Confidence
+Path                                             Licence             Confidence
 ───────────────────────────────────────────────────────────────────────────────
-COPYING                                                unidentified           -
-a,b.txt                                                Apache-2.0        100.0%
-cut.go                                                 MIT               100.0%
-gpl.txt                                                GPL-3.0           100.0%
-multi.txt                                              MIT                96.7%
-multi.txt                                              JSON               94.4%
-quote"x.txt                                            Unknown            93.5%
-spdx.go                                                MIT               100.0%
-"weird\nname.go"                                       MIT                80.0%
+COPYING                                          unidentified                 -
+a,b.txt                                          Apache-2.0              100.0%
+cut.go                                           MIT                     100.0%
+gpl.txt                                          GPL-3.0                 100.0%
+multi.txt                                        MIT                      96.7%
+multi.txt                                        JSON                     94.4%
+quote"x.txt                                      Unknown                  93.5%
+spdx.go                                          MIT                     100.0%
+"weird\nname.go"                                 MIT                      80.0%
 ───────────────────────────────────────────────────────────────────────────────
 10 files checked: 7 with a licence, 2 with none, 1 licence file not identified
 2 cut short, 1 skipped (binary), 1 unreadable, 1 not regular file
@@ -231,11 +231,11 @@ func TestTabularNarrowHasNoNoteColumn(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := narrowRuleLine + `
-Path                                                        Licence  Confidence
+Path                                             Licence             Confidence
 ───────────────────────────────────────────────────────────────────────────────
-a.txt                                                       MIT          100.0%
-b.txt                                                       MIT          100.0%
-c.txt                                                       MIT          100.0%
+a.txt                                            MIT                     100.0%
+b.txt                                            MIT                     100.0%
+c.txt                                            MIT                     100.0%
 ───────────────────────────────────────────────────────────────────────────────
 3 files checked: 3 with a licence, 0 with none, 1 cut short
 ` + narrowRuleLine + `
@@ -277,13 +277,13 @@ func TestTabularFormatInherit(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := narrowRuleLine + `
-Path                                                     Licence     Confidence
+Path                                             Licence             Confidence
 ───────────────────────────────────────────────────────────────────────────────
-LICENSE                                                  MIT              96.7%
-LICENSE-APACHE                                           Apache-2.0       96.7%
-a.go                                                     MIT                  -
-a.go                                                     Apache-2.0           -
-spdx.go                                                  MIT             100.0%
+LICENSE                                          MIT                      96.7%
+LICENSE-APACHE                                   Apache-2.0               96.7%
+a.go                                             MIT                          -
+a.go                                             Apache-2.0                   -
+spdx.go                                          MIT                     100.0%
 ───────────────────────────────────────────────────────────────────────────────
 4 files checked: 3 with a licence, 0 with none, 1 inherits one
 ` + narrowRuleLine + `
@@ -312,12 +312,16 @@ func TestTabularFormatInheritKeepsException(t *testing.T) {
 	if err := f.Format(&buf, NewReport(results)); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(buf.String(), "GPL-2.0-only WITH Classpath-exception-2.0") {
-		t.Errorf("tabular format has no inherited WITH expression:\n%s", buf.String())
+	// The narrow Licence column is 18 wide, so the WITH expression is
+	// cut at the end with "~"; the cut keeps the start of the
+	// expression, "GPL-2.0-only WITH", so the exception is still
+	// visibly there and never dropped for the plain id alone.
+	if !strings.Contains(buf.String(), "GPL-2.0-only WITH~") {
+		t.Errorf("tabular format has no inherited WITH expression cut to its column:\n%s", buf.String())
 	}
 	// The plain id alone must not stand where the exception belongs.
 	for _, line := range strings.Split(buf.String(), "\n") {
-		if strings.HasPrefix(line, "a.go") && !strings.Contains(line, " WITH ") {
+		if strings.HasPrefix(line, "a.go") && !strings.Contains(line, " WITH") {
 			t.Errorf("the inherited row dropped the exception: %q", line)
 		}
 	}
@@ -358,9 +362,9 @@ func TestTabularFormatInheritOff(t *testing.T) {
 	}
 	// Without the option a.go, which only inherits, gets no row.
 	want := narrowRuleLine + `
-Path                                                        Licence  Confidence
+Path                                             Licence             Confidence
 ───────────────────────────────────────────────────────────────────────────────
-LICENSE                                                     MIT           96.7%
+LICENSE                                          MIT                      96.7%
 ───────────────────────────────────────────────────────────────────────────────
 2 files checked: 1 with a licence, 1 with none
 ` + narrowRuleLine + `
@@ -441,12 +445,12 @@ func TestTabularFormatInheritAllMatches(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := narrowRuleLine + `
-Path                                                        Licence  Confidence
+Path                                             Licence             Confidence
 ───────────────────────────────────────────────────────────────────────────────
-LICENSE                                                     MIT           96.7%
-LICENSE                                                     JSON          94.4%
-a.go                                                        MIT               -
-a.go                                                        JSON              -
+LICENSE                                          MIT                      96.7%
+LICENSE                                          JSON                     94.4%
+a.go                                             MIT                          -
+a.go                                             JSON                         -
 ───────────────────────────────────────────────────────────────────────────────
 2 files checked: 1 with a licence, 0 with none, 1 inherits one
 ` + narrowRuleLine + `
@@ -506,15 +510,15 @@ func TestTabularFormatExpressions(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := narrowRuleLine + `
-Path                                  Licence                        Confidence
+Path                                             Licence             Confidence
 ───────────────────────────────────────────────────────────────────────────────
-both.go                               MIT OR Apache-2.0                  100.0%
-broken.go                             MIT, Unlicense, GPL-2.0            100.0%
-cut.go                                Apache-2.0                         100.0%
-dup.go                                MIT                                100.0%
-mixed.go                              MIT OR FooBar-9                    100.0%
-unknown.go                            FooBar-9                           100.0%
-with.go                               GPL-2.0 WITH FooException-1.0      100.0%
+both.go                                          MIT OR Apache-2.0       100.0%
+broken.go                                        MIT, Unlicense, G~      100.0%
+cut.go                                           Apache-2.0              100.0%
+dup.go                                           MIT                     100.0%
+mixed.go                                         MIT OR FooBar-9         100.0%
+unknown.go                                       FooBar-9                100.0%
+with.go                                          GPL-2.0 WITH FooE~      100.0%
 ───────────────────────────────────────────────────────────────────────────────
 8 files checked: 7 with a licence, 1 with none, 1 cut short
 ` + narrowRuleLine + `
@@ -542,10 +546,10 @@ func TestTabularFormatWithException(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := narrowRuleLine + `
-Path                                 Licence                         Confidence
+Path                                             Licence             Confidence
 ───────────────────────────────────────────────────────────────────────────────
-a.c                                  Apache-2.0 WITH LLVM-exception      100.0%
-b.c                                  Apache-2.0                          100.0%
+a.c                                              Apache-2.0 WITH L~      100.0%
+b.c                                              Apache-2.0              100.0%
 ───────────────────────────────────────────────────────────────────────────────
 2 files checked: 2 with a licence, 0 with none
 ` + narrowRuleLine + `
@@ -610,10 +614,10 @@ func TestTabularFormatNarrowLongPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := narrowRuleLine + `
-Path                                                     Licence     Confidence
+Path                                             Licence             Confidence
 ───────────────────────────────────────────────────────────────────────────────
-~and/files/some-source-file-with-a-long-name.go          MIT             100.0%
-b.go                                                     Apache-2.0      100.0%
+~files/some-source-file-with-a-long-name.go      MIT                     100.0%
+b.go                                             Apache-2.0              100.0%
 ───────────────────────────────────────────────────────────────────────────────
 2 files checked: 2 with a licence, 0 with none
 ` + narrowRuleLine + `
@@ -624,16 +628,22 @@ b.go                                                     Apache-2.0      100.0%
 	checkNarrowWidth(t, buf.String())
 }
 
-// TestTabularFormatNarrowLongLicenceID checks a long licence id is
-// never cut: the path shrinks to "~some-source-file.go", the id stands
-// whole in its column, there is no Note column, and every table line
-// is still exactly 79 columns.
+// TestTabularFormatNarrowLongLicenceID checks a licence id longer
+// than the fixed 18-column Licence cell is cut at the end with "~" as
+// its last character, the informative start kept, and that ids up to
+// 18 characters - GPL-2.0-or-later at 16, BSD-3-Clause-Clear at 18 -
+// print whole; the Licence column never moves and every table line is
+// still exactly 79 columns.
 func TestTabularFormatNarrowLongLicenceID(t *testing.T) {
-	longID := "GPL-2.0-with-Classpath-exception-linking"
-	long := "a/very/long/path/full/of/directories/and/files/some-source-file.go"
 	results := []FileResult{
-		{Path: long, Truncated: true, Detection: Detection{Matches: []Match{
-			{LicenseIDs: []string{longID}, Score: 96.7, Method: MatchTypeText},
+		{Path: "long.go", Truncated: true, Detection: Detection{Matches: []Match{
+			{LicenseIDs: []string{"GPL-2.0-with-Classpath-exception-linking"}, Score: 96.7, Method: MatchTypeText},
+		}}},
+		{Path: "exact.go", Detection: Detection{Matches: []Match{
+			{LicenseIDs: []string{"BSD-3-Clause-Clear"}, Score: 95.0, Method: MatchTypeText},
+		}}},
+		{Path: "later.go", Detection: Detection{Matches: []Match{
+			{LicenseIDs: []string{"GPL-2.0-or-later"}, Score: 94.0, Method: MatchTypeText},
 		}}},
 	}
 	f, err := NewFormatter("tabular", FormatOptions{})
@@ -645,11 +655,13 @@ func TestTabularFormatNarrowLongLicenceID(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := narrowRuleLine + `
-Path                       Licence                                   Confidence
+Path                                             Licence             Confidence
 ───────────────────────────────────────────────────────────────────────────────
-~some-source-file.go       GPL-2.0-with-Classpath-exception-linking       96.7%
+exact.go                                         BSD-3-Clause-Clear       95.0%
+later.go                                         GPL-2.0-or-later         94.0%
+long.go                                          GPL-2.0-with-Clas~       96.7%
 ───────────────────────────────────────────────────────────────────────────────
-1 file checked: 1 with a licence, 0 with none, 1 cut short
+3 files checked: 3 with a licence, 0 with none, 1 cut short
 ` + narrowRuleLine + `
 `
 	if buf.String() != want {
@@ -657,6 +669,14 @@ Path                       Licence                                   Confidence
 	}
 	checkNarrowWidth(t, buf.String())
 	checkExactNarrowWidth(t, buf.String())
+	// The cut id keeps its start and gains the "~" as its last
+	// character; the 18-column id stands whole.
+	if !strings.Contains(buf.String(), "GPL-2.0-with-Clas~") {
+		t.Errorf("cut licence id not cut at the end with \"~\":\n%s", buf.String())
+	}
+	if !strings.Contains(buf.String(), "BSD-3-Clause-Clear") {
+		t.Errorf("the 18-column licence id was cut:\n%s", buf.String())
+	}
 }
 
 // TestJoinUnique checks the notes of a row are joined in order with
@@ -701,9 +721,9 @@ func TestTabularFormatCI(t *testing.T) {
 	}
 	asciiRule := strings.Repeat("-", narrowWidth)
 	want := asciiRule + `
-Path                                                        Licence  Confidence
+Path                                             Licence             Confidence
 ` + asciiRule + `
-a.txt                                                       MIT          100.0%
+a.txt                                            MIT                     100.0%
 ` + asciiRule + `
 1 file checked: 1 with a licence, 0 with none, 1 cut short
 ` + asciiRule + `
@@ -903,5 +923,66 @@ func TestWrapSummary(t *testing.T) {
 	single := wrapSummary("2 files checked: 2 with a licence, 0 with none", narrowWidth)
 	if len(single) != 1 || single[0] != "2 files checked: 2 with a licence, 0 with none" {
 		t.Errorf("a line that fits was wrapped: %q", single)
+	}
+}
+
+// TestTruncateEnd checks a cell is only touched when it is wider than
+// the column: it is then cut at the end, keeping its first w-1 runes
+// and gaining "~" as its last character, so the start of a licence id
+// stays visible and the cell fits its column exactly.
+func TestTruncateEnd(t *testing.T) {
+	if got := truncateEnd("MIT", 18); got != "MIT" {
+		t.Errorf("truncateEnd(\"MIT\", 18) = %q, want it unchanged", got)
+	}
+	exact := "BSD-3-Clause-Clear"
+	if len(exact) != 18 {
+		t.Fatalf("test id %q is %d runes, want 18", exact, len(exact))
+	}
+	if got := truncateEnd(exact, 18); got != exact {
+		t.Errorf("truncateEnd(%q, 18) = %q, want it unchanged", exact, got)
+	}
+	long := "GPL-2.0-only WITH Classpath-exception-2.0"
+	got := truncateEnd(long, 18)
+	if len([]rune(got)) != 18 {
+		t.Errorf("truncateEnd returned %d columns, want 18: %q", len([]rune(got)), got)
+	}
+	if !strings.HasSuffix(got, "~") || !strings.HasPrefix(got, "GPL-2.0-only WIT") {
+		t.Errorf("truncateEnd(%q, 18) = %q, want the start kept and \"~\" at the end", long, got)
+	}
+	if got := truncateEnd("abcdef", 1); got != "~" {
+		t.Errorf("truncateEnd(\"abcdef\", 1) = %q, want \"~\"", got)
+	}
+	if got := truncateEnd("abcdef", 0); got != "" {
+		t.Errorf("truncateEnd(\"abcdef\", 0) = %q, want empty", got)
+	}
+}
+
+// TestTabularFormatWideCutNote checks the --wide table cuts a note
+// wider than its fixed 32-column cell at the end with "~" as the last
+// character, keeps every column at its fixed width whatever the row
+// holds, and so every line is still exactly 109 columns.
+func TestTabularFormatWideCutNote(t *testing.T) {
+	// One truncated file whose two SPDX lines earn every note there
+	// is: "cut short" from the truncation, "malformed" from the broken
+	// line and "unknown licence" from the FooBar-9 line, joined to
+	// "cut short, malformed, unknown licence", wider than the 32-
+	// column Note cell.
+	r := spdxLineResult("a.c", "// SPDX-License-Identifier: mit unlicense gpl-2.0\n// SPDX-License-Identifier: FooBar-9\n")
+	r.Truncated = true
+	f, err := NewFormatter("tabular", FormatOptions{Wide: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	if err := f.Format(&buf, NewReport([]FileResult{r})); err != nil {
+		t.Fatal(err)
+	}
+	checkWideWidth(t, buf.String())
+	checkExactWideWidth(t, buf.String())
+	if !strings.Contains(buf.String(), "cut short, malformed, unknown l~") {
+		t.Errorf("wide note not cut at the end with \"~\":\n%s", buf.String())
+	}
+	if strings.Contains(buf.String(), "unknown licence,") || strings.Contains(buf.String(), "unknown licen~") {
+		t.Errorf("wide note tail not cut: %q", buf.String())
 	}
 }
