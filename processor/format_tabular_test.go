@@ -277,3 +277,29 @@ func TestTabularFormatExpressions(t *testing.T) {
 		t.Errorf("tabular format =\n%q\nwant\n%q", buf.String(), want)
 	}
 }
+
+// TestTabularFormatWithException checks the TO-FIX case in the table:
+// a known exception stays in the Licence cell, "Apache-2.0 WITH
+// LLVM-exception", with no note, as it always has.
+func TestTabularFormatWithException(t *testing.T) {
+	f, err := NewFormatter("tabular", FormatOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	results := []FileResult{
+		spdxLineResult("a.c", "// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception\n"),
+		spdxLineResult("b.c", "// SPDX-License-Identifier: Apache-2.0\n"),
+	}
+	if err := f.Format(&buf, NewReport(results)); err != nil {
+		t.Fatal(err)
+	}
+	want := "Path  Licence                         Confidence  Note\n" +
+		"a.c   Apache-2.0 WITH LLVM-exception  100%\n" +
+		"b.c   Apache-2.0                      100%\n" +
+		"\n" +
+		"2 files checked, 0 files with no licence found\n"
+	if buf.String() != want {
+		t.Errorf("tabular format =\n%q\nwant\n%q", buf.String(), want)
+	}
+}

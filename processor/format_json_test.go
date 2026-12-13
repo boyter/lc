@@ -665,3 +665,54 @@ func TestJsonFormatExpressions(t *testing.T) {
 		t.Errorf("with.go exceptions = %v, want %v", got, want)
 	}
 }
+
+// TestJsonFormatWithException checks the TO-FIX case of the JSON: the
+// expression is carried as written, "Apache-2.0 WITH LLVM-exception",
+// with its licence and exception ids and whether lc knows them.
+func TestJsonFormatWithException(t *testing.T) {
+	f, err := NewFormatter("json", FormatOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	results := []FileResult{
+		spdxLineResult("a.c", "// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception\n"),
+	}
+	if err := f.Format(&buf, NewReport(results)); err != nil {
+		t.Fatal(err)
+	}
+	var files []map[string]any
+	if err := json.Unmarshal(buf.Bytes(), &files); err != nil {
+		t.Fatalf("output is not valid JSON: %v", err)
+	}
+	if len(files) != 1 {
+		t.Fatalf("got %d files, want 1", len(files))
+	}
+	exprs, ok := files[0]["expressions"].([]any)
+	if !ok || len(exprs) != 1 {
+		t.Fatalf("a.c expressions = %v, want one entry", files[0]["expressions"])
+	}
+	e := exprs[0].(map[string]any)
+	if e["text"] != "Apache-2.0 WITH LLVM-exception" {
+		t.Errorf("a.c expression text = %v, want the exception as written", e["text"])
+	}
+	idsOf := func(list any) []string {
+		t.Helper()
+		ids, ok := list.([]any)
+		if !ok {
+			t.Fatalf("id list is %v, want a list", list)
+		}
+		var out []string
+		for _, id := range ids {
+			m := id.(map[string]any)
+			out = append(out, fmt.Sprint(m["id"], "=", m["known"]))
+		}
+		return out
+	}
+	if got, want := idsOf(e["licenses"]), []string{"Apache-2.0=true"}; !slices.Equal(got, want) {
+		t.Errorf("a.c licenses = %v, want %v", got, want)
+	}
+	if got, want := idsOf(e["exceptions"]), []string{"LLVM-exception=true"}; !slices.Equal(got, want) {
+		t.Errorf("a.c exceptions = %v, want %v", got, want)
+	}
+}

@@ -31,29 +31,63 @@ type licenceCount struct {
 // are counted as they are; every unknown licence id of an SPDX
 // expression is counted too, once per file, as "FooBar-9 (unknown)"
 // with the id through safePath.
+//
+// A file whose SPDX expression carries an exception is counted by the
+// expression text, so the exception shows: "Apache-2.0 WITH
+// LLVM-exception", once per distinct text. The SPDX matches of such a
+// file are left out, as they are only the known ids of the same
+// expressions; expressions without an exception on the same file, and
+// matches made by another method, are counted as usual.
 func (f *summaryFormatter) Format(w io.Writer, report Report) error {
 	counts := map[string]int{}
 	for _, r := range report.Results {
 		seen := map[string]bool{}
-		for _, m := range r.Matches {
-			name := firstLicenseID(m)
+		count := func(name string) {
 			if seen[name] {
-				continue
+				return
 			}
 			seen[name] = true
 			counts[name]++
+		}
+		if expressionWithException(r) {
+			// The exception belongs to the licence row, so the
+			// expression is counted as a whole, and the SPDX
+			// matches of the file are left out: they are only the
+			// known ids of these same expressions.
+			for _, e := range r.Expressions {
+				if len(e.Exceptions) > 0 {
+					count(safePath(e.Text))
+				}
+			}
+			for _, e := range r.Expressions {
+				if len(e.Exceptions) > 0 {
+					continue
+				}
+				for _, id := range e.Licenses {
+					if id.Known {
+						count(id.ID)
+					} else {
+						count(safePath(id.ID) + " (unknown)")
+					}
+				}
+			}
+			for _, m := range r.Matches {
+				if m.Method == MatchTypeSpdx {
+					continue
+				}
+				count(firstLicenseID(m))
+			}
+			continue
+		}
+		for _, m := range r.Matches {
+			count(firstLicenseID(m))
 		}
 		for _, e := range r.Expressions {
 			for _, id := range e.Licenses {
 				if id.Known {
 					continue
 				}
-				name := safePath(id.ID) + " (unknown)"
-				if seen[name] {
-					continue
-				}
-				seen[name] = true
-				counts[name]++
+				count(safePath(id.ID) + " (unknown)")
 			}
 		}
 	}
@@ -79,4 +113,15 @@ func (f *summaryFormatter) Format(w io.Writer, report Report) error {
 		}
 		_, _ = fmt.Fprintf(tw, "%s\n", summaryLine(report.Results))
 	})
+}
+
+// expressionWithException reports whether any SPDX expression of the
+// result carries an exception.
+func expressionWithException(r FileResult) bool {
+	for _, e := range r.Expressions {
+		if len(e.Exceptions) > 0 {
+			return true
+		}
+	}
+	return false
 }

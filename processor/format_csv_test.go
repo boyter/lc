@@ -197,3 +197,27 @@ func TestCsvFormatExpressions(t *testing.T) {
 		t.Errorf("csv format =\n%q\nwant\n%q", buf.String(), want)
 	}
 }
+
+// TestCsvFormatWithException checks the TO-FIX case of the CSV: the
+// expressions column carries the whole expression, "Apache-2.0 WITH
+// LLVM-exception", exception and all.
+func TestCsvFormatWithException(t *testing.T) {
+	f, err := NewFormatter("csv", FormatOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	results := []FileResult{
+		spdxLineResult("a.c", "// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception\n"),
+		spdxLineResult("b.c", "// SPDX-License-Identifier: Apache-2.0\n"),
+	}
+	if err := f.Format(&buf, NewReport(results)); err != nil {
+		t.Fatal(err)
+	}
+	want := "path,licenses,confidence,expressions,license_file,truncated,binary,not_regular,inherited_licenses,inherited_from,error\n" +
+		"a.c,Apache-2.0,100.0,Apache-2.0 WITH LLVM-exception,false,false,false,false,,,\n" +
+		"b.c,Apache-2.0,100.0,Apache-2.0,false,false,false,false,,,\n"
+	if buf.String() != want {
+		t.Errorf("csv format =\n%q\nwant\n%q", buf.String(), want)
+	}
+}

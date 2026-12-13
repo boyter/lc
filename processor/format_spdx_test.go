@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -833,5 +834,57 @@ func TestSPDXFileNamesRelativeToRoot(t *testing.T) {
 	want := "./" + filepath.ToSlash(strings.TrimLeft(outsidePath, `/\`))
 	if name != want {
 		t.Errorf("FileName of a file outside the root = %q, want %q", name, want)
+	}
+}
+
+// TestSPDXWithExceptionInBothFormats checks the TO-FIX case end to end
+// in both SPDX formats: a file stating "Apache-2.0 WITH LLVM-exception"
+// concludes that expression, exception and all, in the tag-value
+// LicenseConcluded field and in the JSON licenseConcluded, while
+// LicenseInfoInFile keeps the plain licence id, as plan 4.2 decided.
+func TestSPDXWithExceptionInBothFormats(t *testing.T) {
+	r := spdxLineResult("a.c", "// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception\n")
+	r.SHA1 = strings.Repeat("a", 40)
+
+	formatter, err := NewFormatter("spdx", spdxGoldenOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tag bytes.Buffer
+	if err := formatter.Format(&tag, NewReport([]FileResult{r})); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(tag.String(), "LicenseConcluded: Apache-2.0 WITH LLVM-exception\n") {
+		t.Errorf("tag-value output lacks the concluded expression:\n%s", tag.String())
+	}
+	if !strings.Contains(tag.String(), "LicenseInfoInFile: Apache-2.0\n") {
+		t.Errorf("tag-value output lacks the licence id:\n%s", tag.String())
+	}
+
+	formatter, err = NewFormatter("spdx-json", spdxGoldenOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var js bytes.Buffer
+	if err := formatter.Format(&js, NewReport([]FileResult{r})); err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Files []struct {
+			LicenseConcluded   string   `json:"licenseConcluded"`
+			LicenseInfoInFiles []string `json:"licenseInfoInFiles"`
+		} `json:"files"`
+	}
+	if err := json.Unmarshal(js.Bytes(), &doc); err != nil {
+		t.Fatalf("output is not valid JSON: %v", err)
+	}
+	if len(doc.Files) != 1 {
+		t.Fatalf("got %d files, want 1", len(doc.Files))
+	}
+	if doc.Files[0].LicenseConcluded != "Apache-2.0 WITH LLVM-exception" {
+		t.Errorf("licenseConcluded = %q, want the expression with its exception", doc.Files[0].LicenseConcluded)
+	}
+	if !slices.Equal(doc.Files[0].LicenseInfoInFiles, []string{"Apache-2.0"}) {
+		t.Errorf("licenseInfoInFiles = %v, want [Apache-2.0]", doc.Files[0].LicenseInfoInFiles)
 	}
 }

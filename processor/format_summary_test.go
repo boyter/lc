@@ -69,7 +69,9 @@ func TestSummaryFormatWriteError(t *testing.T) {
 // TestSummaryFormatExpressions checks the exact summary for SPDX
 // expressions: known ids counted as before, and each unknown licence
 // id counted once per file as "FooBar-9 (unknown)". A file stating only
-// an unknown id counts there, not as "no licence found".
+// an unknown id counts there, not as "no licence found". A file whose
+// expression carries an exception counts the whole expression text,
+// "GPL-2.0 WITH FooException-1.0", and not its licence id alone.
 func TestSummaryFormatExpressions(t *testing.T) {
 	f, err := NewFormatter("summary", FormatOptions{})
 	if err != nil {
@@ -79,14 +81,43 @@ func TestSummaryFormatExpressions(t *testing.T) {
 	if err := f.Format(&buf, NewReport(spdxExpressionResults())); err != nil {
 		t.Fatal(err)
 	}
-	want := "Licence             Files\n" +
-		"MIT                 4\n" +
-		"Apache-2.0          2\n" +
-		"FooBar-9 (unknown)  2\n" +
-		"GPL-2.0             2\n" +
-		"Unlicense           1\n" +
+	want := "Licence                        Files\n" +
+		"MIT                            4\n" +
+		"Apache-2.0                     2\n" +
+		"FooBar-9 (unknown)             2\n" +
+		"GPL-2.0                        1\n" +
+		"GPL-2.0 WITH FooException-1.0  1\n" +
+		"Unlicense                      1\n" +
 		"\n" +
 		"8 files checked, 1 file with no licence found, 1 cut short\n"
+	if buf.String() != want {
+		t.Errorf("summary format =\n%q\nwant\n%q", buf.String(), want)
+	}
+}
+
+// TestSummaryFormatWithException checks the TO-FIX case of the summary:
+// a file stating "Apache-2.0 WITH LLVM-exception" is counted by the
+// whole expression, so the exception shows, and not by the bare
+// Apache-2.0. A second file states plain Apache-2.0 and counts as it
+// always did.
+func TestSummaryFormatWithException(t *testing.T) {
+	f, err := NewFormatter("summary", FormatOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	results := []FileResult{
+		spdxLineResult("a.c", "// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception\n"),
+		spdxLineResult("b.c", "// SPDX-License-Identifier: Apache-2.0\n"),
+	}
+	if err := f.Format(&buf, NewReport(results)); err != nil {
+		t.Fatal(err)
+	}
+	want := "Licence                         Files\n" +
+		"Apache-2.0                      1\n" +
+		"Apache-2.0 WITH LLVM-exception  1\n" +
+		"\n" +
+		"2 files checked, 0 files with no licence found\n"
 	if buf.String() != want {
 		t.Errorf("summary format =\n%q\nwant\n%q", buf.String(), want)
 	}

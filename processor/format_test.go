@@ -182,6 +182,16 @@ func spdxExpressionResults() []FileResult {
 	}
 }
 
+// spdxLineResult builds the FileResult a scan gives a file whose only
+// licence is the SPDX line in content, the way Detector.Detect does for
+// a file that is not a licence file: the parsed expressions, and one
+// SPDX match per known id across them, once each.
+func spdxLineResult(path, content string) FileResult {
+	exprs := (&SpdxDetector{}).SpdxDetect(content)
+	matches, _ := spdxMatches(exprs)
+	return FileResult{Path: path, Detection: Detection{Matches: matches, Expressions: exprs}}
+}
+
 // TestStates checks what counts as a file stating a licence: a match by
 // any method, or any expression holding a licence id, known or not. An
 // expression with no ids at all does not.
