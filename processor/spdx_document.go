@@ -48,12 +48,16 @@ const (
 // tag-value and the JSON writer render it, so the two formats cannot
 // disagree. The JSON tags follow the SPDX 2.3 JSON schema.
 type spdxDocument struct {
-	SPDXVersion string           `json:"spdxVersion"`
-	DataLicense string           `json:"dataLicense"`
-	SPDXID      string           `json:"SPDXID"`
-	Name        string           `json:"name"`
-	Namespace   string           `json:"documentNamespace"`
-	Creation    spdxCreationInfo `json:"creationInfo"`
+	SPDXVersion string `json:"spdxVersion"`
+	DataLicense string `json:"dataLicense"`
+	SPDXID      string `json:"SPDXID"`
+	Name        string `json:"name"`
+	Namespace   string `json:"documentNamespace"`
+	// LicenseListVersion is the version of the SPDX licence list the
+	// ids in this document come from, as the SPDX 2.3 document format
+	// asks for.
+	LicenseListVersion string           `json:"licenseListVersion"`
+	Creation           spdxCreationInfo `json:"creationInfo"`
 	// Comment is free text about the document, wrapped in <text>...</text>
 	// by the tag-value writer.
 	Comment  string        `json:"comment,omitempty"`
@@ -220,6 +224,9 @@ func newSpdxDocument(report Report, options FormatOptions) *spdxDocument {
 		SPDXID:      spdxDocumentID,
 		Name:        spdxEscapeName(documentName),
 		Namespace:   namespace,
+		// The licence list the ids in the document are named after,
+		// the release the embedded data was built from.
+		LicenseListVersion: SpdxDataVersion(),
 		Creation: spdxCreationInfo{
 			Created:  created.UTC().Format(time.RFC3339),
 			Creators: []string{spdxCreator()},

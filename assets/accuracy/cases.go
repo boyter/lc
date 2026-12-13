@@ -53,15 +53,42 @@ type spdxSource struct {
 	// cleans to the same words. Ids SPDX retired are in it too: the text
 	// is what the two have in common.
 	Same map[string][]string
+	// Retired holds the ids SPDX has deprecated, from each licence's
+	// isDeprecatedLicenseId.
+	Retired map[string]bool
+}
+
+// retiredOnlyID returns the id, and whether it exists, of the current
+// licence a retired id still spelled with the old "+" of "or later"
+// stands for: GPL-3.0+ stands for GPL-3.0-only, which the data must hold
+// and which must itself be current. No licence is named here: which ids
+// the release carries comes from the data.
+func (s spdxSource) retiredOnlyID(id string) (string, bool) {
+	if !s.Retired[id] || !strings.HasSuffix(id, "+") {
+		return "", false
+	}
+	cur := strings.TrimSuffix(id, "+") + "-only"
+	if s.Texts[cur] == "" || s.Retired[cur] {
+		return "", false
+	}
+	return cur, true
 }
 
 // expected returns the id a text of id is counted against, the one lc
 // should answer for it. A bare GNU text says neither "only" nor "or
 // later", so the text group carries both an -only and an -or-later id and
-// the answer is the -only one, which claims fewer rights. Any other
-// group of identical texts, a twin that is not such a pair, is labelled
-// with the base id, the shortest: the same rule the matcher answers by.
-// An id alone in its group keeps its own name.
+// the answer is the -only one of the base name, which claims fewer
+// rights. A group can hold the pair of more than one name of one licence
+// — the short notices of the variants differ by a phrase the ids carry
+// and the text does not — and then the base is the shortest name and its
+// -only id the answer, as the matcher answers by. Any other group of
+// identical texts, a twin that is not such a pair, is labelled with the
+// base id, the shortest: the same rule. An id alone in its group keeps
+// its own name, unless SPDX retired it, it still carries the old "+" of
+// "or later" and the data holds a current -only id of the same licence:
+// then that id is the answer, the retired spelling standing for the
+// licence it named. GPL-3.0+ and LGPL-3.0+ are the two the 3.29.0 data
+// spells this way, their own older wording matching no current id.
 func (s spdxSource) expected(id string) string {
 	var only, base string
 	for _, twin := range s.Same[id] {
@@ -72,8 +99,16 @@ func (s spdxSource) expected(id string) string {
 			base = twin
 		}
 	}
+	for _, twin := range s.Same[id] {
+		if twin == base+"-only" {
+			return twin
+		}
+	}
 	if only != "" {
 		return only
+	}
+	if cur, ok := s.retiredOnlyID(id); ok {
+		return cur
 	}
 	return base
 }
@@ -86,6 +121,7 @@ func readLicenceTexts(dir string) (spdxSource, error) {
 		return spdxSource{}, fmt.Errorf("reading %s: %w", dir, err)
 	}
 	texts := make(map[string]string)
+	retired := make(map[string]bool)
 	for _, e := range entries {
 		name := e.Name()
 		if e.IsDir() || !strings.HasSuffix(name, ".json") {
@@ -98,6 +134,7 @@ func readLicenceTexts(dir string) (spdxSource, error) {
 		var data struct {
 			LicenseID   string `json:"licenseId"`
 			LicenseText string `json:"licenseText"`
+			Retired     bool   `json:"isDeprecatedLicenseId"`
 		}
 		if err := json.Unmarshal(raw, &data); err != nil {
 			return spdxSource{}, fmt.Errorf("parsing %s: %w", name, err)
@@ -106,11 +143,12 @@ func readLicenceTexts(dir string) (spdxSource, error) {
 			return spdxSource{}, fmt.Errorf("%s: no licenseId or licenseText", name)
 		}
 		texts[data.LicenseID] = data.LicenseText
+		retired[data.LicenseID] = data.Retired
 	}
 	if len(texts) == 0 {
 		return spdxSource{}, fmt.Errorf("no licences found in %s", dir)
 	}
-	return spdxSource{Texts: texts, Same: sameTextIDs(texts)}, nil
+	return spdxSource{Texts: texts, Same: sameTextIDs(texts), Retired: retired}, nil
 }
 
 // sameTextIDs groups the ids by the cleaned words of their text, each

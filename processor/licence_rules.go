@@ -69,6 +69,33 @@ func dropMITOrJSON(content []byte, matches []License) []License {
 	return filtered
 }
 
+// mit0ConditionsLeadIn is the lead-in MIT gives its conditions
+// paragraph, and a phrase MIT-0's text never holds.
+const mit0ConditionsLeadIn = "subject to the following conditions"
+
+// dropMIT0WithConditions applies the shape of the 0BSD rule to MIT-0:
+// MIT-0 is MIT with its conditions paragraph taken out, so a file that
+// states the lead-in of a conditions paragraph holds conditions MIT-0
+// does not have, and its MIT-0 matches are dropped. A copy of MIT-0
+// alone never holds the phrase, so the rule cannot touch one; a file
+// that holds it and matches MIT-0 is a hybrid or a MIT copy missing its
+// paragraph, and a miss is better than a wrong answer. Like the 0BSD
+// rule this looks only at the exact words and cannot be wrong about
+// what it checks.
+func dropMIT0WithConditions(content []byte, matches []License) []License {
+	if !strings.Contains(LcCleanText(string(content)), mit0ConditionsLeadIn) {
+		return matches
+	}
+	filtered := make([]License, 0, len(matches))
+	for _, mat := range matches {
+		if ContainsString(mat.LicenseIds, []string{"MIT-0"}) {
+			continue
+		}
+		filtered = append(filtered, mat)
+	}
+	return filtered
+}
+
 // drop0BSDButKeepISC applies the 0BSD/ISC rule. 0BSD is ISC without its
 // condition, "provided that the above copyright notice and this permission
 // notice appear in all copies". When the cleaned text says "provided that

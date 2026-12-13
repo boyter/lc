@@ -41,14 +41,11 @@ func vcsRevision(info *debug.BuildInfo) string {
 	return "unknown"
 }
 
-// SpdxDataVersion returns the version of the SPDX licence data embedded in
-// the binary.
-//
-// TODO(4.1): plan 4.1 adds the SPDX data version to the embedded data;
-// read it there and return it then. Until the data carries a version this
-// stays unknown.
+// SpdxDataVersion returns the version of the SPDX license-list-data
+// release the licence data embedded in the binary was built from. The
+// builder writes it out with the data itself, in spdx_ids.go.
 func SpdxDataVersion() string {
-	return "unknown"
+	return spdxLicenceDataVersion
 }
 
 // VersionString is what the command line shows for --version: the version,

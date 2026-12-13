@@ -59,6 +59,14 @@ release of the rewrite that began in 2023.
 - Files are scanned in parallel (plan 3.2) and the licence data is embedded
   with `go:embed` and loaded lazily, so scanning starts quickly and uses
   little memory until detection runs (plan 3.1).
+- The licence data is SPDX licence list data 3.29.0 (2026-09-16), 740
+  licences and 86 exceptions, where 1.3.1 carried a hand-copied list of an
+  unrecorded version. `scripts/fetch_spdx.sh VERSION` downloads, checks and
+  copies in a release, and `lc --version` names the one this build carries
+  (plan 4.1).
+- The SPDX documents `lc -f spdx` and `-f spdx-json` write name the licence
+  list their ids come from, in `LicenseListVersion` / `licenseListVersion`
+  (plan 4.1).
 - Read errors are reported per file instead of ignored, and only the first
   `--max-size` bytes of each file are checked (plan 1.4).
 - Fixed long-standing false positives: MIT was often reported as JSON
@@ -73,6 +81,22 @@ release of the rewrite that began in 2023.
   for one `COPYING`. Now the text answers the `-only` id, which claims
   fewer rights, unless the file itself grants a later version outside the
   licence text (plan 2.5).
+- Ids SPDX has retired are answered by their current id: `GPL-2.0` text
+  answers `GPL-2.0-only`, where 2.0.0-rc.1 led with the retired bare id.
+  A file whose SPDX line says `GPL-2.0` is still reported as it said it
+  (plan 4.1).
+- A licence whose 3.29.0 text is mostly one optional block — the LGPL v3
+  text carries the whole GPL v3 inside it — is baked with and without
+  that block, so the `COPYING.LESSER` files holding only the LGPL part
+  still answer `LGPL-3.0-only`. A file stating the lead-in of a
+  conditions paragraph no longer answers `MIT-0`, the licence with no
+  conditions (plan 4.1).
+- A file holding a GNU GPL v2 text without its appendix no longer answers
+  `AGPL-1.0-only`: a candidate whose text is a near copy of a rival's
+  answers only when the file holds the candidate's distinguishing words,
+  the runs of its text the rival's lacks; when it does not, the rival
+  answers if the file holds one of its own, and nothing answers if it
+  holds neither (plan 4.1).
 - A licence reported under two identical-text ids reports one: the base,
   the shortest. `MPL-2.0` came with `MPL-2.0-no-copyleft-exception` and
   `OFL-1.1` with `OFL-1.1-RFN`. Another id is answered only when the file

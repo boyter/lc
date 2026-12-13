@@ -86,6 +86,11 @@ different text. That is what keeps the old MIT-as-JSON false positive
 away: JSON's text is mostly MIT's, but a real MIT file leaves nothing that
 only JSON explains.
 
+The licence data itself is SPDX licence list data: `assets/database` holds
+the release lc carries, `assets/database/spdx-version` records which, and
+`lc --version` prints it. Ids SPDX has retired are kept so their texts are
+still found, but they answer with the current id of the same licence.
+
 ## Inheritance
 
 A file that states no licence may inherit the licence of the nearest

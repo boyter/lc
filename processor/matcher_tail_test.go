@@ -38,10 +38,25 @@ func TestTailMissing(t *testing.T) {
 // it is: the missing tail does not count against it, so a shorter licence
 // whose text the kept part happens to hold does not take the answer. This
 // was a miss before the cut-off ending was forgiven in the score, not
-// only in the veto (BSD-2-Clause/cut, Beerware/cut, zlib-acknowledgement/cut
-// on the benchmark).
+// only in the veto (Beerware/cut on the benchmark).
+//
+// Two of the three licences this test once covered answer nothing on the
+// SPDX 3.29.0 data, and that is the decided near-copy rule, not a fault:
+//
+//   - BSD-2-Clause's text is a word-for-word prefix of BSD-2-Clause-Views'
+//     (the Views licence is BSD-2-Clause with one more sentence at the
+//     end). A copy of BSD-2-Clause cut before that sentence is the very
+//     bytes of BSD-2-Clause-Views cut at the same place, so no reader of
+//     the file can tell the two: the file cannot confirm the rest of
+//     either, and lc names neither.
+//   - Nunit's text is a subset of zlib-acknowledgement's words and their
+//     heads are the same words in the same order, so a cut of
+//     zlib-acknowledgement inside the shared head is read as Nunit as
+//     readily as a cut of itself, and the cut copy names neither.
+//
+// TestNearCopyCutsNameNeither pins the data facts underneath.
 func TestTruncatedLicenceAnswersItself(t *testing.T) {
-	for _, id := range []string{"BSD-2-Clause", "Beerware", "zlib-acknowledgement"} {
+	for _, id := range []string{"Beerware"} {
 		lic := readSpdxLicence(t, id)
 		cut := lic.LicenseText[:len(lic.LicenseText)*3/4]
 		d := NewDetector()
@@ -52,6 +67,54 @@ func TestTruncatedLicenceAnswersItself(t *testing.T) {
 		}
 		if !slices.Contains(got.Matches[0].LicenseIDs, id) {
 			t.Errorf("%s cut to three quarters: want %s, got %v", id, id, got.Matches[0].LicenseIDs)
+		}
+	}
+}
+
+// TestNearCopyCutsNameNeither checks the two cuts the 3.29.0 data makes
+// indistinguishable name nothing, and the data facts the reason stands
+// on: BSD-2-Clause's words are a prefix of BSD-2-Clause-Views', and
+// Nunit's words all sit in zlib-acknowledgement's.
+func TestNearCopyCutsNameNeither(t *testing.T) {
+	// The words as the matcher sees them, placeholders out.
+	matcherWords := func(text string) []string {
+		w, _ := sharedMatcher().fileWords([]byte(text))
+		return w
+	}
+	bsd2 := readSpdxLicence(t, "BSD-2-Clause")
+	views := readSpdxLicence(t, "BSD-2-Clause-Views")
+	b2 := matcherWords(bsd2.LicenseText)
+	vw := matcherWords(views.LicenseText)
+	if len(b2) == 0 || len(vw) <= len(b2) {
+		t.Fatalf("the data no longer holds BSD-2-Clause shorter than BSD-2-Clause-Views")
+	}
+	if !slices.Equal(b2, vw[:len(b2)]) {
+		t.Errorf("BSD-2-Clause is no longer a prefix of BSD-2-Clause-Views; the cut below may be tellable apart again")
+	}
+
+	zla := readSpdxLicence(t, "zlib-acknowledgement")
+	nunit := readSpdxLicence(t, "Nunit")
+	za := matcherWords(zla.LicenseText)
+	nu := matcherWords(nunit.LicenseText)
+	counts := map[string]int{}
+	for _, w := range za {
+		counts[w]++
+	}
+	for _, w := range nu {
+		if counts[w] > 0 {
+			counts[w]--
+		} else {
+			t.Fatalf("Nunit is no longer a subset of zlib-acknowledgement's words")
+		}
+	}
+
+	for _, id := range []string{"BSD-2-Clause", "zlib-acknowledgement"} {
+		lic := readSpdxLicence(t, id)
+		cut := lic.LicenseText[:len(lic.LicenseText)*3/4]
+		d := NewDetector()
+		got := d.Detect("LICENSE", []byte(cut))
+		if len(got.Matches) != 0 {
+			t.Errorf("%s cut to three quarters names neither licence now, got %v", id, got.Matches)
 		}
 	}
 }

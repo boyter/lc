@@ -2,61 +2,61 @@
   "sets": {
     "changed": {
       "counts": {
-        "cases": 2538,
-        "right": 2487,
-        "extra": 0,
-        "wrong": 28,
-        "missed": 23,
-        "top": 2487
+        "cases": 4440,
+        "right": 4340,
+        "extra": 2,
+        "wrong": 16,
+        "missed": 82,
+        "top": 4342
       },
       "subs": {
         "block": {
-          "cases": 423,
-          "right": 423,
+          "cases": 740,
+          "right": 739,
           "extra": 0,
-          "wrong": 0,
+          "wrong": 1,
           "missed": 0,
-          "top": 423
+          "top": 739
         },
         "copyright": {
-          "cases": 423,
-          "right": 423,
+          "cases": 740,
+          "right": 738,
           "extra": 0,
-          "wrong": 0,
-          "missed": 0,
-          "top": 423
+          "wrong": 1,
+          "missed": 1,
+          "top": 738
         },
         "cut": {
-          "cases": 423,
-          "right": 376,
+          "cases": 740,
+          "right": 655,
           "extra": 0,
-          "wrong": 28,
-          "missed": 19,
-          "top": 376
+          "wrong": 11,
+          "missed": 74,
+          "top": 655
         },
         "rewrap": {
-          "cases": 423,
-          "right": 420,
-          "extra": 0,
-          "wrong": 0,
+          "cases": 740,
+          "right": 734,
+          "extra": 2,
+          "wrong": 1,
           "missed": 3,
-          "top": 420
+          "top": 736
         },
         "slashes": {
-          "cases": 423,
-          "right": 423,
+          "cases": 740,
+          "right": 739,
           "extra": 0,
-          "wrong": 0,
+          "wrong": 1,
           "missed": 0,
-          "top": 423
+          "top": 739
         },
         "surrounded": {
-          "cases": 423,
-          "right": 422,
+          "cases": 740,
+          "right": 735,
           "extra": 0,
-          "wrong": 0,
-          "missed": 1,
-          "top": 422
+          "wrong": 1,
+          "missed": 4,
+          "top": 735
         }
       }
     },
@@ -72,12 +72,12 @@
     },
     "spdx": {
       "counts": {
-        "cases": 423,
-        "right": 423,
+        "cases": 740,
+        "right": 739,
         "extra": 0,
-        "wrong": 0,
+        "wrong": 1,
         "missed": 0,
-        "top": 423
+        "top": 739
       }
     }
   }

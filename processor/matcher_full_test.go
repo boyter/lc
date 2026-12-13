@@ -21,6 +21,29 @@ var rivalExcluded = map[string]string{
 	"Python-2.0":                       "PSF-2.0 rival within the margin",
 	"NPL-1.1":                          "MPL-1.1 rival within the margin",
 	"BSD-3-Clause-No-Nuclear-Warranty": "BSD-3-Clause-No-Nuclear-License differs by one word outside any optional part",
+	// The SPDX 3.29.0 data added licences that hold another licence's
+	// text and then carry on: Caldera-no-preamble is Caldera without
+	// its preamble, ANTLR-PD-fallback holds ANTLR-PD and then more, and
+	// BSD-2-Clause-Views holds BSD-2-Clause and then the view clause.
+	// The text of such a file fits both licences over the same words and
+	// the two differ by more than a template marks optional, so the
+	// matcher reports nothing rather than choose (plan 4.1).
+	"Caldera":            "Caldera-no-preamble holds this text and carries on; the two are within the rival margin",
+	"ANTLR-PD-fallback":  "ANTLR-PD holds this text over the first part of it; the two are within the rival margin",
+	"BSD-2-Clause-Views": "BSD-2-Clause holds this text over the first part of it; the two are within the rival margin",
+	// The other half of that pair: the two No Nuclear licences differ by
+	// their copyright line and by one word, outside any optional part.
+	// Under the older data each was the other's rival and only the
+	// Warranty side went unanswered; in 3.29.0 both do.
+	"BSD-3-Clause-No-Nuclear-License": "BSD-3-Clause-No-Nuclear-Warranty differs by two words outside any optional part",
+	// LGPL-3.0 is GPL-3.0 with the library permission added, and in the
+	// 3.29.0 data the GPL-3.0 text is inside it down to the last word:
+	// over the same words the two are 0.002 apart, inside the rival
+	// margin, and they differ by more than a template marks optional. The
+	// alternative is a wrong answer: without this the GPL-3.0 record wins
+	// an LGPL-3.0 file (TestLicenseGuessGpl3Only), so the LGPL family is
+	// left unanswered.
+	"LGPL-3.0": "GPL-3.0 holds this text over nearly all of it; the two are within the rival margin",
 }
 
 // TestEveryDatabaseTextIsFound checks the matcher knows its own data:

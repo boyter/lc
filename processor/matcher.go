@@ -52,6 +52,25 @@ const (
 	// larger licence is a false fit on the words the two share, not
 	// a rival; spans of comparable size still rule each other out.
 	rivalCover = 0.9
+	// nearCopyFloor: the share of the winner's words that must sit in a
+	// rival's text, and the winner's text no longer than the rival's,
+	// for the winner to be a near copy of the rival: a shorter licence
+	// of nearly the same words, like a prefix or a subset of it.
+	nearCopyFloor = 0.9
+	// distinctRunWords: the least number of unshared words a run may
+	// hold to be one of a text's distinguishing words: a shorter run is
+	// a changed word or chance, not a phrase the text has that the
+	// rival lacks.
+	distinctRunWords = 4
+	// distinctGap: the most explained words one distinguishing word may
+	// lie from the next for both to belong to the same run. A clause a
+	// rival lacks, like a network-use term, is not one unbroken phrase
+	// of unshared words: it is its own words among words the two texts
+	// share, and the run is the clause, not the leftovers.
+	distinctGap = 40
+	// tailFloor: the least share of a text's words missing from its
+	// span for the text's ending to count as left off the file.
+	tailFloor = 0.01
 	// minLeft: words under which the repeat on the rest stops.
 	minLeft = 50
 	// runLimit and missLimit: the longest run of consecutive unexplained
@@ -80,8 +99,13 @@ const (
 	// fill: a span below this share of the file is small beside it.
 	fill = 0.5
 	// strongMul and weakMul scale the acceptance share for strong and
-	// weak evidence.
-	strongMul = 1.5
+	// weak evidence. strongMul was 1.5 until the data refresh to SPDX
+	// 3.29.0: measured on the v1 cross-check corpus, the dataset and
+	// the benchmark sets, 1.5 let a whole file of another licence in
+	// (a 37% share, a design licence the OFL text is only shaped
+	// like), while no set keeps one answer the bonus gives between
+	// 1.0 and 1.5, so the bonus is gone.
+	strongMul = 1.0
 	weakMul   = 0.6
 	// tentativeMul: a round-zero span past the acceptance share may
 	// still be taken, but only up to this multiple, and only if another
@@ -570,26 +594,53 @@ type licenceVariant struct {
 // A record holding only one of the two, or ids on different base ids, has
 // no variant and reports its answer as it is.
 func variantOf(answer []string) licenceVariant {
-	var only, later string
+	// The ids of every base: which -only and -or-later id, if any, sits
+	// on each. A record may hold several bases when SPDX gives one text
+	// under more than one name ("x-a-only" and "x-b-only" and "x-only"
+	// are all one text in the release), so the pair is not simply the
+	// first of each suffix in the list.
+	type pair struct{ only, later string }
+	pairs := map[string]*pair{}
+	var bases []string
 	for _, id := range answer {
+		base, suffix := "", ""
 		switch {
 		case strings.HasSuffix(id, onlyIDSuffix):
-			if only == "" {
-				only = id
-			}
+			base, suffix = strings.TrimSuffix(id, onlyIDSuffix), "only"
 		case strings.HasSuffix(id, orLaterIDSuffix):
-			if later == "" {
-				later = id
-			}
+			base, suffix = strings.TrimSuffix(id, orLaterIDSuffix), "later"
+		default:
+			continue
+		}
+		if _, ok := pairs[base]; !ok {
+			bases = append(bases, base)
+		}
+		p := pairs[base]
+		if p == nil {
+			p = &pair{}
+			pairs[base] = p
+		}
+		if suffix == "only" {
+			p.only = id
+		} else {
+			p.later = id
 		}
 	}
-	if only == "" || later == "" {
-		return licenceVariant{}
+	// The base the record answers as: the shortest, as twinOf takes it.
+	// The pair on it is the two forms of the licence the record is.
+	sort.Slice(bases, func(i, j int) bool {
+		if len(bases[i]) != len(bases[j]) {
+			return len(bases[i]) < len(bases[j])
+		}
+		return bases[i] < bases[j]
+	})
+	for _, base := range bases {
+		p := pairs[base]
+		if p.only != "" && p.later != "" {
+			return licenceVariant{only: p.only, later: p.later}
+		}
 	}
-	if strings.TrimSuffix(only, onlyIDSuffix) != strings.TrimSuffix(later, orLaterIDSuffix) {
-		return licenceVariant{}
-	}
-	return licenceVariant{only: only, later: later}
+	return licenceVariant{}
 }
 
 // idOf returns the id to answer with for a variant record and a file: the
@@ -609,6 +660,33 @@ func (v licenceVariant) idOf(grantsLater bool) string {
 
 // onlySet reports whether this is a pair of ids at all.
 func (v licenceVariant) onlySet() bool { return v.only != "" && v.later != "" }
+
+// headerID returns the id to answer with for a header of one id of a
+// variant record. The record holds one text under the pair's names and
+// the header's: SPDX gives the same licence text under several ids whose
+// short notices differ only inside slots a file may fill with either
+// spelling, so the header cannot say which of the record's ids a file
+// means beyond saying only or or-later, and the pair's id of that
+// character is the answer. A header whose id is not of the pair — a
+// record with no pair, or an id without the character — answers as it
+// is. No licence is named here: which ids a pair holds comes from the
+// data.
+func (v licenceVariant) headerID(id string) string {
+	if !v.onlySet() {
+		return id
+	}
+	switch id {
+	case v.only, v.later:
+		return id
+	}
+	if strings.HasSuffix(id, orLaterIDSuffix) {
+		return v.later
+	}
+	if strings.HasSuffix(id, onlyIDSuffix) {
+		return v.only
+	}
+	return id
+}
 
 // licenceTwins is the choice a record answers several ids for when its
 // texts and templates are one text under more than one name and the names
@@ -931,6 +1009,7 @@ func (m *licenceMatcher) guessWithPolicy(content []byte, pol noticePolicy) []Lic
 			return nil
 		}
 		res = dropMITOrJSON(content, res)
+		res = dropMIT0WithConditions(content, res)
 		return m.drop0BSDButKeepISC(content, res)
 	}
 	if len(texts) == 0 {
@@ -938,6 +1017,7 @@ func (m *licenceMatcher) guessWithPolicy(content []byte, pol noticePolicy) []Lic
 			return nil
 		}
 		res = dropMITOrJSON(content, res)
+		res = dropMIT0WithConditions(content, res)
 		return m.drop0BSDButKeepISC(content, res)
 	}
 	// A notice of a licence the texts already confirmed is that licence
@@ -968,6 +1048,7 @@ func (m *licenceMatcher) guessWithPolicy(content []byte, pol noticePolicy) []Lic
 		merged = append(texts, res...)
 	}
 	merged = dropMITOrJSON(content, merged)
+	merged = dropMIT0WithConditions(content, merged)
 	return m.drop0BSDButKeepISC(content, merged)
 }
 
@@ -1216,22 +1297,47 @@ func (m *licenceMatcher) guessTextsRest(content []byte) ([]License, int) {
 		// winner's text, not a second reading of it.
 		ambiguous := false
 		for _, c := range list[1:] {
+			// The mirror of cannotTellApart, asked of the texts and
+			// not of the spans: a winner whose text is a near copy
+			// of a rival's may only answer when the file holds the
+			// winner's distinguishing words. When it does not, the
+			// rival answers if the file holds one of the rival's
+			// own, and nothing answers if it holds none. The spans
+			// are not read: a file holding the shared text twice
+			// gives the two readings spans that do not meet, and
+			// the two texts are still the two readings of it.
+			if v := m.nearCopyRival(top, c, rest, words); v != nearCopySilent {
+				if v == nearCopyDrop {
+					ambiguous = true
+					break
+				}
+				top = c
+				continue
+			}
 			lo, hi := max(c.start, top.start), min(c.end, top.end)
 			if hi > lo {
 				smaller := min(c.end-c.start, top.end-top.start)
+				if float64(hi-lo) < 0.5*float64(smaller) ||
+					float64(c.end-c.start) < rivalCover*float64(top.end-top.start) {
+					continue
+				}
+				if m.twinAt(top.rec, top.ti, top.hi, c.rec, c.ti, c.hi) {
+					// Records of nearly the same text are one
+					// licence under two ids: the best is as good
+					// as any and there is nothing to rule out.
+					continue
+				}
+				// A winner that is a near copy of a rival the file
+				// cannot confirm the rest of names neither.
+				if m.cannotTellApart(top, c, rest, words) {
+					ambiguous = true
+					break
+				}
 				// A winner that explains every word of the licence and of the span
 				// (share nil) cannot be ruled out: a rival cannot explain it
 				// better, and a rival too close to tell apart is a tie lc does
 				// not need to break when one reading is perfect.
-				if top.share > 0 &&
-					float64(hi-lo) >= 0.5*float64(smaller) && c.share-top.share < rivalMargin &&
-					float64(c.end-c.start) >= rivalCover*float64(top.end-top.start) {
-					if m.twinAt(top.rec, top.ti, top.hi, c.rec, c.ti, c.hi) {
-						// Records of nearly the same text are one
-						// licence under two ids: the best is as good
-						// as any and there is nothing to rule out.
-						continue
-					}
+				if c.share-top.share < rivalMargin && !(top.share <= 0 && c.share > 0) {
 					ambiguous = true
 					break
 				}
@@ -1243,7 +1349,7 @@ func (m *licenceMatcher) guessTextsRest(content []byte) ([]License, int) {
 			// settles the pair, its answer stands; when nothing
 			// settles it, nothing is reported for this span.
 			only := m.emit([]match{top}, false, noticePolicy{})
-			netted := m.drop0BSDButKeepISC(content, dropMITOrJSON(content, only))
+			netted := m.drop0BSDButKeepISC(content, dropMIT0WithConditions(content, dropMITOrJSON(content, only)))
 			if len(netted) > 0 && !sameLicences(netted, only) {
 				return netted, len(rest)
 			}
@@ -1316,7 +1422,284 @@ func (m *licenceMatcher) guessTextsRest(content []byte) ([]License, int) {
 
 	out := m.emit(accs, bigLeft, noticePolicy{})
 	out = dropMITOrJSON(content, out)
+	out = dropMIT0WithConditions(content, out)
 	return m.drop0BSDButKeepISC(content, out), len(rest)
+}
+
+// cannotTellApart reports whether the file cannot tell the winning
+// licence from a rival of it. The winner's text is a near copy of the
+// rival's — at least nearCopyFloor of its words sit in the rival's text
+// and it is no longer than the rival's, so it is a prefix or a subset of
+// the rival — and the file ends before the rival's extra part can be
+// confirmed, in one of two ways:
+//
+//   - the winner itself is cut off: its span ends at the end of the
+//     file, enough of its words are missing for the ending to count as
+//     left off and not as a few words changed on the way, and its own
+//     last words are nowhere in the file, words of the whole file, not
+//     only of what is left, since another licence's span may cover
+//     them. The rival's alignment must
+//     start no later than the winner's, so the head of the file fits
+//     the rival too, and it must explain the file about as well as the
+//     winner does, so nothing in the file rules the rival out; or
+//   - the file runs on past the winner's span and the rival's span
+//     covers the rest to the end of the file, yet words of the rival
+//     are missing from it, so the file may be the head of the rival cut
+//     off before its ending. The rival must explain the file about as
+//     well as the winner does here too.
+//
+// Both readings fit the file, so it names neither. Nothing here names a
+// licence: near copy and cut-off ending are measured on the two texts
+// and the file's own words.
+func (m *licenceMatcher) cannotTellApart(top, c match, rest, words []string) bool {
+	if top.ti < 0 || c.ti < 0 {
+		return false
+	}
+	a := m.recs[top.rec].texts[top.ti].words
+	b := m.recs[c.rec].texts[c.ti].words
+	if len(a) > len(b) {
+		return false
+	}
+	counts := make(map[string]int, len(b))
+	for _, w := range b {
+		counts[w]++
+	}
+	shared := 0
+	for _, w := range a {
+		if counts[w] > 0 {
+			counts[w]--
+			shared++
+		}
+	}
+	if float64(shared)/float64(len(a)) < nearCopyFloor {
+		return false
+	}
+	// The rival explains the file about as well as the winner does, so
+	// nothing in the file rules it out.
+	if c.unexplained > top.unexplained+rivalMargin {
+		return false
+	}
+	restLen := len(rest)
+	// The winner is cut off at the end of the file, and the head of the
+	// file fits the rival too: its alignment starts no later than the
+	// winner's.
+	if top.end >= restLen && top.missing > tailFloor && c.start <= top.start &&
+		!holdsRun(words, tailWords(a)) {
+		return true
+	}
+	// The file runs past the winner and the rival explains what is left
+	// to the end of the file, with the rival's own ending missing.
+	return top.end < restLen && c.end >= restLen && c.missing > tailFloor
+}
+
+// nearCopyVerdict says what a near-copy pair of candidate and rival
+// leaves the file able to answer.
+type nearCopyVerdict int
+
+const (
+	// nearCopySilent: the rule has nothing to say about this pair.
+	nearCopySilent nearCopyVerdict = iota
+	// nearCopyDrop: the candidate cannot answer and neither can the
+	// rival, so nothing is answered for the span.
+	nearCopyDrop
+	// nearCopyAnswer: the candidate cannot answer but the rival can.
+	nearCopyAnswer
+)
+
+// nearCopyRival applies the mirror of cannotTellApart: a candidate whose
+// text is a near copy of a rival's — at least nearCopyFloor of its words
+// sit in the rival's text — may only answer when the file holds the
+// candidate's distinguishing words: the runs of its text the rival's
+// text lacks, distinctRunWords or more unshared words in each. The runs
+// are looked for in the file where the candidate's span lies, and the
+// runs of the candidate's own cut-off tail — its words the span never
+// reached — are left out, because a file cut off at the end is still a
+// copy of what it holds. When the file does not hold the candidate's
+// distinguishing words, the rival answers when the file holds one of the
+// rival's, and nothing answers when it holds none. The spans are not
+// read for the rivalry itself: a file holding the shared text twice
+// gives the two readings spans that do not meet, and the two texts are
+// still the two readings of it. Nothing here names a licence: near copy,
+// distinguishing runs and the file's own words are all measured.
+func (m *licenceMatcher) nearCopyRival(top, c match, rest []string, words []string) nearCopyVerdict {
+	if top.ti < 0 || c.ti < 0 {
+		return nearCopySilent
+	}
+	a := m.recs[top.rec].texts[top.ti].words
+	b := m.recs[c.rec].texts[c.ti].words
+	if !nearCopyShare(a, b) {
+		return nearCopySilent
+	}
+	if distinctWordsAbsent(a, b, rest, top, words) {
+		if distinctWordsPresent(b, a, rest[c.start:c.end]) {
+			return nearCopyAnswer
+		}
+		return nearCopyDrop
+	}
+	return nearCopySilent
+}
+
+// nearCopyShare reports whether at least nearCopyFloor of a's words sit
+// in the words of b, counted once each.
+func nearCopyShare(a, b []string) bool {
+	counts := make(map[string]int, len(b))
+	for _, w := range b {
+		counts[w]++
+	}
+	shared := 0
+	for _, w := range a {
+		if counts[w] > 0 {
+			counts[w]--
+			shared++
+		}
+	}
+	return float64(shared)/float64(len(a)) >= nearCopyFloor
+}
+
+// distinctWordsAbsent reports whether the file fails to hold one of the
+// candidate's distinguishing runs: a run of a's words that b's text
+// lacks, the unshared words grouped while no more than distinctGap
+// shared words lie between two of them, so a clause the rival lacks is
+// one run and not its scattered leftovers. A run of distinctRunWords or
+// more unshared words is absent when more than half of them are not in
+// the file: a file cut off at the end loses the run's last words and a
+// changed file keeps them all, so a few words gone is not a run gone; a
+// file that is not this text at all loses most of the words that make
+// it so. Only the runs the span claims are asked for, and asked for in
+// the words the span lies on: a run past what the span covers is not
+// the span's claim. Of those, the runs of a's cut-off tail are not
+// asked for at all. The tail is cut off in two ways: a run whose words
+// the span never reached at all, and a run past the covered words of a
+// file that ends where the span ends, the way a truncated paste does.
+func distinctWordsAbsent(a, b, rest []string, top match, words []string) bool {
+	span := rest[top.start:top.end]
+	tail := len(a) - tailMissing(a, span) // a's last held word; past it, missing
+	covered := len(span)
+	endsHere := top.end >= len(rest)
+	for _, run := range distinctRuns(a, b) {
+		if len(run.words) < distinctRunWords {
+			continue
+		}
+		if run.last >= tail {
+			continue
+		}
+		check := span
+		if run.last >= covered {
+			if endsHere {
+				continue
+			}
+			check = words
+		}
+		if runMissing(check, run) {
+			return true
+		}
+	}
+	return false
+}
+
+// distinctWordsPresent reports whether the file holds one of a's
+// distinguishing runs: the rival answers when at least one phrase of
+// its own that the candidate's text lacks is in the file.
+func distinctWordsPresent(a, b, span []string) bool {
+	for _, run := range distinctRuns(a, b) {
+		if len(run.words) < distinctRunWords {
+			continue
+		}
+		if !runMissing(span, run) {
+			return true
+		}
+	}
+	return false
+}
+
+// distinctRun is one run of a text's unshared words: the words of a
+// that b's text lacks, in order, and the position of the last of them.
+type distinctRun struct {
+	words []string
+	last  int
+}
+
+// distinctRuns groups the words of a that b's text lacks into runs, the
+// words of b taken out of a one word at a time in order, so a run holds
+// the words a has that b does not, and no two of them lie more than
+// distinctGap shared words apart.
+func distinctRuns(a, b []string) []distinctRun {
+	counts := make(map[string]int, len(b))
+	for _, w := range b {
+		counts[w]++
+	}
+	var runs []distinctRun
+	var run distinctRun
+	open := false
+	for i, w := range a {
+		if counts[w] > 0 {
+			counts[w]--
+			continue
+		}
+		if open && i-run.last > distinctGap {
+			// A new run: the one before this word is done.
+			runs = append(runs, run)
+			run = distinctRun{}
+		}
+		run.words = append(run.words, w)
+		run.last = i
+		open = true
+	}
+	if open {
+		runs = append(runs, run)
+	}
+	return runs
+}
+
+// runMissing reports whether the file fails to hold the run: more than
+// half of its words, counting each occurrence of a word once, are not
+// in the file.
+func runMissing(file []string, run distinctRun) bool {
+	counts := make(map[string]int, len(file))
+	for _, w := range file {
+		counts[w]++
+	}
+	miss := 0
+	for _, w := range run.words {
+		if counts[w] > 0 {
+			counts[w]--
+			continue
+		}
+		miss++
+	}
+	return 2*miss > len(run.words)
+}
+
+// tailWords returns the last few words of a text: enough to be a phrase
+// unlikely to sit anywhere else by chance, few enough that one changed
+// word does not break the check.
+func tailWords(words []string) []string {
+	k := min(8, len(words))
+	if k < 1 {
+		return nil
+	}
+	return words[len(words)-k:]
+}
+
+// holdsRun reports whether run, one word after another, appears in
+// words anywhere.
+func holdsRun(words, run []string) bool {
+	if len(run) == 0 || len(run) > len(words) {
+		return false
+	}
+	for i := 0; i+len(run) <= len(words); i++ {
+		hit := true
+		for j, w := range run {
+			if words[i+j] != w {
+				hit = false
+				break
+			}
+		}
+		if hit {
+			return true
+		}
+	}
+	return false
 }
 
 // shortlist builds the records worth aligning against: the vector

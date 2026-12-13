@@ -66,6 +66,7 @@ func writeSpdxTagValue(w io.Writer, doc *spdxDocument) error {
 	field("SPDXID", doc.SPDXID)
 	field("DocumentName", doc.Name)
 	field("DocumentNamespace", doc.Namespace)
+	field("LicenseListVersion", doc.LicenseListVersion)
 	field("Creator", doc.Creation.Creators[0])
 	field("Created", doc.Creation.Created)
 

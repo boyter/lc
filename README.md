@@ -313,8 +313,12 @@ inherits the licence of the nearest identified licence file in its folder.
 See
 [docs/how-it-works.md](docs/how-it-works.md) for the full rules.
 
-The bundled licence data holds 423 licences from the SPDX licence list.
-TODO(4.1): record which SPDX release the data came from and refresh it.
+The bundled licence data holds the 740 licences and 86 exceptions of SPDX
+licence list data 3.29.0 (2026-09-16). `lc --version` names the release it
+carries, and `scripts/fetch_spdx.sh VERSION` downloads, checks and copies
+in a newer one, so a refresh is that one command and `go generate ./...`
+after it. Ids SPDX has retired are kept for their texts, but the data
+answers with the current id: `GPL-2.0` text answers `GPL-2.0-only`.
 
 ### Accuracy
 
@@ -323,22 +327,26 @@ from `go run ./assets/accuracy` in this repository:
 
 | Set | Files | Right | Extra | Wrong | Missed |
 |---|---|---|---|---|---|
-| SPDX texts, unmodified | 423 | 418 | 2 | 0 | 3 |
-| SPDX texts, changed (comments, rewrapping, filled-in copyright lines, prose around, text cut off) | 2538 | 2458 | 12 | 28 | 40 |
+| SPDX texts, unmodified | 740 | 739 | 0 | 1 | 0 |
+| SPDX texts, changed (comments, rewrapping, filled-in copyright lines, prose around, text cut off) | 4440 | 4340 | 2 | 16 | 82 |
 | Files with no licence | 35 | 35 | 0 | 0 | 0 |
 
 "Right" means exactly the expected licence, "extra" means the right one plus
 others, and identical-text ids such as `GPL-3.0` and `GPL-3.0-or-later`
-count as the same. The first set is a floor, not real accuracy: the database
-was built from those texts. The weakest part of the second set is cut-off
-text (last quarter removed): 371 of 423 right, all 28 wrong answers.
+count as the same. Each text expects one id, chosen by the rule in
+`assets/accuracy/cases.go`: the `-only` id of a bare GNU text, the base id
+of any other text several ids share, and the current `-only` id of a
+retired `+` spelling. The first set is a floor, not real accuracy: the
+database was built from those texts. The weakest part of the second set is
+cut-off text (last quarter removed): 655 of 740 right, 11 wrong and 74
+missed.
 
 ### What it gets wrong
 
 Known failures, from the benchmark and from files found in the wild:
 
-- A licence text with its end cut off is the most likely to be wrong
-  (28 of 423 cut texts wrong).
+- A licence text with its end cut off is the most likely to be wrong: 12
+  of 740 cut texts get another licence, and 101 get nothing.
 - Exceptions are parsed and shown but are not counted as licences:
   `Apache-2.0 WITH LLVM-exception` lists only `Apache-2.0` in the JSON,
   CSV and summary output, though the table prints the whole expression.
@@ -349,8 +357,8 @@ Known failures, from the benchmark and from files found in the wild:
   Plexus.
 - CAL-1.0 and CAL-1.0-Combined-Work-Exception are reported together; the
   texts differ only slightly.
-- Three SPDX texts get no answer: BSD-3-Clause-No-Nuclear-Warranty,
-  NPL-1.1 and Python-2.0.
+- `Community-Spec-1.0` gets `CC-BY-4.0`: the text carries that SPDX line
+  itself, and a stated line is honoured over the text it sits in.
 - Licences are matched fuzzily, so a fork of a licence can be a false
   positive, and licences missing from the bundled data cannot be found.
 
@@ -392,7 +400,8 @@ Further reading:
 ./check.sh        # formatting, vet, lint, tests, accuracy, cross builds
 ./race.sh         # race detector (by hand; minutes and several GB)
 ./fuzz.sh 60      # fuzz targets for 60s each (by hand)
-./generate_database.sh   # rebuild the licence database
+./scripts/fetch_spdx.sh 3.29.0  # fetch and check a SPDX licence list release
+./generate_database.sh   # rebuild the licence database from it
 ```
 
 See [CLAUDE.md](CLAUDE.md) for the architecture.

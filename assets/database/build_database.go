@@ -1,11 +1,24 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // Command database builds the licence data lc matches with, from the SPDX
-// JSON files under licenses/, the extra samples in mit_extra.go and
-// bsd_extra.go, and the standardLicenseTemplate of every licence. It
-// writes licence_database.json, which generate_database.sh copies to the
-// repository root and scripts/include.go embeds into the processor
-// package.
+// JSON files under assets/database/licenses (a release of spdx/license-
+// list-data, fetched by scripts/fetch_spdx.sh and recorded in
+// assets/database/spdx-version), the exception JSON under
+// assets/database/spdx-exceptions, the extra samples in mit_extra.go and
+// bsd_extra.go, and the standardLicenseTemplate of every licence.
+//
+// Run it from the repository root, as ./generate_database.sh does:
+//
+//	go run ./assets/database
+//
+// It writes two files and stops at the first error it meets, so a half
+// built database is never left behind:
+//
+//   - licence_database.json, which scripts/include.go copies into the
+//     processor package to be embedded;
+//   - processor/spdx_ids.go, the lists of SPDX licence and exception ids
+//     the detector reads, so those come from the same data as the
+//     database and are never pasted by hand again.
 //
 // Everything the matcher needs is baked here with the same cleaning code
 // detection uses at run time (processor.MatchWords and
@@ -27,10 +40,12 @@ package main
 
 import (
 	"encoding/json"
+	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -68,6 +83,9 @@ type licenceRecord struct {
 	// templates holds, per licence id of this record, the optional word
 	// ranges computed from that id's own template, in text order.
 	templates map[string][][2]int
+	// vars holds, per licence id, the word ranges that id's template
+	// marks as a <<var>> slot: the text a file writes itself.
+	vars map[string][][2]int
 	// headers holds, per licence id of this record, its standard
 	// license header and that header's template. A merged record keeps
 	// the headers of every id it took in: the headers of GPL-2.0-only
@@ -97,46 +115,117 @@ type ngram struct {
 }
 
 func main() {
+	root := flag.String("root", ".", "the repository root, the directory holding assets/")
+	flag.Parse()
+
+	if err := run(*root); err != nil {
+		fmt.Fprintln(os.Stderr, "database:", err)
+		os.Exit(1)
+	}
+}
+
+// run builds everything from the data under root. Every step reports the
+// first problem it meets and stops: a database that is missing files, or
+// written from half the licences, is worse than none.
+func run(root string) error {
+	dir := filepath.Join(root, "assets", "database")
+	version, err := readVersionFile(filepath.Join(dir, "spdx-version"))
+	if err != nil {
+		return err
+	}
+
 	t0 := time.Now()
-	licenses := loadLicenses()
+	licenses, err := loadLicenses(filepath.Join(dir, "licenses"))
+	if err != nil {
+		return err
+	}
 	fmt.Println("load licences:", time.Since(t0))
 
 	out := buildDatabase(licenses)
 	data, err := json.Marshal(out)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+		return fmt.Errorf("encoding the database: %w", err)
 	}
-	if err := os.WriteFile("licence_database.json", data, 0o644); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+	dbPath := filepath.Join(root, "licence_database.json")
+	if err := os.WriteFile(dbPath, data, 0o644); err != nil {
+		return fmt.Errorf("writing %s: %w", dbPath, err)
 	}
-	fmt.Println("wrote licence_database.json:", len(data), "bytes")
+	fmt.Printf("wrote %s: %d bytes, %d records\n", dbPath, len(data), len(out))
+
+	exceptions, err := loadExceptions(filepath.Join(dir, "spdx-exceptions"))
+	if err != nil {
+		return err
+	}
+	idsPath := filepath.Join(root, "processor", "spdx_ids.go")
+	src := idListSource(version, licenses, exceptions)
+	if err := os.WriteFile(idsPath, []byte(src), 0o644); err != nil {
+		return fmt.Errorf("writing %s: %w", idsPath, err)
+	}
+	fmt.Printf("wrote %s: %d licence ids, %d exception ids, SPDX %s\n",
+		idsPath, len(idSet(licenses)), len(exceptions), version)
+	return nil
 }
 
-// loadLicenses reads the SPDX JSON files, adds the extra samples and
-// merges records whose texts are identical, so the ids of one licence
-// share one record.
-func loadLicenses() []licenceRecord {
-	files, _ := os.ReadDir("./licenses/")
+// readVersionFile reads assets/database/spdx-version, the record
+// scripts/fetch_spdx.sh leaves of the SPDX release the data came from. It
+// returns the version, which is written into the generated id list so
+// "lc --version" can name the data it carries.
+func readVersionFile(path string) (string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("reading the SPDX version record, run scripts/fetch_spdx.sh first: %w", err)
+	}
+	for line := range strings.SplitSeq(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if version, ok := strings.CutPrefix(line, "version="); ok {
+			if v := strings.TrimSpace(version); v != "" {
+				return v, nil
+			}
+		}
+	}
+	return "", fmt.Errorf("%s holds no version= line", path)
+}
+
+// loadLicenses reads the SPDX JSON files in dir, adds the extra samples
+// and merges records whose texts are identical, so the ids of one licence
+// share one record. It stops at the first file it cannot read.
+func loadLicenses(dir string) ([]licenceRecord, error) {
+	files, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, fmt.Errorf("reading the SPDX licences in %s, run scripts/fetch_spdx.sh first: %w", dir, err)
+	}
 
 	fmt.Println("loading licenses")
 
 	var licenses []licenceRecord
 	for _, f := range files {
-		if !strings.HasSuffix(f.Name(), ".json") {
+		if f.IsDir() || !strings.HasSuffix(f.Name(), ".json") {
 			continue
 		}
-		bytes, _ := os.ReadFile(filepath.Join("./licenses/", f.Name()))
+		path := filepath.Join(dir, f.Name())
+		bytes, err := os.ReadFile(path)
+		if err != nil {
+			return nil, fmt.Errorf("reading %s: %w", path, err)
+		}
 
 		var src srcLicence
-		if err := json.Unmarshal(bytes, &src); err != nil || src.LicenseId == "" {
-			continue
+		if err := json.Unmarshal(bytes, &src); err != nil {
+			return nil, fmt.Errorf("parsing %s: %w", path, err)
+		}
+		if src.LicenseId == "" {
+			return nil, fmt.Errorf("%s: no licenseId", path)
+		}
+		if src.LicenseText == "" {
+			return nil, fmt.Errorf("%s: no licenseText, the database is built from it", path)
 		}
 		rec := licenceRecord{
 			licenseIds: []string{src.LicenseId},
 			texts:      []string{src.LicenseText},
 			templates:  map[string][][2]int{},
+			vars:       map[string][][2]int{},
 			headers:    map[string][2]string{},
 			names:      map[string]string{},
 		}
@@ -152,6 +241,12 @@ func loadLicenses() []licenceRecord {
 		if ranges := processor.MatchOptionalRanges(src.LicenseText, src.StandardLicenseTemplate); len(ranges) > 0 {
 			rec.templates[src.LicenseId] = ranges
 		}
+		// The words of the slots a file fills in itself: a copyright
+		// line, a title, a name. Ngrams holding them are no file's
+		// evidence, so they are left out below.
+		if ranges := processor.MatchVarRanges(src.LicenseText, src.StandardLicenseTemplate); len(ranges) > 0 {
+			rec.vars[src.LicenseId] = ranges
+		}
 
 		// MIT and BSD-3-Clause carry extra samples of themselves.
 		if src.LicenseId == "MIT" {
@@ -165,7 +260,149 @@ func loadLicenses() []licenceRecord {
 
 		licenses = append(licenses, rec)
 	}
+	if len(licenses) == 0 {
+		return nil, fmt.Errorf("no licences found in %s", dir)
+	}
+	merged, err := mergeRecords(licenses)
+	if err != nil {
+		return nil, err
+	}
+	return mergeRetiredIds(merged)
+}
 
+// retiredTwinShare is how much of its 3-word sequences a licence whose
+// ids SPDX has all retired must share with another licence for the two to
+// be one licence under a retired name. It is the figure dupSim uses in the
+// matcher for two texts of one licence, so the two agree.
+const retiredTwinShare = 0.92
+
+// mergeRetiredIds folds a record whose ids SPDX has ALL retired into the
+// record of the licence its text is, so the two stop being rivals.
+//
+// SPDX keeps the old text of a retired id. GPL-3.0+ is one such: its text
+// is GPL-3.0-only's and GPL-3.0-or-later's down to a single word, an FSF
+// address, and as two records a file holding that text matches both, and
+// the matcher reports nothing rather than guess which of the two it is
+// (plan 2.5: a miss is better than a wrong answer). That lost the whole
+// GPL-3.0 and LGPL-3.0 families when the data was refreshed to 3.29.0.
+//
+// Only a record whose every id is retired is folded, and only into a
+// record that still answers for a current id, so no current licence is
+// ever folded into another. The ids go to the record that holds the text;
+// the retired record itself is dropped.
+func mergeRetiredIds(licenses []licenceRecord) ([]licenceRecord, error) {
+	if len(licenses) < 2 {
+		return licenses, nil
+	}
+	words := make([][]string, len(licenses))
+	for i := range licenses {
+		words[i] = strings.Fields(processor.LcCleanText(licenses[i].texts[0]))
+	}
+	// The 3-word sequences of the records, computed for the records that
+	// need them: comparing every pair would cost more than the build.
+	tri := map[int]map[string]int{}
+	set := func(i int) map[string]int {
+		if t, ok := tri[i]; ok {
+			return t
+		}
+		t := phraseTrigrams(words[i])
+		tri[i] = t
+		return t
+	}
+
+	drop := make([]bool, len(licenses))
+	for i := range licenses {
+		if !onlyRetired(licenses[i]) {
+			continue
+		}
+		best, bestShare := -1, 0.0
+		for j := range licenses {
+			if j == i || drop[j] || !hasCurrentID(licenses[j]) {
+				continue
+			}
+			// A licence of a very different length is not this
+			// licence under a retired name.
+			if len(words[j])*100 < len(words[i])*95 || len(words[j])*100 > len(words[i])*105 {
+				continue
+			}
+			if share := trigramShare(set(i), set(j)); share > bestShare {
+				best, bestShare = j, share
+			}
+		}
+		if best < 0 || bestShare < retiredTwinShare {
+			continue
+		}
+		dst := &licenses[best]
+		dst.licenseIds = append(dst.licenseIds, licenses[i].licenseIds...)
+		dst.licenseIds = dedupeStrings(dst.licenseIds)
+		if dst.deprecated == nil {
+			dst.deprecated = map[string]bool{}
+		}
+		for id := range licenses[i].deprecated {
+			dst.deprecated[id] = true
+		}
+		for id, n := range licenses[i].names {
+			if dst.names == nil {
+				dst.names = map[string]string{}
+			}
+			dst.names[id] = n
+		}
+		for id, h := range licenses[i].headers {
+			if dst.headers == nil {
+				dst.headers = map[string][2]string{}
+			}
+			dst.headers[id] = h
+		}
+		for id, r := range licenses[i].templates {
+			if dst.templates == nil {
+				dst.templates = map[string][][2]int{}
+			}
+			dst.templates[id] = r
+		}
+		drop[i] = true
+		fmt.Printf("\t%v is %v under a retired name (%.3f of its 3-word sequences), one licence with %v\n",
+			licenses[i].licenseIds, licenses[i].licenseIds, bestShare, dst.licenseIds)
+	}
+	if !slices.Contains(drop, true) {
+		return licenses, nil
+	}
+	var out []licenceRecord
+	for i := range licenses {
+		if !drop[i] {
+			out = append(out, licenses[i])
+		}
+	}
+	return out, nil
+}
+
+// onlyRetired reports whether every id of a record is one SPDX has
+// retired, so the record answers for no current name.
+func onlyRetired(lic licenceRecord) bool {
+	if len(lic.licenseIds) == 0 || len(lic.deprecated) == 0 {
+		return false
+	}
+	for _, id := range lic.licenseIds {
+		if !lic.deprecated[id] {
+			return false
+		}
+	}
+	return true
+}
+
+// hasCurrentID reports whether a record answers for an id SPDX has not
+// retired.
+func hasCurrentID(lic licenceRecord) bool {
+	for _, id := range lic.licenseIds {
+		if !lic.deprecated[id] {
+			return true
+		}
+	}
+	return false
+}
+
+// mergeRecords merges the records whose texts are identical: they are one
+// licence under two or more ids.
+func mergeRecords(licenses []licenceRecord) ([]licenceRecord, error) {
 	// Clean each text once and merge the records whose first texts are
 	// identical: they are one licence under two or more ids.
 	cleaned := make([]string, len(licenses))
@@ -176,11 +413,21 @@ func loadLicenses() []licenceRecord {
 	for _, c := range cleaned {
 		textCount[c]++
 	}
-	fmt.Println("the following are duplicates...")
+	// The duplicated texts are reported in a fixed order: the map order
+	// would change from run to run and make two builds impossible to
+	// compare.
+	var dupTexts []string
 	for k, v := range textCount {
-		if v == 1 {
-			continue
+		if v > 1 {
+			dupTexts = append(dupTexts, k)
 		}
+	}
+	sort.Slice(dupTexts, func(a, b int) bool {
+		return firstID(licenses, cleaned, dupTexts[a]) < firstID(licenses, cleaned, dupTexts[b])
+	})
+
+	fmt.Println("the following are duplicates...")
+	for _, k := range dupTexts {
 		var d []string
 		for i, lic := range licenses {
 			if cleaned[i] == k {
@@ -188,33 +435,32 @@ func loadLicenses() []licenceRecord {
 			}
 		}
 		for i := range licenses {
-			if cleaned[i] == k {
-				licenses[i].licenseIds = d
-				// The merged ids bring their headers and names with
-				// them, each kept under its own id: the headers of
-				// GPL-2.0-only and GPL-2.0-or-later differ, and that
-				// is how a header in a file says which of the two it
-				// is.
-				if licenses[i].headers == nil {
-					licenses[i].headers = map[string][2]string{}
-				}
-				if licenses[i].names == nil {
-					licenses[i].names = map[string]string{}
-				}
-				for j := range licenses {
-					if cleaned[j] == k {
-						for id, h := range licenses[j].headers {
-							licenses[i].headers[id] = h
-						}
-						for id, n := range licenses[j].names {
-							licenses[i].names[id] = n
-						}
+			if cleaned[i] != k {
+				continue
+			}
+			licenses[i].licenseIds = d
+			// The merged ids bring their headers and names with
+			// them, each kept under its own id: the headers of
+			// GPL-2.0-only and GPL-2.0-or-later differ, and that
+			// is how a header in a file says which of the two it
+			// is.
+			if licenses[i].headers == nil {
+				licenses[i].headers = map[string][2]string{}
+			}
+			if licenses[i].names == nil {
+				licenses[i].names = map[string]string{}
+			}
+			// The merged ids bring their own deprecation flags
+			// with them: the record now answers for all of them.
+			for j := range licenses {
+				if cleaned[j] == k {
+					for id, h := range licenses[j].headers {
+						licenses[i].headers[id] = h
 					}
-				}
-				// The merged ids bring their own deprecation flags
-				// with them: the record now answers for all of them.
-				for j := range licenses {
-					if cleaned[j] == k && licenses[j].deprecated != nil {
+					for id, n := range licenses[j].names {
+						licenses[i].names[id] = n
+					}
+					if licenses[j].deprecated != nil {
 						if licenses[i].deprecated == nil {
 							licenses[i].deprecated = map[string]bool{}
 						}
@@ -223,8 +469,8 @@ func loadLicenses() []licenceRecord {
 						}
 					}
 				}
-				fmt.Printf("\t%v %v duplicates %v\n", licenses[i].licenseIds[0], len(d), d)
 			}
+			fmt.Printf("\t%v %v duplicates %v\n", licenses[i].licenseIds[0], len(d), d)
 		}
 	}
 
@@ -246,7 +492,70 @@ func loadLicenses() []licenceRecord {
 		}
 	}
 	fmt.Println("from", len(licenses), "licences to", len(deduplicated))
-	return deduplicated
+	return deduplicated, nil
+}
+
+// firstID returns the first id of the record holding text t, for the
+// fixed order of the duplicate report.
+func firstID(licenses []licenceRecord, cleaned []string, t string) string {
+	for i := range licenses {
+		if cleaned[i] == t {
+			return licenses[i].licenseIds[0]
+		}
+	}
+	return ""
+}
+
+// srcException is one SPDX exception JSON file, as far as lc cares: only
+// its id, which goes into the list the detector reads.
+type srcException struct {
+	LicenseExceptionId string `json:"licenseExceptionId"`
+}
+
+// loadExceptions reads the SPDX exception ids in dir, in order. The
+// detector uses the list to tell an exception from prose, so every id of
+// the release is in it, the deprecated ones too: a file may still name one
+// that has since been retired, and lc reports what it was given.
+func loadExceptions(dir string) ([]string, error) {
+	files, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, fmt.Errorf("reading the SPDX exceptions in %s, run scripts/fetch_spdx.sh first: %w", dir, err)
+	}
+	var ids []string
+	for _, f := range files {
+		if f.IsDir() || !strings.HasSuffix(f.Name(), ".json") {
+			continue
+		}
+		path := filepath.Join(dir, f.Name())
+		bytes, err := os.ReadFile(path)
+		if err != nil {
+			return nil, fmt.Errorf("reading %s: %w", path, err)
+		}
+		var src srcException
+		if err := json.Unmarshal(bytes, &src); err != nil {
+			return nil, fmt.Errorf("parsing %s: %w", path, err)
+		}
+		if src.LicenseExceptionId == "" {
+			return nil, fmt.Errorf("%s: no licenseExceptionId", path)
+		}
+		ids = append(ids, src.LicenseExceptionId)
+	}
+	if len(ids) == 0 {
+		return nil, fmt.Errorf("no exceptions found in %s", dir)
+	}
+	sort.Strings(ids)
+	return ids, nil
+}
+
+// idSet returns every licence id of the records, deprecated ones included,
+// in order.
+func idSet(licenses []licenceRecord) []string {
+	var ids []string
+	for _, lic := range licenses {
+		ids = append(ids, lic.licenseIds...)
+	}
+	sort.Strings(ids)
+	return dedupeStrings(ids)
 }
 
 // embeddedText is one text as the processor's licenceMatcher reads it.
@@ -304,6 +613,18 @@ func buildDatabase(licenses []licenceRecord) []embeddedRecord {
 	perRecord := make([]recNgrams, len(licenses))
 	for j, lic := range licenses {
 		r := recNgrams{seen: map[string]ngram{}}
+		// The ranges of the first text that its template marks as a
+		// slot a file fills in itself, for the ngrams to stay clear of.
+		var dead []bool
+		if ranges := firstVars(lic); len(ranges) > 0 {
+			n0, _, _ := processor.MatchWords(lic.texts[0])
+			dead = make([]bool, len(n0))
+			for _, r := range ranges {
+				for i := r[0]; i < r[1] && i < len(dead); i++ {
+					dead[i] = true
+				}
+			}
+		}
 		// perText counts, for each ngram, in how many of the record's
 		// texts it appears. A ngram kept for the record must appear in
 		// every text: one from a single sample would carry that sample's
@@ -318,6 +639,9 @@ func buildDatabase(licenses []licenceRecord) []embeddedRecord {
 			inText := map[string]bool{}
 			for size := startNgrams; size < endNgrams; size++ {
 				for i := 0; i+size <= n; i++ {
+					if ti == 0 && windowDead(dead, i, size) {
+						continue
+					}
 					ng := strings.Join(words[i:i+size], " ")
 					if !inText[ng] {
 						inText[ng] = true
@@ -357,7 +681,7 @@ func buildDatabase(licenses []licenceRecord) []embeddedRecord {
 			if len(owners[g.text]) != 1 || owners[g.text][0] != j {
 				continue
 			}
-			if processor.MatchNgramHasPlaceholder(g.text) {
+			if processor.MatchNgramHasPlaceholder(g.text) || ngramHasURL(g.text) {
 				continue
 			}
 			bucket := 0
@@ -470,6 +794,14 @@ func buildDatabase(licenses []licenceRecord) []embeddedRecord {
 				et.Opt = optFirst
 			}
 			er.Texts = append(er.Texts, et)
+			if ti == 0 {
+				// A text whose template makes most of itself optional
+				// is also baked without the optional block, so a file
+				// holding only the part before it can be proposed.
+				if head, ok := requiredHead(words, marks.String(), optFirst); ok {
+					er.Texts = append(er.Texts, head)
+				}
+			}
 			total += len(words)
 		}
 		// The short notices: SPDX's standard header of every id that
@@ -480,6 +812,68 @@ func buildDatabase(licenses []licenceRecord) []embeddedRecord {
 	}
 	fmt.Println("assemble:", time.Since(t), "words:", total)
 	return out
+}
+
+// bigOptionalShare is the share of a text's words one optional block of
+// its template must cover for the text to be baked a second time without
+// it. A licence whose template makes most of its text optional is one
+// text under two shapes: the whole of it, and the part every file that
+// stops before the optional block holds. SPDX bakes such licences as one
+// text with the block marked optional inside, and a file holding only
+// the part before the block matches almost none of it, so the record
+// would never be proposed for the files that hold just that part.
+const bigOptionalShare = 0.75
+
+// requiredHead bakes the head of a text that lies before one optional
+// block of its template covering at least bigOptionalShare of the text:
+// the words and marks up to the block, as a second text of the record,
+// with no optional ranges of its own. It returns false when no block is
+// that large, or when too little of the text lies before it to be a text
+// a file could hold on its own. No licence is named here: the shape
+// comes from the template alone.
+func requiredHead(words []string, marks string, opt [][2]int) (embeddedText, bool) {
+	n := len(words)
+	cut := -1
+	for _, r := range opt {
+		a, b := max(0, r[0]), min(n, r[1])
+		if b > a && float64(b-a) >= bigOptionalShare*float64(n) {
+			cut = a
+			break
+		}
+	}
+	if cut < minHeadWords || cut >= n {
+		return embeddedText{}, false
+	}
+	return embeddedText{Words: words[:cut], Harm: marks[:cut]}, true
+}
+
+// minHeadWords is the fewest words a required head may hold to be baked
+// as a text of its own: fewer than this and no file holds it alone.
+const minHeadWords = 50
+
+// firstVars returns the var ranges of the record's first text, from the
+// template of whichever of its ids has one.
+func firstVars(lic licenceRecord) [][2]int {
+	for _, id := range lic.licenseIds {
+		if v, ok := lic.vars[id]; ok {
+			return v
+		}
+	}
+	return nil
+}
+
+// windowDead reports whether the cleaned words from i, size of them, hold
+// one of the words a <<var>> slot of the template gives.
+func windowDead(dead []bool, i, size int) bool {
+	if dead == nil {
+		return false
+	}
+	for k := i; k < i+size && k < len(dead); k++ {
+		if dead[k] {
+			return true
+		}
+	}
+	return false
 }
 
 // dedupeStrings removes repeats, deterministically.
@@ -830,14 +1224,74 @@ func stripHeaderVars(header, tmpl string) string {
 
 // slotTakesOriginal reports whether a slot's match pattern lists its
 // original text among the texts the slot takes: the pattern's
-// alternatives, compared one by one, exact.
+// alternatives, tried one by one. A pattern SPDX writes over several
+// lines spreads its spaces out, so the runs of spaces of the two are put
+// to one before they are compared, exact or as a pattern of SPDX's own.
+// A pattern with no alternative of its own is no choice between texts:
+// ".+" takes anything and lists nothing.
 func slotTakesOriginal(original, match string) bool {
-	if match == "" {
+	if !strings.Contains(match, "|") {
 		return false
 	}
+	want := oneSpace(original)
 	for _, alt := range strings.Split(match, "|") {
-		if strings.TrimSpace(alt) == original {
+		alt = strings.TrimSpace(alt)
+		if alt == "" {
+			continue
+		}
+		alt = oneSpace(alt)
+		if alt == want {
 			return true
+		}
+		if !hasLetters(alt) {
+			continue
+		}
+		if re := tryRegexp(alt); re != nil && re.MatchString(want) {
+			return true
+		}
+	}
+	return false
+}
+
+// oneSpace puts every run of spaces and tabs of s to one space.
+func oneSpace(s string) string { return spaceRun.ReplaceAllString(s, " ") }
+
+// spaceRun is a run of spaces and tabs.
+var spaceRun = regexp.MustCompile(`[ \t]+`)
+
+// hasLetters reports whether s holds a letter: a pattern of nothing but
+// wildcards and quantifiers takes any text and lists none of its own.
+func hasLetters(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') {
+			return true
+		}
+	}
+	return false
+}
+
+// tryRegexp compiles a pattern, giving nil when it is not one.
+func tryRegexp(pattern string) *regexp.Regexp {
+	re, err := regexp.Compile(pattern)
+	if err != nil {
+		return nil
+	}
+	return re
+}
+
+// urlTokens are the words that begin a link. A ngram holding one is not a
+// term of the licence: every copy of a licence spells its own links
+// differently, and a file may write the address with spaces or without
+// the "s", so a ngram taken through one is one no file need hold.
+var urlTokens = []string{"http", "https", "www", "ftp"}
+
+// ngramHasURL reports whether a cleaned ngram holds part of a link.
+func ngramHasURL(ng string) bool {
+	for _, w := range strings.Fields(ng) {
+		for _, t := range urlTokens {
+			if w == t {
+				return true
+			}
 		}
 	}
 	return false

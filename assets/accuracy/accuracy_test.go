@@ -298,7 +298,17 @@ func TestCompareBetter(t *testing.T) {
 }
 
 func TestExpectedLabels(t *testing.T) {
-	src := spdxSource{Same: map[string][]string{
+	src := spdxSource{Retired: map[string]bool{
+		// The retired spellings of the 3.29.0 data, as the data holds
+		// them: two still carry their own older wording.
+		"GPL-2.0":       true,
+		"GPL-2.0+":      true,
+		"GPL-3.0+":      true,
+		"LGPL-3.0+":     true,
+		"Net-SNMP":      true,
+		"GPL-2.0-only":  false,
+		"LGPL-3.0-only": false,
+	}, Same: map[string][]string{
 		// A GNU family: one text under the -only and -or-later ids and
 		// the bare id SPDX retired.
 		"GPL-2.0-only":     {"GPL-2.0", "GPL-2.0-only", "GPL-2.0-or-later"},
@@ -308,9 +318,33 @@ func TestExpectedLabels(t *testing.T) {
 		// shortest id, is the answer.
 		"MPL-2.0":                       {"MPL-2.0", "MPL-2.0-no-copyleft-exception"},
 		"MPL-2.0-no-copyleft-exception": {"MPL-2.0", "MPL-2.0-no-copyleft-exception"},
+		// A family whose variants each carry their own -only and
+		// -or-later id over the one text: the answer is the -only of
+		// the shortest name, as the matcher answers by.
+		"GFDL-1.1": {"GFDL-1.1", "GFDL-1.1-invariants-only", "GFDL-1.1-invariants-or-later",
+			"GFDL-1.1-no-invariants-only", "GFDL-1.1-no-invariants-or-later",
+			"GFDL-1.1-only", "GFDL-1.1-or-later"},
+		"GFDL-1.1-invariants-only": {"GFDL-1.1", "GFDL-1.1-invariants-only", "GFDL-1.1-invariants-or-later",
+			"GFDL-1.1-no-invariants-only", "GFDL-1.1-no-invariants-or-later",
+			"GFDL-1.1-only", "GFDL-1.1-or-later"},
+		"GFDL-1.1-or-later": {"GFDL-1.1", "GFDL-1.1-invariants-only", "GFDL-1.1-invariants-or-later",
+			"GFDL-1.1-no-invariants-only", "GFDL-1.1-no-invariants-or-later",
+			"GFDL-1.1-only", "GFDL-1.1-or-later"},
 		// An id on its own keeps its name.
 		"MIT": {"MIT"},
+		// A retired id whose older wording no current id carries.
+		"GPL-3.0+":  {"GPL-3.0+"},
+		"LGPL-3.0+": {"LGPL-3.0+"},
+		"Net-SNMP":  {"Net-SNMP"},
 	}}
+	src.Texts = map[string]string{
+		"GPL-3.0-only":  "text",
+		"LGPL-3.0-only": "text",
+		"GPL-3.0+":      "older text",
+		"LGPL-3.0+":     "older text",
+		"Net-SNMP":      "text",
+	}
+	gfdlAll := "GFDL-1.1-only"
 	tests := []struct{ id, want string }{
 		{"GPL-2.0-only", "GPL-2.0-only"},
 		{"GPL-2.0-or-later", "GPL-2.0-only"},
@@ -318,6 +352,14 @@ func TestExpectedLabels(t *testing.T) {
 		{"MPL-2.0", "MPL-2.0"},
 		{"MPL-2.0-no-copyleft-exception", "MPL-2.0"},
 		{"MIT", "MIT"},
+		{"GFDL-1.1", gfdlAll},
+		{"GFDL-1.1-invariants-only", gfdlAll},
+		{"GFDL-1.1-or-later", gfdlAll},
+		// The retired "+" spellings fold to the current -only id the
+		// data holds for them, and one with no current id keeps its own.
+		{"GPL-3.0+", "GPL-3.0-only"},
+		{"LGPL-3.0+", "LGPL-3.0-only"},
+		{"Net-SNMP", "Net-SNMP"},
 	}
 	for _, tt := range tests {
 		if got := src.expected(tt.id); got != tt.want {
@@ -357,6 +399,22 @@ func TestExpectedOnRealData(t *testing.T) {
 			if want != shortest {
 				t.Errorf("text of %s: label %q, want the base %q", id, want, shortest)
 			}
+		}
+	}
+	// And on the real data every retired id still spelled with the old
+	// "+" of "or later", whose current -only form the release holds, is
+	// labelled with that form: a retired spelling is never the answer
+	// where a current id of the same licence exists.
+	for id := range src.Retired {
+		if !src.Retired[id] || !strings.HasSuffix(id, "+") {
+			continue
+		}
+		cur := strings.TrimSuffix(id, "+") + "-only"
+		if src.Texts[cur] == "" || src.Retired[cur] {
+			continue
+		}
+		if got := src.expected(id); got != cur {
+			t.Errorf("expected(%q) = %q, want the current %q", id, got, cur)
 		}
 	}
 }

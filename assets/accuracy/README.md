@@ -4,12 +4,16 @@ Runs `processor.Detect` (file name `LICENSE`) over three offline sets and
 tallies right, extra (expected plus others), wrong, missed and top (highest
 scoring match is the expected one).
 
-- `spdx` — the 423 texts in `assets/database/licenses/`; a floor, not real
-  accuracy, since the database was built from them. Each text is labelled
-  with the one id lc should answer for it: a bare GNU text, shared by the
-  `-only` and `-or-later` ids, expects the `-only` id, and a text shared by
-  ids that are not such a pair expects the base, the shortest id. Ids SPDX
-  has retired are labelled that way too.
+- `spdx` — the texts in `assets/database/licenses/`, one per licence of
+  the SPDX release the repository carries (740 since plan 4.1 refreshed it
+  to 3.29.0); a floor, not real accuracy, since the database was built from
+  them. Each text is labelled with the one id lc should answer for it, the
+  rule `expected` in `cases.go` states: a text shared by the `-only` and
+  the `-or-later` ids of one licence — a bare GNU text — expects the
+  `-only` id, and any other text shared by several ids expects the base,
+  the shortest id. Ids SPDX has retired share their text with the current
+  id, so a retired text is labelled with the current name and lc answers
+  it as it should.
 - `changed` — each text under six changes: `copyright` (placeholders filled
   in), `rewrap` (60 columns), `slashes` (`// `), `block` (`/* ... */`),
   `surrounded` (prose around), `cut` (last quarter removed).

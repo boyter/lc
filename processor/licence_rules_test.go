@@ -220,8 +220,11 @@ func TestDrop0BSDButKeepISC(t *testing.T) {
 	// The fuller condition but no disclaimer.
 	fullerOnly := []byte("with or without fee is hereby granted provided that the above copyright notice and this permission notice appear in all copies\n")
 	// ISC's fuller wording and the disclaimer, but far from ISC itself:
-	// its vector-space score is below the cutoff.
-	notISC := []byte(fullerWithWarranty() + " some unrelated words that keep the score low")
+	// its vector-space score is below the cutoff. The passage after them
+	// has to be long: the ISC text of the SPDX 3.29.0 data is 70 words
+	// once its placeholders are out, so ISC's own wording alone already
+	// scores about two thirds of the cutoff.
+	notISC := []byte(fullerWithWarranty() + unrelatedPassage())
 	// Real ISC text (go-spew): scores well above the cutoff.
 	realISC := readFileOrDie(t, filepath.Join("testdata", "isc", "davecgh_go-spew_v1.1.1.txt"))
 
@@ -231,17 +234,20 @@ func TestDrop0BSDButKeepISC(t *testing.T) {
 		in      []License
 		want    []string
 		wantISC bool // expect a MatchTypeVector ISC appended
+		// farFromISC says the case is only meaningful while the content
+		// scores below the cutoff, so the score is checked as well.
+		farFromISC bool
 	}{
-		{"no-phrase-untouched", plain, []License{zeroBSD, isc}, []string{"0BSD", "ISC"}, false},
-		{"no-phrase-0bsd-kept", plain, []License{zeroBSD}, []string{"0BSD"}, false},
-		{"phrase-drops-0bsd-adds-nothing", shortPhrase, []License{zeroBSD}, nil, false},
-		{"phrase-keeps-other-match", shortPhrase, []License{zeroBSD, other}, []string{"MIT"}, false},
-		{"phrase-fuller-only-adds-nothing", fullerOnly, []License{zeroBSD}, nil, false},
-		{"phrase-isc-present-no-add", realISC, []License{zeroBSD, isc}, []string{"ISC"}, false},
-		{"phrase-below-cutoff-adds-nothing", notISC, []License{zeroBSD}, nil, false},
-		{"adds-isc-by-vector-score", realISC, []License{zeroBSD, other}, []string{"MIT", "ISC"}, true},
-		{"no-0bsd-untouched", realISC, []License{other}, []string{"MIT"}, false},
-		{"empty-list", realISC, nil, nil, false},
+		{"no-phrase-untouched", plain, []License{zeroBSD, isc}, []string{"0BSD", "ISC"}, false, false},
+		{"no-phrase-0bsd-kept", plain, []License{zeroBSD}, []string{"0BSD"}, false, false},
+		{"phrase-drops-0bsd-adds-nothing", shortPhrase, []License{zeroBSD}, nil, false, false},
+		{"phrase-keeps-other-match", shortPhrase, []License{zeroBSD, other}, []string{"MIT"}, false, false},
+		{"phrase-fuller-only-adds-nothing", fullerOnly, []License{zeroBSD}, nil, false, false},
+		{"phrase-isc-present-no-add", realISC, []License{zeroBSD, isc}, []string{"ISC"}, false, false},
+		{"phrase-below-cutoff-adds-nothing", notISC, []License{zeroBSD}, nil, false, true},
+		{"adds-isc-by-vector-score", realISC, []License{zeroBSD, other}, []string{"MIT", "ISC"}, true, false},
+		{"no-0bsd-untouched", realISC, []License{other}, []string{"MIT"}, false, false},
+		{"empty-list", realISC, nil, nil, false, false},
 	}
 
 	for _, tc := range cases {
@@ -254,6 +260,15 @@ func TestDrop0BSDButKeepISC(t *testing.T) {
 			if !slices.Equal(ids, tc.want) {
 				t.Fatalf("want exactly %v, got %v: %+v", tc.want, ids, got)
 			}
+			if tc.farFromISC {
+				// The case is "the score is below the cutoff, so
+				// nothing is added". Say so when the data has moved
+				// the score back over the cutoff.
+				con := BuildConcordance(strings.Split(LcCleanText(string(tc.content)), " "))
+				if score := Relation(con, lg.net.iscCon) * 100; score >= iscCutoff {
+					t.Fatalf("the content scores %.2f, at or above the cutoff %.2f: it no longer tests the cutoff", score, iscCutoff)
+				}
+			}
 			if tc.wantISC {
 				last := got[len(got)-1]
 				if last.MatchType != MatchTypeVector {
@@ -265,6 +280,16 @@ func TestDrop0BSDButKeepISC(t *testing.T) {
 			}
 		})
 	}
+}
+
+// unrelatedPassage is prose with nothing to do with any licence, long
+// enough to push a vector-space score well below iscCutoff.
+func unrelatedPassage() string {
+	return "The municipal council publishes a table of parking tariffs every spring, " +
+		"and the railway keeps a timetable of night buses through the winter. " +
+		"A gardener keeps notes on which rows of bulbs flowered best last year, " +
+		"while the baker records the price of flour each month at the market. " +
+		"None of it is a licence, and none of it shares a term with one.\n"
 }
 
 // fullerWithWarranty is ISC's fuller wording and the warranty sentence on
@@ -291,4 +316,86 @@ func spdxLicenceText(t *testing.T, id string) []byte {
 		t.Fatalf("reading %s: %v", id, err)
 	}
 	return []byte(spdx.LicenseText)
+}
+
+// TestDropMIT0WithConditions checks the MIT-0 rule with made-up matches:
+// the lead-in of a conditions paragraph drops the MIT-0 match, and no
+// other licence is touched.
+func TestDropMIT0WithConditions(t *testing.T) {
+	mit0 := License{LicenseIds: []string{"MIT-0"}}
+	mit := License{LicenseIds: []string{"MIT"}}
+	other := License{LicenseIds: []string{"GPL-3.0"}}
+
+	conditions := []byte("Permission is granted, subject to the following conditions:\n")
+	plain := []byte("Permission is hereby granted, free of charge.\n")
+
+	cases := []struct {
+		name    string
+		content []byte
+		in      []License
+		want    []License
+	}{
+		{"conditions-drop-mit0", conditions, []License{mit0}, nil},
+		{"conditions-keeps-others", conditions, []License{other, mit}, []License{other, mit}},
+		{"no-conditions-keeps-mit0", plain, []License{mit0}, []License{mit0}},
+		{"no-conditions-keeps-all", plain, []License{mit0, mit, other}, []License{mit0, mit, other}},
+		{"empty-list", conditions, nil, nil},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := dropMIT0WithConditions(tc.content, tc.in)
+			if len(got) != len(tc.want) {
+				t.Fatalf("want %d matches %v, got %d: %v", len(tc.want), tc.want, len(got), got)
+			}
+			for i := range got {
+				if !slices.Equal(got[i].LicenseIds, tc.want[i].LicenseIds) {
+					t.Fatalf("match %d: want %v, got %v", i, tc.want[i].LicenseIds, got[i].LicenseIds)
+				}
+			}
+		})
+	}
+}
+
+// TestMIT0RuleEndToEnd checks the rule on real files: a copy of MIT-0
+// alone still answers MIT-0, and a copy of MIT missing its conditions
+// paragraph but keeping the lead-in of one names nothing (a miss is
+// better than a wrong answer, the shape of the fabric.js LICENSE).
+func TestMIT0RuleEndToEnd(t *testing.T) {
+	mit0 := readSpdxLicence(t, "MIT-0")
+	d := NewDetector()
+	got := d.Detect("LICENSE", []byte(mit0.LicenseText))
+	found := false
+	for _, m := range got.Matches {
+		if slices.Contains(m.LicenseIDs, "MIT-0") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("the whole MIT-0 text must still answer MIT-0, got %v", got.Matches)
+	}
+
+	// MIT with the conditions paragraph taken out keeps the lead-in
+	// only: the dangling "subject to the following conditions:" the
+	// fabric.js LICENSE holds. The paragraph runs from "The above
+	// copyright notice" to the end of its sentence, wherever the wrap
+	// falls.
+	mit := readSpdxLicence(t, "MIT")
+	start := strings.Index(mit.LicenseText, "The above copyright notice")
+	end := strings.Index(mit.LicenseText[start:], "Software.")
+	if start < 0 || end < 0 {
+		t.Skip("MIT's text no longer holds the conditions paragraph as expected")
+	}
+	text := mit.LicenseText[:start] + mit.LicenseText[start+end+len("Software."):]
+	if strings.Contains(LcCleanText(text), "the above copyright notice and this permission notice shall be included") {
+		t.Fatalf("the conditions paragraph was not taken out")
+	}
+	got = d.Detect("LICENSE", []byte(text))
+	for _, m := range got.Matches {
+		for _, id := range m.LicenseIDs {
+			if id == "MIT-0" {
+				t.Errorf("a file stating conditions MIT-0 does not have answered MIT-0: %v", got.Matches)
+			}
+		}
+	}
 }

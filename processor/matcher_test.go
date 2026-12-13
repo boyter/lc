@@ -21,8 +21,11 @@ func TestLicenseGuess0BSD(t *testing.T) {
   "isOsiApproved": false
 }`))
 
+	if len(licenses) == 0 {
+		t.Fatal("expected 0BSD, got nothing")
+	}
 	if licenses[0].LicenseIds[0] != "0BSD" {
-		t.Errorf("expected 0BSD")
+		t.Errorf("expected 0BSD, got %v", licenses[0].LicenseIds)
 	}
 }
 

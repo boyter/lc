@@ -95,6 +95,7 @@ DataLicense: CC0-1.0
 SPDXID: SPDXRef-DOCUMENT
 DocumentName: sample
 DocumentNamespace: https://spdx.org/spdxdocs/sample-fixed
+LicenseListVersion: %s
 Creator: %s
 Created: 2026-12-11T10:30:00Z
 
@@ -142,7 +143,7 @@ Relationship: SPDXRef-DOCUMENT DESCRIBES SPDXRef-Package
 Relationship: SPDXRef-Package CONTAINS SPDXRef-File-bc043b8060b669377e6b14ea3a0bc9f696bd707f
 Relationship: SPDXRef-Package CONTAINS SPDXRef-File-61adfc52225bff6a3fe4baa8cb567f418e02c5d2
 Relationship: SPDXRef-Package CONTAINS SPDXRef-File-187e5239da33cd8cf9a96ffdd641266f768fe117
-`, spdxGoldenCreator())
+`, SpdxDataVersion(), spdxGoldenCreator())
 	if got := buf.String(); got != want {
 		t.Errorf("tag-value output differs\nwant:\n%s\ngot:\n%s", want, got)
 	}
@@ -166,6 +167,7 @@ func TestSPDXJSONExactOutput(t *testing.T) {
   "SPDXID": "SPDXRef-DOCUMENT",
   "name": "sample",
   "documentNamespace": "https://spdx.org/spdxdocs/sample-fixed",
+  "licenseListVersion": "%s",
   "creationInfo": {
     "created": "2026-12-11T10:30:00Z",
     "creators": [
@@ -286,7 +288,7 @@ func TestSPDXJSONExactOutput(t *testing.T) {
     }
   ]
 }
-`, spdxGoldenCreator())
+`, SpdxDataVersion(), spdxGoldenCreator())
 	if got := buf.String(); got != want {
 		t.Errorf("JSON output differs\nwant:\n%s\ngot:\n%s", want, got)
 	}
@@ -348,6 +350,7 @@ DataLicense: CC0-1.0
 SPDXID: SPDXRef-DOCUMENT
 DocumentName: sample
 DocumentNamespace: https://spdx.org/spdxdocs/sample-fixed
+LicenseListVersion: %s
 Creator: %s
 Created: 2026-12-11T10:30:00Z
 
@@ -360,7 +363,7 @@ PackageLicenseDeclared: NOASSERTION
 PackageCopyrightText: NOASSERTION
 
 Relationship: SPDXRef-DOCUMENT DESCRIBES SPDXRef-Package
-`, spdxGoldenCreator())
+`, SpdxDataVersion(), spdxGoldenCreator())
 	if got := tag.String(); got != wantTag {
 		t.Errorf("empty tag-value output differs\nwant:\n%s\ngot:\n%s", wantTag, got)
 	}
@@ -774,6 +777,40 @@ func TestSPDXDefaults(t *testing.T) {
 	}
 	if first.Creation.Creators[0] != spdxGoldenCreator() {
 		t.Errorf("creator = %q, want %q", first.Creation.Creators[0], spdxGoldenCreator())
+	}
+}
+
+// TestSPDXLicenseListVersion checks both formats name the SPDX licence
+// list release the ids come from: the version of the embedded data, and
+// never an empty field, which would say nothing about the data.
+func TestSPDXLicenseListVersion(t *testing.T) {
+	want := SpdxDataVersion()
+	if want == "" {
+		t.Fatal("SpdxDataVersion() is empty: the data carries no version")
+	}
+	doc := newSpdxDocument(emptyReport(), spdxGoldenOptions())
+	if doc.LicenseListVersion != want {
+		t.Errorf("LicenseListVersion = %q, want %q", doc.LicenseListVersion, want)
+	}
+
+	var tag bytes.Buffer
+	if err := newSPDXFormatter(spdxGoldenOptions()).Format(&tag, emptyReport()); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(tag.String(), "LicenseListVersion: "+want+"\n") {
+		t.Errorf("tag-value output has no %q line:\n%s", "LicenseListVersion: "+want, tag.String())
+	}
+
+	var out bytes.Buffer
+	if err := newSPDXJSONFormatter(spdxGoldenOptions()).Format(&out, emptyReport()); err != nil {
+		t.Fatal(err)
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal(out.Bytes(), &parsed); err != nil {
+		t.Fatalf("the JSON does not parse: %v", err)
+	}
+	if got := parsed["licenseListVersion"]; got != want {
+		t.Errorf("licenseListVersion = %v, want %q", got, want)
 	}
 }
 

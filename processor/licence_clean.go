@@ -462,6 +462,28 @@ func MatchOptionalRangesWithVars(licenceText, template string) [][2]int {
 	return matchOptionalRanges(licenceText, template, true)
 }
 
+// MatchVarRanges returns, for one licence, the ranges of cleaned word
+// indexes that the <<var>> slots of its standardLicenseTemplate hold: the
+// text a file writes itself, such as a copyright line, a title or a name,
+// which the SPDX text carries as a placeholder or as one sample of it.
+//
+// The builder leaves ngrams that overlap one of these ranges out. Such a
+// ngram holds words no file need hold: a file writes its own copyright
+// line, so it holds none of the placeholder words, and a ngram straddling
+// one is evidence of nothing. template may be empty, which gives no
+// ranges.
+func MatchVarRanges(licenceText, template string) [][2]int {
+	if template == "" {
+		return nil
+	}
+	tw, _, tv := templateWordsMarked(template, false)
+	if len(tw) == 0 {
+		return nil
+	}
+	clean, _, _ := MatchWords(licenceText)
+	return optRanges(optionalMask(clean, tw, tv))
+}
+
 func matchOptionalRanges(licenceText, template string, varsOptional bool) [][2]int {
 	if template == "" {
 		return nil
@@ -482,9 +504,22 @@ var varAttr = regexp.MustCompile(`(?s)name="([^"]*)"(?:;original="([^"]*)")?`)
 // When varsOptional is set, the original of a var tag is optional whatever
 // state the walk is in: a slot a file may fill with its own text.
 func templateWords(tmpl string, varsOptional bool) ([]string, []bool) {
+	words, opt, _ := templateWordsMarked(tmpl, varsOptional)
+	return words, opt
+}
+
+// templateWordsMarked is templateWords with a third slice marking, per
+// word, the words the original of a <<var>> slot gave: the text a file
+// writes itself.
+func templateWordsMarked(tmpl string, varsOptional bool) ([]string, []bool, []bool) {
 	var words []string
 	var opt []bool
+	var vars []bool
 	in := false
+	// inVar says the words being flushed are the original of a <<var>>
+	// slot. It is set whatever varsOptional is: the marking of the slot
+	// words is asked for whether or not they are also optional.
+	inVar := false
 	flush := func(s string, forceOpt bool) {
 		if s == "" {
 			return
@@ -493,6 +528,7 @@ func templateWords(tmpl string, varsOptional bool) ([]string, []bool) {
 		for _, w := range ws {
 			words = append(words, w)
 			opt = append(opt, in || forceOpt)
+			vars = append(vars, inVar)
 		}
 	}
 	rest := tmpl
@@ -516,11 +552,13 @@ func templateWords(tmpl string, varsOptional bool) ([]string, []bool) {
 			in = false
 		case strings.HasPrefix(tag, "<<var"):
 			if m := varAttr.FindStringSubmatch(tag); m != nil {
+				inVar = true
 				flush(m[2], varsOptional)
+				inVar = false
 			}
 		}
 	}
-	return words, opt
+	return words, opt, vars
 }
 
 // optionalMask walks the cleaned licence words over the template words and

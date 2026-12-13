@@ -153,6 +153,7 @@ func (m *licenceMatcher) guessReadme(content []byte) []License {
 	res := m.guessWithPolicy(content, pol)
 	if len(res) > 0 {
 		res = dropMITOrJSON(content, res)
+		res = dropMIT0WithConditions(content, res)
 		return m.drop0BSDButKeepISC(content, res)
 	}
 	return m.guessNames(content, false)
@@ -436,6 +437,7 @@ func (m *licenceMatcher) guessSourceComment(content []byte) []License {
 		res = m.guessTexts(block)
 		if len(res) > 0 {
 			res = dropMITOrJSON(block, res)
+			res = dropMIT0WithConditions(block, res)
 			return m.drop0BSDButKeepISC(block, res)
 		}
 	}
@@ -708,7 +710,7 @@ func (m *licenceMatcher) guessNotice(words []string, pol noticePolicy, bundle bo
 	ids := slices.Clone(m.recs[top.rec].answer)
 	sort.Strings(ids)
 	if !h.deprecated {
-		ids = []string{h.licenseId}
+		ids = []string{m.recs[top.rec].variant.headerID(h.licenseId)}
 	}
 	score := clampScore(100 * (1 - (top.missing+top.unexplained)/2))
 	if score > pol.cap {
