@@ -15,11 +15,11 @@ GPL-3.0     1
 JSON        1
 Unknown     1
 
-10 files checked, 3 files with no licence found, 2 cut short
+10 files checked: 7 with a licence, 2 with none, 1 licence file not identified, 2 cut short, 1 skipped (binary), 1 unreadable, 1 not regular file
 `
 
 const wantSummaryEmpty = `Licence  Files
-0 files checked, 0 files with no licence found
+0 files checked: 0 with a licence, 0 with none
 `
 
 // TestSummaryFormat checks the summary format against the exact output the
@@ -89,7 +89,7 @@ func TestSummaryFormatExpressions(t *testing.T) {
 		"GPL-2.0 WITH FooException-1.0  1\n" +
 		"Unlicense                      1\n" +
 		"\n" +
-		"8 files checked, 1 file with no licence found, 1 cut short\n"
+		"8 files checked: 7 with a licence, 1 with none, 1 cut short\n"
 	if buf.String() != want {
 		t.Errorf("summary format =\n%q\nwant\n%q", buf.String(), want)
 	}
@@ -117,7 +117,7 @@ func TestSummaryFormatWithException(t *testing.T) {
 		"Apache-2.0                      1\n" +
 		"Apache-2.0 WITH LLVM-exception  1\n" +
 		"\n" +
-		"2 files checked, 0 files with no licence found\n"
+		"2 files checked: 2 with a licence, 0 with none\n"
 	if buf.String() != want {
 		t.Errorf("summary format =\n%q\nwant\n%q", buf.String(), want)
 	}

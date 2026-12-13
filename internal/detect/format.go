@@ -247,29 +247,129 @@ func safePath(p string) string {
 	return p
 }
 
-// summaryLine returns the last line of the tabular and summary formats:
-// how many files were checked, how many had no licence found and, when
-// any checked file was cut short, how many were.
-func summaryLine(results []FileResult) string {
-	n, m, k := 0, 0, 0
+// summaryCounts counts one scan\'s results for the counts line of the
+// tabular and summary formats. The checked files add up: a file with
+// a licence, one with none, an unidentified licence file and one that
+// only inherits are counted once each, so withLicence + withNone +
+// unidentified + inherited is checked. The last three counts are the
+// files left out of "checked": unreadable, skipped as binary and not
+// regular.
+type summaryCounts struct {
+	checked, withLicence, withNone     int
+	unidentified, inherited, truncated int
+	binary, unreadable, notRegular     int
+}
+
+// countSummary counts results for the counts line. inherit says
+// whether the --inherit option is on: only with it are files with no
+// licence of their own that inherit one counted as inheriting one,
+// instead of with none. A file with a match by any method, or stating
+// an SPDX expression with a licence id, known or not, has a licence;
+// a malformed line with no licence id does not.
+func countSummary(results []FileResult, inherit bool) summaryCounts {
+	var c summaryCounts
 	for _, r := range results {
-		if !checked(r) {
-			continue
-		}
-		n++
-		if !states(r) {
-			m++
-		}
-		if r.Truncated {
-			k++
+		switch {
+		case r.Err != nil:
+			c.unreadable++
+		case r.NotRegular:
+			c.notRegular++
+		case r.Binary:
+			c.binary++
+		default:
+			c.checked++
+			switch {
+			case states(r):
+				c.withLicence++
+			case r.LicenceFile:
+				c.unidentified++
+			case inherit && !r.LicenceFile && len(r.Inherited) > 0:
+				c.inherited++
+			default:
+				c.withNone++
+			}
+			if r.Truncated {
+				c.truncated++
+			}
 		}
 	}
-	line := fmt.Sprintf("%s checked, %s with no licence found",
-		plural(n, "file", "files"), plural(m, "file", "files"))
-	if k > 0 {
-		line += fmt.Sprintf(", %d cut short", k)
+	return c
+}
+
+// summaryLine returns the counts line of the tabular and summary
+// formats: "N files checked: A with a licence, B with none", then one
+// clause per count that is not zero, in this order: the licence files
+// nothing was identified in, the files that only inherit one (the
+// --inherit option only), the files cut short, the binary files
+// skipped, the unreadable files and the not regular files. The
+// clauses are the counts taken out of "with none", so A + B + C + D
+// is N.
+func summaryLine(results []FileResult, inherit bool) string {
+	c := countSummary(results, inherit)
+	line := fmt.Sprintf("%s checked: %d with a licence, %d with none",
+		plural(c.checked, "file", "files"), c.withLicence, c.withNone)
+	if c.unidentified > 0 {
+		line += fmt.Sprintf(", %s not identified", plural(c.unidentified, "licence file", "licence files"))
+	}
+	if c.inherited > 0 {
+		if c.inherited == 1 {
+			line += ", 1 inherits one"
+		} else {
+			line += fmt.Sprintf(", %d inherit one", c.inherited)
+		}
+	}
+	if c.truncated > 0 {
+		line += fmt.Sprintf(", %d cut short", c.truncated)
+	}
+	if c.binary > 0 {
+		line += fmt.Sprintf(", %d skipped (binary)", c.binary)
+	}
+	if c.unreadable > 0 {
+		line += fmt.Sprintf(", %d unreadable", c.unreadable)
+	}
+	if c.notRegular > 0 {
+		if c.notRegular == 1 {
+			line += ", 1 not regular file"
+		} else {
+			line += fmt.Sprintf(", %d not regular files", c.notRegular)
+		}
 	}
 	return line
+}
+
+// wrapSummary splits a counts line at ", " boundaries into lines of at
+// most width runes, for a table narrower than the line: the closing
+// rule, the wrapped lines and the final rule hold every line inside
+// the table width. A clause longer than a whole line of its own, which
+// a count that fits an int cannot make, falls back to spaces.
+func wrapSummary(line string, width int) []string {
+	var lines []string
+	cur := ""
+	flush := func() {
+		if cur != "" {
+			lines = append(lines, cur)
+			cur = ""
+		}
+	}
+	for _, seg := range strings.Split(line, ", ") {
+		if utf8.RuneCountInString(seg) > width {
+			flush()
+			lines = append(lines, strings.Fields(seg)...)
+			continue
+		}
+		if cur == "" {
+			cur = seg
+			continue
+		}
+		if utf8.RuneCountInString(cur)+2+utf8.RuneCountInString(seg) <= width {
+			cur += ", " + seg
+			continue
+		}
+		flush()
+		cur = seg
+	}
+	flush()
+	return lines
 }
 
 // plural returns "one" or "many" of a noun: plural(1, "file", "files") is

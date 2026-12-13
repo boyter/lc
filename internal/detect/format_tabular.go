@@ -71,8 +71,9 @@ const (
 // front with "~", as the note in the wide table, and files that only
 // inherit are listed too.
 //
-// Files stating nothing are not listed. There is no header or rules
-// when there are no rows. A file with SPDX expressions gets one row
+// Files stating nothing are not listed. When there are no rows there
+// is no header, only the rule, the counts line and the rule. A file
+// with SPDX expressions gets one row
 // per distinct expression text, at 100.0%, in place of the rows of its
 // SPDX matches; matches made by another method keep their rows. An
 // unknown licence id or exception puts "unknown licence" in the note,
@@ -185,12 +186,12 @@ func (f *tabularFormatter) collect(report Report) []tableRow {
 // narrow table at wideWidth, then the rows through the printf formats,
 // the notes and licence ids whole, the path shortened as it has to be
 // and taking the width that is left, the confidence last and
-// right-aligned so every line ends at column 109, and the closing rule.
+// right-aligned so every line ends at column 109, and the closing
+// rule, the counts lines inside the rules and the final rule.
 func (f *tabularFormatter) formatWide(w io.Writer, report Report) error {
 	rows := f.collect(report)
 	if len(rows) == 0 {
-		_, err := fmt.Fprintf(w, "%s\n", summaryLine(report.Results))
-		return err
+		return writeEmpty(w, f.rule(wideWidth), summaryLine(report.Results, f.options.Inherit), wideWidth)
 	}
 	licenceW, noteW, confW := wideLicenceWidth, wideNoteWidth, len("Confidence")
 	for _, r := range rows {
@@ -208,7 +209,7 @@ func (f *tabularFormatter) formatWide(w io.Writer, report Report) error {
 	for _, r := range rows {
 		lines = append(lines, fmt.Sprintf(wideFormat, pathW, shortenPath(r.path, pathW), licenceW, r.licence, noteW, r.note, confW, r.conf))
 	}
-	return writeFramed(w, rule, header, lines, summaryLine(report.Results))
+	return writeFramed(w, rule, header, lines, summaryLine(report.Results, f.options.Inherit), wideWidth)
 }
 
 // formatNarrow writes the 79-column table: ─ rules above and below the
@@ -221,8 +222,7 @@ func (f *tabularFormatter) formatWide(w io.Writer, report Report) error {
 func (f *tabularFormatter) formatNarrow(w io.Writer, report Report) error {
 	rows := f.collect(report)
 	if len(rows) == 0 {
-		_, err := fmt.Fprintf(w, "%s\n", summaryLine(report.Results))
-		return err
+		return writeEmpty(w, f.rule(narrowWidth), summaryLine(report.Results, f.options.Inherit), narrowWidth)
 	}
 	licenceW, confW := len("Licence"), len("Confidence")
 	for _, r := range rows {
@@ -243,13 +243,14 @@ func (f *tabularFormatter) formatNarrow(w io.Writer, report Report) error {
 	for _, r := range rows {
 		lines = append(lines, padRight(shortenPath(r.path, pathW), pathW)+"  "+padRight(r.licence, licenceW)+"  "+padLeft(r.conf, confW))
 	}
-	return writeFramed(w, rule, header, lines, summaryLine(report.Results))
+	return writeFramed(w, rule, header, lines, summaryLine(report.Results, f.options.Inherit), narrowWidth)
 }
 
 // writeFramed writes the framed table both layouts share: the rule,
-// the header, the rule, the row lines, the closing rule, a blank line
-// and the counts line.
-func writeFramed(w io.Writer, rule, header string, lines []string, summary string) error {
+// the header, the rule, the row lines, the closing rule, the counts
+// line, wrapped at ", " boundaries inside the rules when it is longer
+// than width columns, and the final rule. There is no blank line.
+func writeFramed(w io.Writer, rule, header string, lines []string, summary string, width int) error {
 	var b strings.Builder
 	b.WriteString(rule)
 	b.WriteByte('\n')
@@ -263,8 +264,28 @@ func writeFramed(w io.Writer, rule, header string, lines []string, summary strin
 	}
 	b.WriteString(rule)
 	b.WriteByte('\n')
+	for _, l := range wrapSummary(summary, width) {
+		b.WriteString(l)
+		b.WriteByte('\n')
+	}
+	b.WriteString(rule)
 	b.WriteByte('\n')
-	b.WriteString(summary)
+	_, err := w.Write([]byte(b.String()))
+	return err
+}
+
+// writeEmpty writes the table of a scan with no rows: the rule, the
+// counts line, wrapped as writeFramed wraps it, and the final rule,
+// with no header and no rows.
+func writeEmpty(w io.Writer, rule, summary string, width int) error {
+	var b strings.Builder
+	b.WriteString(rule)
+	b.WriteByte('\n')
+	for _, l := range wrapSummary(summary, width) {
+		b.WriteString(l)
+		b.WriteByte('\n')
+	}
+	b.WriteString(rule)
 	b.WriteByte('\n')
 	_, err := w.Write([]byte(b.String()))
 	return err

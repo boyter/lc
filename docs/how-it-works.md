@@ -206,7 +206,12 @@ Licence column with `-` as the confidence, and the path of the licence
 file as the note in the wide table only. A file with SPDX expressions
 gets one row per distinct expression text. Unreadable, binary and
 not-regular files get no row. The line at the end says how many files
-were checked and how many were left with no licence found.
+were checked and what became of them: how many have a licence and how
+many have none, with a clause for the licence files nothing was
+identified in, the files that only inherit one (`--inherit`), the files
+cut short, the binary files skipped, the unreadable files and the not
+regular files. The line is wrapped at ", " boundaries inside the rules
+when it is wider than the table.
 
 ## Failures, panics and stopping
 

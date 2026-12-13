@@ -255,15 +255,29 @@ func newFlagTree(t *testing.T) string {
 // field. The scan runs in parallel, but the report is sorted by path,
 // and tests compare the list of paths rather than the output itself.
 func reportedPaths(stdout string) []string {
+	lines := strings.Split(stdout, "\n")
+	// The rows end at the closing rule: the rules are the top rule, the
+	// one below the header, the closing rule and the final one, so the
+	// rows are the lines before the second-to-last rule. The counts
+	// lines between the closing and the final rule are not rows.
+	var rules []int
+	for i, line := range lines {
+		if line != "" && strings.Trim(line, "─-") == "" {
+			rules = append(rules, i)
+		}
+	}
+	closing := len(lines)
+	if len(rules) >= 2 {
+		closing = rules[len(rules)-2]
+	}
 	paths := []string{}
-	for _, line := range strings.Split(stdout, "\n") {
+	for _, line := range lines[:closing] {
 		fields := strings.Fields(line)
 		if len(fields) == 0 {
 			continue
 		}
-		// The header, the counts line and the ─ rules are not rows.
-		if fields[0] == "Path" || strings.Contains(line, " files checked, ") ||
-			strings.Trim(fields[0], "─") == "" {
+		// The header and the ─ rules are not rows.
+		if fields[0] == "Path" || strings.Trim(fields[0], "─") == "" {
 			continue
 		}
 		paths = append(paths, fields[0])
@@ -834,7 +848,7 @@ func TestLCSpdxExpressions(t *testing.T) {
 			t.Errorf("default table has a Note column: %q", line)
 		}
 	}
-	if !strings.Contains(stdout, "2 files checked, 0 files with no licence found") {
+	if !strings.Contains(stdout, "2 files checked: 2 with a licence, 0 with none") {
 		t.Errorf("counts line = %q, want both files as having a licence found", stdout)
 	}
 

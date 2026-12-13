@@ -102,21 +102,31 @@ LICENSE                                                  MIT             100.0%
 src/main.go                                              Apache-2.0      100.0%
 src/util.py                                              Apache-2.0       90.0%
 ───────────────────────────────────────────────────────────────────────────────
-
-4 files checked, 1 file with no licence found
+4 files checked: 3 with a licence, 1 with none
+───────────────────────────────────────────────────────────────────────────────
 ```
 
 The default table fits 79 columns, rules included, in the style of
-`scc`: rules above and below the header and at the end, the confidence
-always the rightmost column and right-aligned so every header and row
-ends at column 79, long paths shortened from the front with `~` while
-keeping the file name, and the path column taking the spare width. The
+`scc`: a rule above and below the header, and at the end a closing
+rule, the counts line between the rules and a final rule. The
+confidence is always the rightmost column and right-aligned so every
+header and row ends at column 79, long paths are shortened from the
+front with `~` while keeping the file name, and the path column takes
+the spare width. The
 default table has no Note column: the notes, `notice`, `named`,
 `README`, `short`, `unknown`, `malformed` and the rest, are shown by
 `--wide` only.
 
 Every file is listed in `json` and `csv`, whether or not a licence was
-found; the table above lists only files with a result, then a count line.
+found; the table above lists only files with a result, then a counts
+line between the closing rule and the final rule: "N files checked: A
+with a licence, B with none", then one clause per count not zero, in
+order: the licence files nothing was identified in, the files that only
+inherit one (with `--inherit`), the files cut short, the binary files
+skipped, the unreadable files and the not regular files. The first two
+of those clauses are taken out of B, so A plus B plus them is N. The
+line is wrapped at ", " boundaries inside the rules when it is wider
+than the table.
 Each match also carries `start_line` and `end_line`: the 1-based,
 inclusive lines the match was found on. An SPDX line is its own line; a
 licence text or a notice, including a notice inside a comment, is the
@@ -182,7 +192,7 @@ Licence     Files
 Apache-2.0  2
 MIT         1
 
-4 files checked, 1 file with no licence found
+4 files checked: 3 with a licence, 1 with none
 ```
 
 `--inherit` shows what the nearest licence file in a folder says, without
@@ -201,8 +211,8 @@ README.md                                                MIT                  -
 src/main.go                                              Apache-2.0      100.0%
 src/util.py                                              Apache-2.0       90.0%
 ───────────────────────────────────────────────────────────────────────────────
-
-4 files checked, 1 file with no licence found
+4 files checked: 3 with a licence, 0 with none, 1 inherits one
+───────────────────────────────────────────────────────────────────────────────
 ```
 
 `--wide` prints the fixed 109-column table, in the style of `scc`'s wide
@@ -220,8 +230,8 @@ README.md                            MIT                          LICENSE       
 src/main.go                          Apache-2.0                                                        100.0%
 src/util.py                          Apache-2.0                   notice                                90.0%
 ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
-
-4 files checked, 1 file with no licence found
+4 files checked: 3 with a licence, 0 with none, 1 inherits one
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────
 ```
 
 `--ci` draws the rules with ASCII dashes, in both table widths, for
@@ -236,8 +246,8 @@ LICENSE                                                  MIT             100.0%
 src/main.go                                              Apache-2.0      100.0%
 src/util.py                                              Apache-2.0       90.0%
 -------------------------------------------------------------------------------
-
-4 files checked, 1 file with no licence found
+4 files checked: 3 with a licence, 1 with none
+-------------------------------------------------------------------------------
 ```
 
 Files and directories can be mixed as arguments, and their results merged:
@@ -250,8 +260,8 @@ Path                                                     Licence     Confidence
 src/main.go                                              Apache-2.0      100.0%
 src/util.py                                              Apache-2.0       90.0%
 ───────────────────────────────────────────────────────────────────────────────
-
-2 files checked, 0 files with no licence found
+2 files checked: 2 with a licence, 0 with none
+───────────────────────────────────────────────────────────────────────────────
 
 $ lc LICENSE src/main.go
 ───────────────────────────────────────────────────────────────────────────────
@@ -260,8 +270,8 @@ Path                                                     Licence     Confidence
 LICENSE                                                  MIT             100.0%
 src/main.go                                              Apache-2.0      100.0%
 ───────────────────────────────────────────────────────────────────────────────
-
-2 files checked, 0 files with no licence found
+2 files checked: 2 with a licence, 0 with none
+───────────────────────────────────────────────────────────────────────────────
 ```
 
 Limit the scan to one language (`-i go`; licence files are always checked):
@@ -274,8 +284,8 @@ Path                                                     Licence     Confidence
 LICENSE                                                  MIT             100.0%
 src/main.go                                              Apache-2.0      100.0%
 ───────────────────────────────────────────────────────────────────────────────
-
-2 files checked, 0 files with no licence found
+2 files checked: 2 with a licence, 0 with none
+───────────────────────────────────────────────────────────────────────────────
 ```
 
 Write the results to a file:
@@ -301,7 +311,9 @@ namespace; `Created:` still differs. `SOURCE_DATE_EPOCH` is not honoured.
 ```
 $ lc nope
 nope: no such file or directory
-0 files checked, 0 files with no licence found
+───────────────────────────────────────────────────────────────────────────────
+0 files checked: 0 with a licence, 0 with none
+───────────────────────────────────────────────────────────────────────────────
 $ echo $?
 1
 

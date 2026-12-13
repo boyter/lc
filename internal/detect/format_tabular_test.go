@@ -4,6 +4,9 @@ package detect
 
 import (
 	"bytes"
+	"errors"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -33,8 +36,9 @@ quote"x.txt                                            Unknown            93.5%
 spdx.go                                                MIT               100.0%
 "weird\nname.go"                                       MIT                80.0%
 ───────────────────────────────────────────────────────────────────────────────
-
-10 files checked, 3 files with no licence found, 2 cut short
+10 files checked: 7 with a licence, 2 with none, 1 licence file not identified
+2 cut short, 1 skipped (binary), 1 unreadable, 1 not regular file
+` + narrowRuleLine + `
 `
 
 // wantTabularWideSample is the exact 109-column table the same results
@@ -54,11 +58,17 @@ quote"x.txt                          Unknown                                    
 spdx.go                              MIT                                                               100.0%
 "weird\nname.go"                     MIT                                                                80.0%
 ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
-
-10 files checked, 3 files with no licence found, 2 cut short
+10 files checked: 7 with a licence, 2 with none, 1 licence file not identified, 2 cut short
+1 skipped (binary), 1 unreadable, 1 not regular file
+` + wideRuleLine + `
 `
 
-const wantTabularEmpty = `0 files checked, 0 files with no licence found
+// wantTabularEmpty is the table of the empty directory case: with no
+// rows there is no header, only the rule, the counts line and the
+// rule.
+const wantTabularEmpty = narrowRuleLine + `
+0 files checked: 0 with a licence, 0 with none
+` + narrowRuleLine + `
 `
 
 // TestTabularFormat checks the default (narrow) format against the
@@ -92,8 +102,8 @@ func checkNarrowWidth(t *testing.T, out string) {
 
 // checkExactNarrowWidth checks every table line of a narrow table,
 // rules, header and rows, is exactly the 79 columns the format
-// promises; the blank line and the counts line after the closing rule
-// are not table lines.
+// promises; the counts lines inside the closing and the final rule are
+// checked by checkExactTableWidth to fit within 79 columns.
 func checkExactNarrowWidth(t *testing.T, out string) {
 	t.Helper()
 	checkExactTableWidth(t, out, narrowWidth)
@@ -106,28 +116,43 @@ func checkExactWideWidth(t *testing.T, out string) {
 	checkExactTableWidth(t, out, wideWidth)
 }
 
-// checkExactTableWidth checks the lines up to and including the closing
-// rule are each exactly width columns wide. The closing rule is the
-// last line made only of rule characters, "─" or "-", and the lines
-// after it, the blank line and the counts line, are not table lines.
+// checkExactTableWidth checks the table is framed exactly: every line
+// up to the closing rule, rules, header and rows alike, is exactly
+// width columns wide, the closing rule is the second-to-last line made
+// only of rule characters, "─" or "-", the counts lines between the
+// closing rule and the final rule are at most width columns wide, and
+// the final rule is exactly width.
 func checkExactTableWidth(t *testing.T, out string, width int) {
 	t.Helper()
 	lines := strings.Split(out, "\n")
-	last := 0
+	var rules []int
 	for i, line := range lines {
 		if line != "" && strings.Trim(line, "─-") == "" {
-			last = i
 			if w := len([]rune(line)); w != width {
 				t.Errorf("line %d rule is %d columns wide, want exactly %d: %q", i+1, w, width, line)
 			}
+			rules = append(rules, i)
 		}
 	}
-	for i, line := range lines[:last] {
+	if len(rules) < 2 {
+		t.Fatalf("output has %d rules, want at least the closing rule and the final rule:\n%s", len(rules), out)
+	}
+	closing, final := rules[len(rules)-2], rules[len(rules)-1]
+	for i, line := range lines[:closing] {
 		if line == "" || strings.Trim(line, "─-") == "" {
 			continue
 		}
 		if w := len([]rune(line)); w != width {
 			t.Errorf("line %d is %d columns wide, want exactly %d: %q", i+1, w, width, line)
+		}
+	}
+	for i := closing + 1; i < final; i++ {
+		line := lines[i]
+		if line == "" {
+			t.Errorf("line %d is blank, want a counts line between the rules: %q", i+1, out)
+		}
+		if w := len([]rune(line)); w > width {
+			t.Errorf("counts line %d is %d columns wide, want at most %d: %q", i+1, w, width, line)
 		}
 	}
 }
@@ -161,7 +186,8 @@ func TestTabularFormatWriteError(t *testing.T) {
 }
 
 // TestTabularFormatQuietFiles checks a scan where nothing was found has
-// no header, no rules and no rows, only the counts line, in the singular.
+// no header and no rows, only the rule, the counts line and the rule,
+// in the singular.
 func TestTabularFormatQuietFiles(t *testing.T) {
 	f, err := NewFormatter("tabular", FormatOptions{})
 	if err != nil {
@@ -171,7 +197,10 @@ func TestTabularFormatQuietFiles(t *testing.T) {
 	if err := f.Format(&buf, NewReport([]FileResult{{Path: "plain.txt"}})); err != nil {
 		t.Fatal(err)
 	}
-	want := "1 file checked, 1 file with no licence found\n"
+	want := narrowRuleLine + `
+1 file checked: 0 with a licence, 1 with none
+` + narrowRuleLine + `
+`
 	if buf.String() != want {
 		t.Errorf("tabular format = %q, want %q", buf.String(), want)
 	}
@@ -208,8 +237,8 @@ a.txt                                                       MIT          100.0%
 b.txt                                                       MIT          100.0%
 c.txt                                                       MIT          100.0%
 ───────────────────────────────────────────────────────────────────────────────
-
-3 files checked, 0 files with no licence found, 1 cut short
+3 files checked: 3 with a licence, 0 with none, 1 cut short
+` + narrowRuleLine + `
 `
 	if buf.String() != want {
 		t.Errorf("tabular format =\n%q\nwant\n%q", buf.String(), want)
@@ -256,8 +285,8 @@ a.go                                                     MIT                  -
 a.go                                                     Apache-2.0           -
 spdx.go                                                  MIT             100.0%
 ───────────────────────────────────────────────────────────────────────────────
-
-4 files checked, 1 file with no licence found
+4 files checked: 3 with a licence, 0 with none, 1 inherits one
+` + narrowRuleLine + `
 `
 	if buf.String() != want {
 		t.Errorf("tabular format =\n%q\nwant\n%q", buf.String(), want)
@@ -333,8 +362,8 @@ Path                                                        Licence  Confidence
 ───────────────────────────────────────────────────────────────────────────────
 LICENSE                                                     MIT           96.7%
 ───────────────────────────────────────────────────────────────────────────────
-
-2 files checked, 1 file with no licence found
+2 files checked: 1 with a licence, 1 with none
+` + narrowRuleLine + `
 `
 	if buf.String() != want {
 		t.Errorf("tabular format =\n%q\nwant\n%q", buf.String(), want)
@@ -419,8 +448,8 @@ LICENSE                                                     JSON          94.4%
 a.go                                                        MIT               -
 a.go                                                        JSON              -
 ───────────────────────────────────────────────────────────────────────────────
-
-2 files checked, 1 file with no licence found
+2 files checked: 1 with a licence, 0 with none, 1 inherits one
+` + narrowRuleLine + `
 `
 	if buf.String() != want {
 		t.Errorf("narrow tabular format =\n%q\nwant\n%q", buf.String(), want)
@@ -452,8 +481,8 @@ Path                                 Licence                      Note          
 ~very/deep/licenses/MIT-LICENSE      MIT                                                                96.7%
 vendor/very/deep/licenses/a.go       MIT                          ~very/deep/licenses/MIT-LICENSE           -
 ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
-
-2 files checked, 1 file with no licence found
+2 files checked: 1 with a licence, 0 with none, 1 inherits one
+` + wideRuleLine + `
 `
 	if buf.String() != want {
 		t.Errorf("wide tabular format =\n%q\nwant\n%q", buf.String(), want)
@@ -487,8 +516,8 @@ mixed.go                              MIT OR FooBar-9                    100.0%
 unknown.go                            FooBar-9                           100.0%
 with.go                               GPL-2.0 WITH FooException-1.0      100.0%
 ───────────────────────────────────────────────────────────────────────────────
-
-8 files checked, 1 file with no licence found, 1 cut short
+8 files checked: 7 with a licence, 1 with none, 1 cut short
+` + narrowRuleLine + `
 `
 	if buf.String() != want {
 		t.Errorf("tabular format =\n%q\nwant\n%q", buf.String(), want)
@@ -518,8 +547,8 @@ Path                                 Licence                         Confidence
 a.c                                  Apache-2.0 WITH LLVM-exception      100.0%
 b.c                                  Apache-2.0                          100.0%
 ───────────────────────────────────────────────────────────────────────────────
-
-2 files checked, 0 files with no licence found
+2 files checked: 2 with a licence, 0 with none
+` + narrowRuleLine + `
 `
 	if buf.String() != want {
 		t.Errorf("tabular format =\n%q\nwant\n%q", buf.String(), want)
@@ -586,8 +615,8 @@ Path                                                     Licence     Confidence
 ~and/files/some-source-file-with-a-long-name.go          MIT             100.0%
 b.go                                                     Apache-2.0      100.0%
 ───────────────────────────────────────────────────────────────────────────────
-
-2 files checked, 0 files with no licence found
+2 files checked: 2 with a licence, 0 with none
+` + narrowRuleLine + `
 `
 	if buf.String() != want {
 		t.Errorf("tabular format =\n%q\nwant\n%q", buf.String(), want)
@@ -620,8 +649,8 @@ Path                       Licence                                   Confidence
 ───────────────────────────────────────────────────────────────────────────────
 ~some-source-file.go       GPL-2.0-with-Classpath-exception-linking       96.7%
 ───────────────────────────────────────────────────────────────────────────────
-
-1 file checked, 0 files with no licence found, 1 cut short
+1 file checked: 1 with a licence, 0 with none, 1 cut short
+` + narrowRuleLine + `
 `
 	if buf.String() != want {
 		t.Errorf("tabular format =\n%q\nwant\n%q", buf.String(), want)
@@ -670,6 +699,19 @@ func TestTabularFormatCI(t *testing.T) {
 	if !strings.Contains(buf.String(), strings.Repeat("-", narrowWidth)+"\n") {
 		t.Errorf("CI narrow table has no %d-column ASCII rule: %q", narrowWidth, buf.String())
 	}
+	asciiRule := strings.Repeat("-", narrowWidth)
+	want := asciiRule + `
+Path                                                        Licence  Confidence
+` + asciiRule + `
+a.txt                                                       MIT          100.0%
+` + asciiRule + `
+1 file checked: 1 with a licence, 0 with none, 1 cut short
+` + asciiRule + `
+`
+	if buf.String() != want {
+		t.Errorf("CI narrow table =\n%q\nwant\n%q", buf.String(), want)
+	}
+	checkExactNarrowWidth(t, buf.String())
 
 	wide, err := NewFormatter("tabular", FormatOptions{CI: true, Wide: true})
 	if err != nil {
@@ -708,5 +750,158 @@ func TestShortenPath(t *testing.T) {
 	}
 	if got := shortenPath("abcdef", 1); got != "~" {
 		t.Errorf("shortenPath(\"abcdef\", 1) = %q, want \"~\"", got)
+	}
+}
+
+// TestSummaryLineClauses checks the counts line of the table: "N files
+// checked: A with a licence, B with none", then each optional clause
+// only when its count is not zero, in order, singular and plural. A
+// malformed SPDX line with no licence id counts as "with none"; an
+// unknown SPDX id counts as "with a licence". The inherit clause shows
+// only with the --inherit option and takes the inherit-only files out
+// of "with none".
+func TestSummaryLineClauses(t *testing.T) {
+	cases := []struct {
+		name    string
+		results []FileResult
+		inherit bool
+		want    string
+	}{
+		{"empty", nil, false, "0 files checked: 0 with a licence, 0 with none"},
+		{"one file with none, singular", []FileResult{{}}, false,
+			"1 file checked: 0 with a licence, 1 with none"},
+		{"malformed SPDX line with no licence is none",
+			[]FileResult{{Detection: Detection{Expressions: []Expression{{Text: "mit unlicense", Malformed: true}}}}}, false,
+			"1 file checked: 0 with a licence, 1 with none"},
+		{"unknown SPDX id is a licence",
+			[]FileResult{{Detection: Detection{Expressions: []Expression{
+				{Text: "FooBar-9", Licenses: []ExpressionID{{ID: "FooBar-9"}}, Malformed: true},
+			}}}}, false,
+			"1 file checked: 1 with a licence, 0 with none"},
+		{"one licence file not identified, singular",
+			[]FileResult{{Detection: Detection{LicenceFile: true}}}, false,
+			"1 file checked: 0 with a licence, 0 with none, 1 licence file not identified"},
+		{"licence files not identified, plural",
+			[]FileResult{{Detection: Detection{LicenceFile: true}}, {Detection: Detection{LicenceFile: true}}}, false,
+			"2 files checked: 0 with a licence, 0 with none, 2 licence files not identified"},
+		{"one cut short",
+			[]FileResult{{Truncated: true, Detection: Detection{Matches: []Match{
+				{LicenseIDs: []string{"MIT"}, Score: 100, Method: MatchTypeSpdx},
+			}}}}, false,
+			"1 file checked: 1 with a licence, 0 with none, 1 cut short"},
+		{"one skipped (binary)", []FileResult{{Binary: true}}, false,
+			"0 files checked: 0 with a licence, 0 with none, 1 skipped (binary)"},
+		{"one unreadable", []FileResult{{Err: errors.New("permission denied")}}, false,
+			"0 files checked: 0 with a licence, 0 with none, 1 unreadable"},
+		{"one not regular file, singular", []FileResult{{NotRegular: true}}, false,
+			"0 files checked: 0 with a licence, 0 with none, 1 not regular file"},
+		{"not regular files, plural", []FileResult{{NotRegular: true}, {NotRegular: true}}, false,
+			"0 files checked: 0 with a licence, 0 with none, 2 not regular files"},
+		{"all together", sampleResults(), false,
+			"10 files checked: 7 with a licence, 2 with none, 1 licence file not identified, 2 cut short, 1 skipped (binary), 1 unreadable, 1 not regular file"},
+	}
+	for _, tc := range cases {
+		if got := summaryLine(tc.results, tc.inherit); got != tc.want {
+			t.Errorf("%s: summaryLine = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+
+	// The inherit clause, over results whose inheritance NewReport has
+	// worked out: with the option the two plain files count once each as
+	// inheriting one, without it they count with none.
+	inherited := NewReport([]FileResult{
+		inheritLicence("LICENSE", "MIT"),
+		inheritPlain("a.go"),
+		inheritPlain("b.go"),
+	})
+	if got, want := summaryLine(inherited.Results, true), "3 files checked: 1 with a licence, 0 with none, 2 inherit one"; got != want {
+		t.Errorf("inherit clause = %q, want %q", got, want)
+	}
+	if got, want := summaryLine(inherited.Results, false), "3 files checked: 1 with a licence, 2 with none"; got != want {
+		t.Errorf("inherit option off = %q, want %q", got, want)
+	}
+	one := NewReport([]FileResult{inheritLicence("LICENSE", "MIT"), inheritPlain("a.go")})
+	if got, want := summaryLine(one.Results, true), "2 files checked: 1 with a licence, 0 with none, 1 inherits one"; got != want {
+		t.Errorf("singular inherit clause = %q, want %q", got, want)
+	}
+}
+
+// TestSummaryLineSumRule checks the sum rule of the counts line over
+// the sample result sets, with and without the inherit option: the
+// files with a licence, with none, the licence files not identified and
+// the files that only inherit add up to the files checked.
+func TestSummaryLineSumRule(t *testing.T) {
+	re := regexp.MustCompile(`(\d+) files? checked: (\d+) with a licence, (\d+) with none(?:, (\d+) licence files? not identified)?(?:, (\d+) inherits? one)?`)
+	sets := [][]FileResult{
+		sampleResults(),
+		spdxExpressionResults(),
+		{},
+		{{}},
+		{{Path: "LICENSE", Detection: Detection{LicenceFile: true}}, inheritPlain("a.go"), inheritPlain("b.go"), {Binary: true}, {Err: errors.New("no")}, {NotRegular: true}},
+	}
+	for _, results := range sets {
+		report := NewReport(results)
+		for _, inherit := range []bool{false, true} {
+			line := summaryLine(report.Results, inherit)
+			m := re.FindStringSubmatch(line)
+			if m == nil {
+				t.Fatalf("summaryLine(%v) = %q, which the sum rule cannot read", inherit, line)
+			}
+			num := func(s string) int {
+				if s == "" {
+					return 0
+				}
+				n, err := strconv.Atoi(s)
+				if err != nil {
+					t.Fatalf("bad count %q in %q", s, line)
+				}
+				return n
+			}
+			n, a, b, c, d := num(m[1]), num(m[2]), num(m[3]), num(m[4]), num(m[5])
+			if a+b+c+d != n {
+				t.Errorf("inherit=%v: %q: %d with a licence + %d with none + %d not identified + %d inherit != %d checked",
+					inherit, line, a, b, c, d, n)
+			}
+		}
+	}
+}
+
+// TestWrapSummary checks the counts line is wrapped at ", " boundaries
+// for the table width: no line wider than the width, the lines joined
+// back with ", " are the line itself, and a line that fits stands on
+// one line. The 111-column line of the sample results wraps into two
+// lines at both 79 and 109 columns.
+func TestWrapSummary(t *testing.T) {
+	long := summaryLine(sampleResults(), false)
+	if w := len([]rune(long)); w <= wideWidth {
+		t.Fatalf("the sample counts line is %d columns wide, want more than %d: %q", w, wideWidth, long)
+	}
+	for _, width := range []int{narrowWidth, wideWidth} {
+		lines := wrapSummary(long, width)
+		if len(lines) != 2 {
+			t.Errorf("wrapSummary at %d gave %d lines, want 2: %q", width, len(lines), lines)
+		}
+		for i, line := range lines {
+			if w := len([]rune(line)); w > width {
+				t.Errorf("wrapSummary line %d at %d is %d columns wide, want at most %d: %q", i+1, width, w, width, line)
+			}
+		}
+		if got := strings.Join(lines, ", "); got != long {
+			t.Errorf("wrapSummary at %d lost text:\ngot  %q\nwant %q", width, got, long)
+		}
+	}
+	// The narrow table breaks after "not identified"; the wide one
+	// keeps "2 cut short" and breaks before "1 skipped (binary)".
+	narrow := wrapSummary(long, narrowWidth)
+	if want := "10 files checked: 7 with a licence, 2 with none, 1 licence file not identified"; narrow[0] != want {
+		t.Errorf("narrow first line = %q, want %q", narrow[0], want)
+	}
+	wide := wrapSummary(long, wideWidth)
+	if !strings.HasSuffix(wide[0], ", 2 cut short") || !strings.HasPrefix(wide[1], "1 skipped (binary)") {
+		t.Errorf("wide wrap = %q, want the break before \"1 skipped (binary)\"", wide)
+	}
+	single := wrapSummary("2 files checked: 2 with a licence, 0 with none", narrowWidth)
+	if len(single) != 1 || single[0] != "2 files checked: 2 with a licence, 0 with none" {
+		t.Errorf("a line that fits was wrapped: %q", single)
 	}
 }

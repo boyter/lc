@@ -111,7 +111,10 @@ func (f *summaryFormatter) Format(w io.Writer, report Report) error {
 		if len(rows) > 0 {
 			_, _ = fmt.Fprint(tw, "\n")
 		}
-		_, _ = fmt.Fprintf(tw, "%s\n", summaryLine(report.Results))
+		// The summary format is not a table: the counts line is
+		// written whole, not wrapped, and never carries the
+		// inherit clause, --inherit being a table option.
+		_, _ = fmt.Fprintf(tw, "%s\n", summaryLine(report.Results, false))
 	})
 }
 
