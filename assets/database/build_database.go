@@ -157,7 +157,7 @@ func run(root string) error {
 	if err != nil {
 		return err
 	}
-	idsPath := filepath.Join(root, "processor", "internal", "detect", "spdx_ids.go")
+	idsPath := filepath.Join(root, "internal", "detect", "spdx_ids.go")
 	src := idListSource(version, licenses, exceptions)
 	if err := os.WriteFile(idsPath, []byte(src), 0o644); err != nil {
 		return fmt.Errorf("writing %s: %w", idsPath, err)

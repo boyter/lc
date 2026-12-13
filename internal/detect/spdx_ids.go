@@ -9,8 +9,9 @@
 package detect
 
 // spdxLicenceDataVersion is the release of SPDX license-list-data the
-// licence data and these lists come from. processor.SpdxDataVersion
-// returns it, and "lc --version" names it.
+// licence data and these lists come from. The processor package
+// exposes it as processor.SpdxDataVersion, and "lc --version"
+// names it.
 const spdxLicenceDataVersion = "3.29.0"
 
 // spdxLicenseIds are the SPDX licence ids lc knows, deprecated ones

@@ -8,8 +8,9 @@
 
 set -euo pipefail
 
-# Always run from the directory holding this script, so ./processor is
-# found no matter where we are called from.
+# Always run from the directory holding this script, so ./... (the
+# processor facade, internal/detect and the rest) is found no matter
+# where we are called from.
 cd "$(dirname "$0")"
 
 go test -race -timeout 30m "$@" ./...

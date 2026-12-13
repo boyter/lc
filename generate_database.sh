@@ -7,9 +7,10 @@
 # It stops at the first failure, so nothing half built is left behind:
 #
 #  1. assets/database writes licence_database.json and
-#     processor/spdx_ids.go, the licence and exception id lists;
+#     internal/detect/spdx_ids.go, the licence and exception id lists;
 #  2. go generate runs scripts/include.go, which copies the database into
-#     the processor package, where processor/licence_data.go embeds it;
+#     the internal/detect package, where internal/detect/licence_data.go
+#     embeds it;
 #  3. every test runs, so a change in the data is seen at once.
 
 set -euo pipefail

@@ -8,7 +8,7 @@ old `NOTES.md` (detection rules, still current) and `what-we-look-at.md`
 
 The file name alone is not enough: it catches source code (`bsd_socket.c`,
 `legal.go`) and Java names (`org.apache.commons.lang.txt`). So every file
-is put into one of four kinds (`processor/filekind.go`):
+is put into one of four kinds (`internal/detect/filekind.go`):
 
 - **KindLicence**: a licence name with no extension or a plain-text one:
   `.md` `.markdown` `.txt` `.text` `.rst` `.html` `.htm` `.adoc` `.old`

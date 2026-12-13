@@ -11,15 +11,15 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ```bash
 go build                        # Build binary
 go test ./...                   # Run all tests
-go test -v -run TestName ./processor/  # Run a single test
-gofmt -s -w main.go processor assets/database scripts  # Format code
+go test -v -run TestName ./internal/detect/  # Run a single test
+gofmt -s -w main.go processor internal assets/database scripts  # Format code
 golangci-lint run               # Lint
 ./check.sh                      # Full verification (fmt, vet, lint, test, accuracy, cross-compile)
 ./race.sh                       # Full test run with race detection (run by hand; takes minutes and several GB)
 ./fuzz.sh 60                    # Fuzz all targets for 60s each (run by hand)
 ```
 
-Tests are slow: the `processor` package takes about 22 s. Race and fuzz tests are run by hand, never by default.
+Tests are slow: the `internal/detect` package takes about 22 s. Race and fuzz tests are run by hand, never by default.
 
 ### Regenerating the License Database
 
@@ -27,7 +27,7 @@ Tests are slow: the `processor` package takes about 22 s. Race and fuzz tests ar
 ./generate_database.sh          # Build DB, copy JSON, run go generate, test
 ```
 
-This builds `assets/database/`, produces `licence_database.json` in the repository root, then `go generate` (via `scripts/include.go`) copies it to `processor/licence_database.json`, where `processor/licence_data.go` embeds it with `//go:embed`. The data loads lazily, only when detection first runs.
+This builds `assets/database/`, produces `licence_database.json` in the repository root, then `go generate` (via `scripts/include.go`) copies it to `internal/detect/licence_database.json`, where `internal/detect/licence_data.go` embeds it with `//go:embed`. The data loads lazily, only when detection first runs.
 
 ### Accuracy benchmark
 
@@ -41,7 +41,13 @@ go run ./assets/accuracy        # Run all sets, print a table
 
 **Entry point:** `main.go` — Cobra CLI. Flags go into `processor.Options`; `run()` builds a `Scanner`, scans, collects `processor.FileResult`s and prints once via a `processor.Formatter`. Exit codes: 0 finished, 1 read/write failure, 2 bad usage.
 
-**`processor/` package:**
+**`processor/` package** — the public facade of the library (plan 4.7), two files:
+- `api.go` — the public surface: type aliases over `internal/detect` (`Detector`, `Scanner`, `Options`, `FileResult`, `Report`, `Formatter`, ...), `NewDetector`, `NewScanner`, `NewFormatter`, `NewReport`, `VersionString`, `SpdxDataVersion`, `ErrInternal`
+- `tree.go` — `Tree`: callers add each file's `Detection`, mark skipped files unseen, `Freeze`, then `Under` returns the `Chain` of licences a file is under; `Chain.Links` and `Chain.Effective`
+
+Everything else, the detection engine, lives in `internal/detect/`, which nothing outside the module can import.
+
+**`internal/detect/` package** (the engine):
 - `scanner.go` — `Scanner.Scan`: walks and reads files (via `gocodewalker`, honouring `.gitignore`/`.ignore`, parallel), calls `Detect` per file, emits one `FileResult` per file, including files with no match
 - `detector.go` — `Detector.Detect`: all detection for one file's contents; loads the database once
 - `detector_spdx.go` — parses `SPDX-License-Identifier:` lines; `spdx_expression.go` parses the expressions
@@ -51,7 +57,7 @@ go run ./assets/accuracy        # Run all sets, print a table
 - `licence_clean.go` — the cleaning into words and word marking the database builder and the matcher share
 - `licence_rules.go` — the "not evil" and ISC/0BSD safety-net rules that run on whatever the matcher found
 - `inherit.go` — the licence each file inherits from the nearest licence file in its folder
-- `processor.go` — `Version`, `Commit`, `CommitID` and `VersionString` the command line prints; `errors_unix.go`/`errors_other.go` — symlink-loop detection on the walk
+- `processor.go` — `Version` and `SpdxDataVersion`; `export.go` — the rules exposed to `processor` for the public `Tree`; `errors_unix.go`/`errors_other.go` — symlink-loop detection on the walk
 - `spdx_document.go` — the SPDX constants shared by the tag-value and JSON writers; `spdx_ids.go` — generated: the SPDX id list and data version
 - `format.go` — `Formatter` interface and `NewFormatter`; one file per format (`format_tabular.go`, `format_json.go`, `format_csv.go`, `format_summary.go`, `format_spdx.go`); a new format is a new file and one line in `format.go`
 - `licence_data.go` — embeds `licence_database.json` (built by `assets/database`, copied by `go generate`); do not edit either by hand

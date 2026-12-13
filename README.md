@@ -404,6 +404,59 @@ Further reading:
 - https://thenewstack.io/spdx-open-source-cheap-compliance-license-can-expensive/
 - https://www.infoworld.com/article/2839560/open-source-software/sticking-a-license-on-everything.html
 
+### Using lc as a library
+
+`lc` is also a Go library, `github.com/boyter/lc/v2/processor`.
+`Detector.Detect(filename, content)` takes the bytes of one file and
+returns everything detected in it. For folder-aware answers, add each
+file to a `Tree` (`Tree.Add`), mark files you skipped, such as binary or
+oversized ones, with `Tree.MarkUnseen`, call `Tree.Freeze`, and ask
+`Tree.Under(path)`: it returns the `Chain` of licences the file can be
+under, nearest first. `Chain.Links` lists the whole chain, file, folder
+licence files and READMEs, with gaps where you marked something unseen;
+`Chain.Effective` gives the nearest answer, the rule the command line's
+inheritance uses. Empty means unknown. Both are safe to call from many
+goroutines.
+
+```go
+package main
+
+import (
+	"fmt"
+
+	"github.com/boyter/lc/v2/processor"
+)
+
+func main() {
+	d := processor.NewDetector()
+	tree := processor.NewTree()
+	add := func(path, content string) {
+		tree.Add(path, d.Detect(path, []byte(content)))
+	}
+	add("LICENSE", "SPDX-License-Identifier: Apache-2.0\n")
+	add("vendor/LICENSE", "SPDX-License-Identifier: MIT\n")
+	add("vendor/foo/bar.go", "// SPDX-License-Identifier: GPL-3.0-only\npackage foo\n")
+	tree.Freeze()
+
+	chain := tree.Under("vendor/foo/bar.go")
+	for _, link := range chain.Links() {
+		fmt.Println(link.Kind, link.Path)
+	}
+	for _, m := range chain.Effective() {
+		fmt.Println("under:", m.LicenseIDs)
+	}
+}
+```
+
+It prints:
+
+```
+file vendor/foo/bar.go
+licence vendor/LICENSE
+licence LICENSE
+under: [GPL-3.0-only]
+```
+
 ### Development
 
 ```

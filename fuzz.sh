@@ -10,8 +10,9 @@
 
 set -euo pipefail
 
-# Always run from the directory holding this script, so ./processor and the
-# corpus under processor/testdata are found no matter where we are called from.
+# Always run from the directory holding this script, so ./internal/detect and
+# the corpus under internal/detect/testdata are found no matter where we are
+# called from.
 cd "$(dirname "$0")"
 
 SECS=${1:-10}
@@ -52,7 +53,7 @@ run_target() {
 		fi
 	fi
 	echo "== $target for ${SECS}s"
-	go test -tags fuzz ./processor/ -run '^$' -parallel=2 -fuzz "^${target}\$" -fuzztime "${SECS}s" -count=1
+	go test -tags fuzz ./internal/detect/ -run '^$' -parallel=2 -fuzz "^${target}\$" -fuzztime "${SECS}s" -count=1
 	echo "== $target done"
 }
 
