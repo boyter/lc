@@ -26,7 +26,7 @@ is put into one of four kinds (`processor/filekind.go`):
 The name test itself looks for, in any letter case:
 
     "li[cs]en[cs]e(s?)", "legal", "copy(left|right|ing)", "unlicense",
-    "notice(s?)", "l?gpl([-_ v]?)(\\d\\.?\\d)?", "bsd", "mit", "apache"
+    "notice(s?)", "(?:agpl|l?gpl)([-_ v]?)(\\d\\.?\\d)?", "bsd", "mit", "apache"
 
 A licence word with a version glued straight onto it also counts, with no
 dash or dot between: `COPYINGv2`, `LICENSEv3`, `COPYING2`. The suffix has
@@ -65,9 +65,11 @@ there for.
    folder holds no licence file, so a `LICENSE` in the folder always
    wins.
 
-A licence file that holds none of a licence's text but names it, and is
-short enough to be a notice of one licence rather than a page about them,
-answers with that licence at the same low confidence, marked `named`.
+A licence file that holds none of a licence's text but names it ("This
+project is released under the MIT license"), and is short enough to be a
+notice of one licence rather than a page about them, answers with that
+licence at a reduced confidence, marked `named`. A file that only names
+licences in the long run is left alone.
 
 Everything a notice finds is marked as such: `notice`, `notice in
 README`, `named in README` or `named`. The leftovers rule and the
@@ -77,19 +79,80 @@ the file does, answers nothing.
 
 ## Matching
 
-Licence texts are matched by aligned span, not by keywords: each record in
-the database holds its cleaned words plus the ranges the SPDX template
-marks optional, and a match must align over enough of the text to be
-confirmed. A file can hold several licences: the best match is taken out
-and the rest is tried again, and a second licence counts only if it covers
-different text. That is what keeps the old MIT-as-JSON false positive
-away: JSON's text is mostly MIT's, but a real MIT file leaves nothing that
-only JSON explains.
+Licence texts are matched by aligned span, not by keywords. Each record in
+the database holds its cleaned words plus the ranges the SPDX
+`standardLicenseTemplate` marks optional, and a match is confirmed only
+when the licence's words are found in order on one diagonal of the file's
+words. A whole run of words the span does not explain, or of licence words
+missing from it, rules the licence out. A licence with its end missing
+still counts when everything present matches and at least 60% of it is
+there.
 
-The licence data itself is SPDX licence list data: `assets/database` holds
-the release lc carries, `assets/database/spdx-version` records which, and
-`lc --version` prints it. Ids SPDX has retired are kept so their texts are
-still found, but they answer with the current id of the same licence.
+A file can hold several licences: the best match is taken out and the rest
+is tried again, and a second licence counts only if it covers different
+text. That is what keeps the old MIT-as-JSON false positive away: JSON's
+text is mostly MIT's, but a real MIT file leaves nothing that only JSON
+explains. A span may run a little past its own licence into the next one
+and hide it; that tail is kept for the next round, so a GPL-2.0 file with
+an MIT section after it reports both. A short licence is never hidden
+behind a long one by the ranking either: spans are weighed for their size,
+and a rival vetoes only when it covers at least 90% as much.
+
+A record whose unique phrases are not in the file is not dropped at once
+when its word coverage is at the top and nothing ties it: real files often
+leave out the title lines the phrases came from, which is how font
+licences were being missed. A tie stays a miss.
+
+### Licences that are near copies of each other
+
+Several licences are one text with a small difference, so the matcher has
+rules that refuse to guess:
+
+- A candidate whose text is a near copy of a rival's — 90% of its words
+  sit in the rival's, and it is no longer than the rival's — answers only
+  when the file holds the words that set it apart: the runs of its text
+  the rival's text lacks. When it does not, the rival answers if the file
+  holds one of the rival's own, and nothing answers when it holds none.
+- When a file stops before the part that tells two near-identical licences
+  apart, the shorter licence fits the head of the longer one and nothing
+  else decides it, so lc answers nothing for that span.
+- Identical texts answer the base id. `MPL-2.0-no-copyleft-exception` has
+  exactly `MPL-2.0`'s text, so a file gets `MPL-2.0` unless it carries the
+  words of the other name outside the licence text.
+
+The same care goes into naming a licence:
+
+- A licence text says neither "only" nor "or later", so a bare GNU text
+  answers the `-only` id. `-or-later` answers only when the file's own
+  prose grants a later version of the licence lc found: the same family
+  (Lesser, Affero, Free Documentation or plain GPL) and the same version.
+  "GPL version 3 or any later version" in an AGPL-3.0 file does not make it
+  `AGPL-3.0-or-later`.
+- A licence whose template marks most of its text optional — the LGPL v3
+  text carries the whole GPL v3 inside one optional block — is also baked
+  as the part before that block, so a `COPYING.LESSER` file holding only
+  the LGPL part still answers `LGPL-3.0-only`.
+
+### Bundles
+
+A `NOTICE` file, or a `COPYING` file, may hold licence texts and the
+notice of the code they cover. When the texts leave a large part of the
+file unexplained, a notice that names its own licence stands beside them
+and both are reported; when the texts explain the file, a notice inside
+them is only a guess at the text and is refused. A header that names a
+licence family the file's own text contradicts is refused too: LGPL-3.0
+has no standard header of its own, and its notice was being answered with
+the GPL-3.0 header.
+
+## The licence data
+
+The data is SPDX licence list data: `assets/database` holds the release lc
+carries (list 3.29.0, 740 licences), `assets/database/spdx-version`
+records which, and `lc --version` prints it. Ids SPDX has retired are kept
+so their texts are still found, but they answer with the current id of the
+same licence. A text whose template is mostly optional is baked twice,
+whole and without the optional block, so a file that stops before the
+block is still proposed.
 
 ## Inheritance
 
@@ -99,6 +162,49 @@ the directory being scanned. If the nearest licence file could not be
 identified, nothing is inherited rather than looking further up. Stated and
 inherited licences are always kept apart; the table shows inheritance only
 with `--inherit`, JSON and CSV always carry it.
+
+## The table
+
+The default table is 79 columns wide, rules included, like `scc`'s: a rule
+above and below the header and one at the end, the confidence
+right-aligned to one decimal, long paths shortened from the front with
+`~` while keeping the file name. The Note column is kept narrow so the
+whole table fits 79 columns whatever the notes are, so a note is one of a
+few short words:
+
+    notice, named, README, inh., short, unknown, malformed
+
+A licence file nothing was identified in prints "unidentified" as its
+licence, not as a note.
+
+`--wide` prints a fixed 109-column table instead, the notes whole and a
+path shortened only if it is still too long for its column. `--ci` draws
+the rules with ASCII `-` in both widths, for logs that are not UTF-8.
+With `--inherit` every inherited licence gets its own row: the id in the
+Licence column with `-` as the confidence, `inh.` as the note in the narrow
+table and the path of the licence file in the wide one. A file with SPDX
+expressions gets one row per distinct expression text. Unreadable, binary
+and not-regular files get no row. The line at the end says how many files
+were checked and how many were left with no licence found.
+
+## Failures, panics and stopping
+
+A file that cannot be read is that file's error: the path and the message
+go to stderr, the other files carry on, and the exit code is 1.
+
+A panic inside one file's detection is a bug in lc, not a bad file. It is
+turned into an `InternalPanicError` that carries the panic value and the
+stack and matches `errors.Is(err, ErrInternal)`. That file's result
+carries it, so it is printed like any other failure, and `Scan` returns an
+error matching `ErrInternal` too, so a caller that only checks the
+returned error still sees the failure. One bad file does not stop the
+scan.
+
+The scan takes a `context.Context`. Ctrl-C or SIGTERM cancels it: the walk
+stops, files still waiting in the queue are dropped rather than detected,
+the queue is drained, nothing is emitted and `Scan` returns
+`context.Canceled`. `lc` prints "interrupted" on stderr and exits 1. A
+second Ctrl-C kills the process at once.
 
 ## History: how 1.3 worked
 

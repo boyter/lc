@@ -4,104 +4,155 @@ There was no changelog before 2.0.0. Versions up to and including 1.3.1
 (2018) were dual-licensed under MIT or the UNLICENSE; 2.0.0 is the first
 release of the rewrite that began in 2023.
 
-## 2.0.0
+## 2.0.0-rc.1
 
-### Breaking changes
+The whole project, including any code you import from it, is now under the
+GNU Affero General Public License v3.0 only. The Go module is
+`github.com/boyter/lc/v2`, so install with
+`go install github.com/boyter/lc/v2@latest`.
 
-- **Licence: AGPL-3.0-only.** The whole project, including any code you
-  import from it, is now under the GNU Affero General Public License v3.0
-  only. Releases up to and including 1.3.1 remain MIT or Unlicense.
-- **Module path.** The Go module is now `github.com/boyter/lc/v2`; install
-  with `go install github.com/boyter/lc/v2@latest`.
-- **Library API rewritten.** The v1 entry points `GuessLicense`,
-  `LoadDatabase` and the `LicenceGuesser` type, and the exported `License`
-  fields on the results, are gone. The library is now `Scanner`,
-  `Detector`, `Report` and `Formatter` in `github.com/boyter/lc/v2/processor`.
-- **Flags removed.** `--confidence`, `--deepguess`, `--filesize`,
-  `--licensefiles`, `--pathblacklist` and `--extblacklist` no longer exist.
-  `--exclude-dir` replaces `--pathblacklist` (`.git`, `.hg` and `.svn` are
-  always excluded); `--include-ext` replaces the extension allowlist side
-  of `--extblacklist`; `--max-size` replaces `--filesize` (now "bytes of
-  each file to check", default 100000). The SPDX flags are renamed with
-  dashes: `--document-name`, `--package-name`, `--document-namespace`.
-- **Output formats.** `xlsx` and `progress` are gone. `json`, `csv`,
-  `summary` and `tabular` are new in this shape, and `spdx` produces
-  SPDX 2.3 documents (1.3.1 produced SPDX 2.1).
-- **JSON layout changed.** Results are one JSON array with lower-case
-  keys (`path`, `license_file`, `matches`, `expressions`, `inherited`,
-  `truncated`, `binary`, `not_regular`, `error`), sorted by path, and every
-  file is listed, found or not.
-- **Files without a match.** 1.3.1 printed a best guess such as
-  `NOASSERTION` for everything. 2.0.0 keeps them apart: the table lists
-  only files with a result, then a count line of files with none; JSON and
-  CSV list every file with empty matches. Nothing is guessed into an
-  answer.
-- **Output writing.** `-o` now overwrites its file, and writes it only
-  after the whole scan. 1.3.1's CSV mode appended, so a second run doubled
-  the file.
+### Detection
 
-### Added
-
-- Detection matches licence texts by aligned span instead of keywords, and
-  reports several licences in one file (plan 2.5, 2.7).
-- Short licence notices and standard headers in comments, and bare names
-  in READMEs, are recognised, at reduced confidence and marked in the
-  output (plan 2.6).
+- Texts are matched by aligned span instead of keywords: the words of a
+  licence are aligned in order onto the file, and a match is confirmed only
+  when enough of the licence is really there (plan 2.5).
+- A file holding several licences reports every one: the best span is taken
+  out and the rest is matched again. A span that runs a little past its
+  licence into the next one keeps that tail for the next round, so a
+  GPL-2.0 file with an MIT section after it reports both (plan 2.7).
+- Licence texts are now SPDX licence list data 3.29.0: 740 licences and 86
+  exceptions, where 1.3.1 carried a hand-copied list of an unrecorded
+  version. `scripts/fetch_spdx.sh VERSION` downloads, checks and copies in
+  a release (plan 4.1).
+- A licence is reported as one id. A bare text says neither "only" nor "or
+  later", so it answers the `-only` id, which claims fewer rights. A
+  `-or-later` id answers only when the file itself grants a later version
+  in its own prose, of the same family and the same version: "GPL version 3
+  or any later version" no longer turns an AGPL-3.0 file into
+  `AGPL-3.0-or-later` (plan 2.5).
+- Ids whose texts are one and the same answer the base id, the shortest:
+  `MPL-2.0` no longer comes with `MPL-2.0-no-copyleft-exception`, and
+  `OFL-1.1` with `OFL-1.1-RFN`. Another id answers only when the file
+  carries the words that set it apart.
+- Ids SPDX has retired are answered by their current id: `GPL-2.0` text
+  answers `GPL-2.0-only`. A file whose SPDX line says `GPL-2.0` is still
+  reported as it said it (plan 4.1).
+- A licence whose template marks most of its text optional is also baked
+  without that block, so a file holding only the part before it can be
+  matched. The LGPL v3 text carries the whole GPL v3 inside it, and
+  `COPYING.LESSER` files still answer `LGPL-3.0-only` (plan 4.1).
+- A licence whose text is a near copy of another's answers only when the
+  file holds the words that tell it apart. A file that stops before the
+  part that tells two near-identical licences apart answers nothing rather
+  than guessing (plan 4.1).
+- A licence with its end cut off still counts when everything present
+  matches and at least 60% of it is there (plan 4.1).
+- Short notices and standard headers are recognised where a licence is
+  stated without its text: a licence file up to 90%, a source file's first
+  comment block up to 90%, a README's notice up to 60% and a bare name in a
+  README up to 40%, each marked in the output (plan 2.6).
+- A short licence file that holds no text, only a licence's name ("This
+  project is released under the MIT license"), answers that name marked
+  `named`.
+- A `NOTICE` file that holds licence texts and an Apache notice reports the
+  notice beside them: when the texts leave a large part of the file
+  unexplained, a notice that names its own licence stands beside them
+  instead of being refused as a guess at the text.
 - `SPDX-License-Identifier:` lines are parsed as full SPDX expressions,
   with `AND`, `OR`, `WITH`, `+` and parentheses (plan 2.3).
-- Files that state nothing show the licence inherited from the nearest
-  licence file in their folder, kept apart from what the file states;
-  `--inherit` shows it in the table (plan 1.6).
-- An accuracy benchmark in `assets/accuracy`, run by `check.sh` so
-  regressions fail CI (plan 2.1).
-- Exit codes: 0 finished, 1 something could not be read or written, 2 bad
-  usage (plan 1.4).
-- Files are scanned in parallel (plan 3.2) and the licence data is embedded
-  with `go:embed` and loaded lazily, so scanning starts quickly and uses
-  little memory until detection runs (plan 3.1).
-- The licence data is SPDX licence list data 3.29.0 (2026-09-16), 740
-  licences and 86 exceptions, where 1.3.1 carried a hand-copied list of an
-  unrecorded version. `scripts/fetch_spdx.sh VERSION` downloads, checks and
-  copies in a release, and `lc --version` names the one this build carries
-  (plan 4.1).
-- The SPDX documents `lc -f spdx` and `-f spdx-json` write name the licence
-  list their ids come from, in `LicenseListVersion` / `licenseListVersion`
-  (plan 4.1).
-- Read errors are reported per file instead of ignored, and only the first
-  `--max-size` bytes of each file are checked (plan 1.4).
+- Files that state nothing inherit the licence of the nearest identified
+  licence file in their folder or a parent folder (plan 1.6).
+- `COPYINGv2` and friends, a licence word with a version glued onto it, the
+  `NOTICE` file an Apache project ships, and names beginning `AGPL` count
+  as licence files.
 - Fixed long-standing false positives: MIT was often reported as JSON
-  (plan 2.5.1) and ISC as 0BSD (plan 2.5.2).
+  (plan 2.5.1) and ISC as 0BSD (plan 2.5.2). A file stating the lead-in of
+  a conditions paragraph no longer answers `MIT-0`.
+- The accuracy benchmark in `assets/accuracy` runs over the three sets
+  offline, and `check.sh` fails on a drop (plan 2.1).
 
-### Fixed
+### Output
 
-- Every command line flag actually works; in 1.3.1 they did not
-  (plan 1.3).
-- A licence is reported as one id. A licence text says neither "only" nor
-  "or later", so `GPL-2.0-only` and `GPL-2.0-or-later` were both reported
-  for one `COPYING`. Now the text answers the `-only` id, which claims
-  fewer rights, unless the file itself grants a later version outside the
-  licence text (plan 2.5).
-- Ids SPDX has retired are answered by their current id: `GPL-2.0` text
-  answers `GPL-2.0-only`, where 2.0.0-rc.1 led with the retired bare id.
-  A file whose SPDX line says `GPL-2.0` is still reported as it said it
-  (plan 4.1).
-- A licence whose 3.29.0 text is mostly one optional block — the LGPL v3
-  text carries the whole GPL v3 inside it — is baked with and without
-  that block, so the `COPYING.LESSER` files holding only the LGPL part
-  still answer `LGPL-3.0-only`. A file stating the lead-in of a
-  conditions paragraph no longer answers `MIT-0`, the licence with no
-  conditions (plan 4.1).
-- A file holding a GNU GPL v2 text without its appendix no longer answers
-  `AGPL-1.0-only`: a candidate whose text is a near copy of a rival's
-  answers only when the file holds the candidate's distinguishing words,
-  the runs of its text the rival's lacks; when it does not, the rival
-  answers if the file holds one of its own, and nothing answers if it
-  holds neither (plan 4.1).
-- A licence reported under two identical-text ids reports one: the base,
-  the shortest. `MPL-2.0` came with `MPL-2.0-no-copyleft-exception` and
-  `OFL-1.1` with `OFL-1.1-RFN`. Another id is answered only when the file
-  carries its distinguishing words as one run of its own outside the
-  licence text (plan 2.5).
-- `COPYINGv2` and friends, a licence word with a version glued onto it,
-  and the `NOTICE` file an Apache project ships are licence files, so
-  their text is matched (plan 2.4).
+- One id per licence per file, as above; a file no longer lists
+  `GPL-2.0-only` and `GPL-2.0-or-later` side by side.
+- Every file is listed in `json` and `csv`, found or not. The table lists
+  only files with a result and then a count line of files with none: 1.3.1
+  printed a best guess such as `NOASSERTION` for everything.
+- JSON layout changed: one array with lower-case keys (`path`,
+  `license_file`, `matches`, `expressions`, `inherited`, `truncated`,
+  `binary`, `not_regular`, `error`), sorted by path.
+- The default table fits 79 columns in the style of `scc`, with a short
+  Note column; `--wide` gives a fixed 109-column table with the notes
+  whole; `--ci` draws the rules with ASCII dashes. With `--inherit` each
+  inherited licence gets its own row.
+- `spdx` and `spdx-json` produce SPDX 2.3 documents naming the licence list
+  their ids come from, and give every file an MD5, SHA-1 and SHA-256
+  checksum (1.3 gave SHA-1 and SHA-256 only; 1.3.1 produced SPDX 2.1).
+- An SPDX expression with an exception is counted whole in the summary:
+  `Apache-2.0 WITH LLVM-exception` no longer counts as plain Apache-2.0.
+- A match says how it was made: `Text`, `SPDX`, `Notice`, `notice in
+  README`, `named in README` or `named`.
+- Read errors are reported per file instead of ignored (plan 1.4).
+- `-o` overwrites its file and writes it only after the whole scan. 1.3.1's
+  CSV mode appended, so a second run doubled the file.
+- A panic in one file's detection becomes a typed internal error
+  (`errors.Is(err, ErrInternal)`, with the panic value and the stack) and
+  `Scan` returns it too. One bad file does not stop the scan.
+
+### CLI
+
+- Cobra replaces urfave/cli; short flag letters for the long flags are gone
+  (`-c`, `-dg`, `-fs`, `-lf`, `-pbl`, `-xbl`, `-dn`, `-pn`, `-dns`).
+- `--ci`, `--hidden`, `--inherit`, `--wide` are new.
+- Exit codes: 0 finished, 1 something could not be read or written or the
+  scan was interrupted, 2 bad usage (plan 1.4).
+- Ctrl-C or SIGTERM stops the scan cleanly and exits 1 with "interrupted";
+  a second Ctrl-C kills it at once.
+- `--version` prints the commit and the licence list version.
+
+### Library
+
+- The library is `Scanner`, `Detector`, `Report` and `Formatter` in
+  `github.com/boyter/lc/v2/processor`, safe to use from many goroutines.
+- `Scanner.Scan` takes a `context.Context`: cancelling it stops the walk,
+  drops queued files and returns `context.Canceled`.
+- `Detector` loads the licence data on the first file that needs it, so a
+  scan of SPDX lines alone never pays for the load.
+- The vector comparison helpers `Concordance`, `BuildConcordance` and
+  `Relation` stay exported, but nothing in lc scores a file with them any
+  more.
+
+### Performance
+
+- Files are scanned in parallel, one worker per CPU, with the results
+  collected at the end sorted by path (plan 3.2).
+- The licence data is embedded with `go:embed` and loaded only when needed,
+  and the binary dropped the 9 MB generated source file: the binary is
+  smaller and an empty directory costs milliseconds and a few MB (plan 3.1).
+- A long `SPDX-License-Identifier:` line is scanned in linear time instead
+  of time with the square of its length.
+- GoReleaser builds linux, macOS and Windows on amd64 and arm64 with
+  checksums, and every archive carries `LICENSE` and the vendored
+  dependencies' licences.
+
+### Removed
+
+- **Library API.** `LicenceGuesser`, `GuessLicense` and `LoadDatabase` are
+  gone, as is the exported `LicenseData` type. On the results, the exported
+  `License` fields `Trie`, `WordSet`, `Keywords`, `LicenseTexts` and
+  `Concordance` are gone: `License` now holds only the ids, the score and
+  the match type. The `aho-corasick` and `levenshtein` dependencies went
+  with them.
+- **Flags.** v1's `--confidence` (`-c`), `--deepguess` (`-dg`),
+  `--filesize` (`-fs`), `--licensefiles` (`-lf`), `--pathblacklist` (`-pbl`)
+  and `--extblacklist` (`-xbl`) no longer exist. `--exclude-dir` replaces
+  `--pathblacklist` (`.git`, `.hg` and `.svn` are always excluded),
+  `--include-ext` replaces the extension allowlist side of
+  `--extblacklist`, and `--max-size` replaces `--filesize` (now "bytes of
+  each file to check", default 100000). The SPDX flags are renamed with
+  dashes: `--document-name`, `--package-name`, `--document-namespace`.
+- **Formats.** `progress` and `xlsx` are gone; `json`, `csv`, `summary` and
+  `tabular` are new in this shape.
+- **Matching.** The keyword guesser, the vector-space guesser and the
+  blended guesser, and their confidence cutoff, are gone with the span
+  matcher that replaced them.

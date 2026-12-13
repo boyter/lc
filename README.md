@@ -28,7 +28,7 @@ go install github.com/boyter/lc/v2@latest
 ```
 $ lc --help
 Check directory/file for licenses and list what license(s) a file is under.
-Version 2.0.0 alpha
+Version 2.0.0-rc.1 (commit fb65f9452c17269411b374971cf10f536cf0dc35, SPDX data 3.29.0)
 Ben Boyter <ben@boyter.org>
 
 Usage:
@@ -106,10 +106,10 @@ src/util.py  Apache-2.0       90.0%  notice
 4 files checked, 1 file with no licence found
 ```
 
-The default table fits 80 columns, in the style of `scc`: rules above
-and below the header and at the end, the confidence right-aligned, long
-paths shortened from the front with `~` while keeping the file name, and
-a note cut to a short word (`notice`, `named`, `README`, `inh.`,
+The default table fits 79 columns, rules included, in the style of
+`scc`: rules above and below the header and at the end, the confidence
+right-aligned, long paths shortened from the front with `~` while keeping
+the file name, and a note cut to a short word (`notice`, `named`, `README`, `inh.`,
 `short`, `unknown`, `malformed`) so the Note column fits whatever the
 notes are.
 
@@ -271,8 +271,8 @@ Write the results to a file:
 $ lc -f csv -o results.csv .
 ```
 
-`spdx` and `spdx-json` write an SPDX document with SHA1 and SHA256
-checksums of every file. The output is not reproducible between runs: the
+`spdx` and `spdx-json` write an SPDX document with an MD5, SHA1 and SHA256
+checksum of every file. The output is not reproducible between runs: the
 `Created:` field is the time of the run, and the document namespace is
 random by default. Pinning `--document-namespace` removes only the
 namespace; `Created:` still differs. `SOURCE_DATE_EPOCH` is not honoured.
