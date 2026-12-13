@@ -1,0 +1,47 @@
+# Builds the release binaries. Run by .github/workflows/release.yml on a
+# v2* tag; see plan 4.4.
+#
+# Version comes from the tag without the leading v, and the commit goes
+# into the binary through ldflags so `lc --version` can print it.
+version: 2
+
+builds:
+  - id: lc
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w
+      - -X github.com/boyter/lc/v2/processor.Commit={{ .FullCommit }}
+    goos:
+      - linux
+      - darwin
+      - windows
+    goarch:
+      - amd64
+      - arm64
+
+archives:
+  - id: lc
+    builds:
+      - lc
+    name_template: "lc_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    # AGPL: every download carries the project licence and the licences of
+    # the dependencies bundled in vendor/.
+    files:
+      - LICENSE
+      - src: "vendor/**/LICENSE*"
+        info: "vendor-licenses/{{ .Dir }}/{{ .Base }}"
+
+checksum:
+  name_template: "checksums.txt"
+
+snapshot:
+  version: "{{ incpatch .Version }}-snapshot"
+
+release:
+  # A pushed tag makes a draft; Ben publishes it by hand after checking
+  # (plan 4.4 step 5).
+  draft: true
+  name_template: "{{ .Tag }}"

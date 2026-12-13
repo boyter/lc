@@ -47,9 +47,9 @@ func run() int {
 	rootCmd := &cobra.Command{
 		Use: "lc [flags] [files or directories]",
 		Long: "Check directory/file for licenses and list what license(s) a file is under.\n" +
-			"Version " + processor.Version + "\n" +
+			"Version " + processor.VersionString() + "\n" +
 			"Ben Boyter <ben@boyter.org>",
-		Version: processor.Version,
+		Version: processor.VersionString(),
 		Run: func(cmd *cobra.Command, args []string) {
 			exitCode = work(cmd, args, &options, &flags)
 		},
