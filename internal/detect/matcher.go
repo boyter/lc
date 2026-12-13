@@ -354,6 +354,32 @@ type licenceMatcher struct {
 	// rules look for.
 	net      netFallback
 	hasNgram bool
+	// noticeSamples are the header samples the notice pass tries, in
+	// the order the pass has always tried them, and noticeWordIndex is
+	// the same samples' word counts turned round: per word, the samples
+	// that hold it and how many times. Together they are the notice
+	// pass's pre-check (guessNotice): the pass adds up what a file's
+	// words cover of each sample's counts walking the file's words once
+	// over the index, instead of walking every sample's counts once per
+	// file, and a sample the file covers nothing of is left unaligned.
+	// The two walks total the same integers, so the answers are the
+	// answers the sample-first walk always gave. Built once by
+	// newLicenceMatcher, read only after.
+	noticeSamples   []noticeSample
+	noticeWordIndex map[string][]noticeWordRef
+}
+
+// noticeSample is one header sample of the notice pass: where it sits
+// in recs.
+type noticeSample struct {
+	rec, hi int32
+}
+
+// noticeWordRef is one sample's holding of one word: which sample, and
+// the count the sample's concordance carries for the word.
+type noticeWordRef struct {
+	sample int32
+	count  int32
 }
 
 // newLicenceMatcher decodes the embedded licence data and prepares it:
@@ -593,6 +619,11 @@ func newLicenceMatcher() (*licenceMatcher, error) {
 		m.recs[i].texts = kept
 	}
 
+	// The notice pass's pre-check: the header samples' word counts
+	// turned round, so a file is scored against every sample by walking
+	// its own words once (matcher_notice.go).
+	m.buildNoticeIndex()
+
 	// The named safety-net rules prepare the records they fall back
 	// on; what they look for is named in licence_rules.go, not here.
 	m.initNetFallback()
@@ -811,6 +842,42 @@ func idWords(id string) []string { return strings.Fields(LcCleanText(id)) }
 // that are the licence's own text never count: every file holding the
 // whole text would carry them, and the scattered use of one of the words
 // in the file's prose is not the id's phrase either.
+// buildNoticeIndex turns the header samples' word counts round: per
+// word, the samples that hold it and their counts, and the flat list of
+// the samples the notice pass tries, in the order guessNotice has always
+// tried them (a record with no text of its own is skipped, and so is a
+// deprecated header while its record holds a current one). Built once
+// when the matcher is built; the counts come from the same concordances
+// guessNotice scores against, so the two walks total the same integers.
+func (m *licenceMatcher) buildNoticeIndex() {
+	m.noticeWordIndex = map[string][]noticeWordRef{}
+	for i := range m.recs {
+		if len(m.recs[i].texts) == 0 {
+			// Collapsed into another record: it never answers.
+			continue
+		}
+		hasCurrent := false
+		for _, h := range m.recs[i].headers {
+			if !h.deprecated {
+				hasCurrent = true
+				break
+			}
+		}
+		for hi := range m.recs[i].headers {
+			h := &m.recs[i].headers[hi]
+			if h.deprecated && hasCurrent {
+				continue
+			}
+			si := int32(len(m.noticeSamples))
+			m.noticeSamples = append(m.noticeSamples, noticeSample{rec: int32(i), hi: int32(hi)})
+			for w, c := range h.text.con {
+				m.noticeWordIndex[w] = append(m.noticeWordIndex[w],
+					noticeWordRef{sample: si, count: int32(c)})
+			}
+		}
+	}
+}
+
 func (m *licenceMatcher) chooseTwin(accs []match, words []string, covered []bool) {
 	for i := range accs {
 		if accs[i].hi >= 0 {

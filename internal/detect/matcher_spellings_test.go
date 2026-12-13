@@ -165,10 +165,11 @@ func TestVersionAfterSpellingIsNotStray(t *testing.T) {
 	}
 	for i := range m.recs {
 		for _, ne := range nameEntriesFor(m, i) {
-			if i == lgpl20 && m.nameStated(toks, ne, true) {
+			start, _ := m.nameStated(toks, ne, true)
+			if i == lgpl20 && start >= 0 {
 				t.Errorf("LGPL-2.0 stated by \"lgplv2 1\": %v", ne.toks)
 			}
-			if i == lgpl21 && !m.nameStated(toks, ne, true) {
+			if i == lgpl21 && start < 0 {
 				t.Errorf("LGPL-2.1 not stated by \"lgplv2 1\": %v", ne.toks)
 			}
 		}

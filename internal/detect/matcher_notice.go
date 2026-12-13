@@ -199,7 +199,7 @@ func (m *licenceMatcher) guessNames(content []byte, licenceFile bool) []License 
 	if licenceFile {
 		nameMethod = MatchTypeNamed
 	}
-	toks := strings.Fields(LcCleanText(string(content)))
+	toks, tokLines := nameTokenLines(string(content))
 	if len(toks) == 0 {
 		return nil
 	}
@@ -215,11 +215,15 @@ func (m *licenceMatcher) guessNames(content []byte, licenceFile bool) []License 
 		if named[ne.rec] {
 			continue
 		}
-		if !m.nameStated(toks, ne, licenceFile) {
+		start, end := m.nameStated(toks, ne, licenceFile)
+		if start < 0 {
 			continue
 		}
 		named[ne.rec] = true
-		found = append(found, m.nameLicense(ne.rec, readmeNoticeScore, nameMethod))
+		// The match carries the lines of the words that named the
+		// licence: the mention's first and last token.
+		found = append(found, m.nameLicense(ne.rec, readmeNoticeScore, nameMethod,
+			tokLines[start], tokLines[end-1]))
 	}
 	if len(found) > 0 {
 		return found
@@ -229,14 +233,38 @@ func (m *licenceMatcher) guessNames(content []byte, licenceFile bool) []License 
 	// Only a licence file also reads them the other way round: a file
 	// that is the licence says "under the MIT license" of itself, while
 	// a README may say it of another project's.
-	return m.bareNames(toks, licenceFile, nameMethod)
+	return m.bareNames(toks, tokLines, licenceFile, nameMethod)
 }
 
-// nameLicense builds the match for one record named in a README.
-func (m *licenceMatcher) nameLicense(rec int, score float64, method string) License {
+// nameTokenLines cleans content into the words the naming passes read
+// and, per word, the 1-based line it sits on. It is the word list
+// strings.Fields(LcCleanText(content)) has always given, word for word:
+// the cleaner turns every byte outside [a-z0-9] into a space, so no word
+// crosses a line break and cleaning line by line gives the same words.
+// The lines are what a named match carries: where the words that named
+// the licence sit.
+func nameTokenLines(content string) (toks []string, lines []int) {
+	for i, line := range strings.Split(content, "\n") {
+		ws := strings.Fields(LcCleanText(line))
+		if len(ws) == 0 {
+			continue
+		}
+		toks = append(toks, ws...)
+		for range ws {
+			lines = append(lines, i+1)
+		}
+	}
+	return toks, lines
+}
+
+// nameLicense builds the match for one record named in a README or a
+// licence file, carrying the lines startLine to endLine, inclusive, the
+// words that named it sit on.
+func (m *licenceMatcher) nameLicense(rec int, score float64, method string, startLine, endLine int) License {
 	ids := slices.Clone(m.recs[rec].answer)
 	sort.Strings(ids)
-	return License{LicenseIds: ids, ScorePercentage: score, MatchType: method}
+	return License{LicenseIds: ids, ScorePercentage: score, MatchType: method,
+		StartLine: startLine, EndLine: endLine}
 }
 
 // nameGapWords are the words a name mention may skip between the words
@@ -286,13 +314,14 @@ func glueEq(t string, run []string) bool {
 // License Version 2.0" for "Apache License 2.0") and a licensing word
 // not far before: a name spoken of in passing, far from any word of
 // licensing, is the false positive the plan warns of. It returns the
-// index of the token after the mention: the first token the mention did
-// not read, or -1 when the name is not mentioned. glue is how many of
+// span of the mention in toks, first and last token plus one: the end is
+// the index of the token after the mention, the first token the mention
+// did not read, and -1, -1 when the name is not mentioned. glue is how many of
 // the name's words one file token may be written as, so a word may be
 // written joined with the word after it ("Attribution-NonCommercial"
 // for "Attribution Non Commercial"): nameGlueMax in a licence file,
 // noGlue anywhere else (nameStated).
-func nameMentionedEnd(toks, name []string, glue int) int {
+func nameMentionedEnd(toks, name []string, glue int) (int, int) {
 	for start := 0; start < len(toks); start++ {
 		head := 0
 		for g := 1; g <= glue && g <= len(name); g++ {
@@ -336,10 +365,10 @@ func nameMentionedEnd(toks, name []string, glue int) int {
 			}
 		}
 		if ok && skips <= 4 {
-			return i
+			return start, i
 		}
 	}
-	return -1
+	return -1, -1
 }
 
 // allDigits reports whether t is one or more digits and nothing else.
@@ -435,7 +464,9 @@ func leadVersionForm(name []string) []string {
 // front ("version 2.0 of the Apache License"), or one of the record's
 // ids with its version glued on ("GNU AGPLv3", "GPLv3", "LGPLv2.1").
 // Every spelling still carries the version: a name without one states
-// nothing, as it never did.
+// nothing, as it never did. It returns the span of the mention it
+// accepted, first and last token plus one, or -1, -1 when nothing is
+// stated: the words that named the licence, for the match's lines.
 //
 // Only a licence file gets the other spellings. A README is prose, and
 // its prose names licences that are not the project's own: a dependency's
@@ -443,23 +474,25 @@ func leadVersionForm(name []string) []string {
 // the licence, by contrast, states one licence and nothing else, so its
 // spellings are read as it writes them. In any other file only the
 // SPDX names written the way the data writes them count, as before.
-func (m *licenceMatcher) nameStated(toks []string, ne nameEntry, licenceFile bool) bool {
+func (m *licenceMatcher) nameStated(toks []string, ne nameEntry, licenceFile bool) (int, int) {
 	glue := noGlue
 	if licenceFile {
 		glue = nameGlueMax
 	}
-	if nameMentionedEnd(toks, ne.toks, glue) >= 0 {
-		return true
+	if start, end := nameMentionedEnd(toks, ne.toks, glue); start >= 0 {
+		return start, end
 	}
 	if !licenceFile {
-		return false
+		return -1, -1
 	}
-	if form := leadVersionForm(ne.toks); form != nil && nameMentionedEnd(toks, form, glue) >= 0 {
-		return true
+	if form := leadVersionForm(ne.toks); form != nil {
+		if start, end := nameMentionedEnd(toks, form, glue); start >= 0 {
+			return start, end
+		}
 	}
 	for _, form := range m.idSpellings[ne.rec] {
-		end := nameMentionedEnd(toks, form, glue)
-		if end < 0 {
+		start, end := nameMentionedEnd(toks, form, glue)
+		if start < 0 {
 			continue
 		}
 		// The version the file writes does not go on past the
@@ -469,9 +502,9 @@ func (m *licenceMatcher) nameStated(toks []string, ne nameEntry, licenceFile boo
 		if end < len(toks) && allDigits(toks[end]) {
 			continue
 		}
-		return true
+		return start, end
 	}
-	return false
+	return -1, -1
 }
 
 // licensingWords are the words a name mention needs near it: the name
@@ -503,18 +536,20 @@ const bareNameGap = 4
 // toksGlued reports whether toks hold want's words between from and
 // stop, in order, each its own token or, where a file writes them as
 // one word ("License: GPLv3"), written joined with the words after
-// it. stop may be len(toks); for the id before a licensing word it is
-// that word's position, so the id ends where the word begins. glue is
-// how many of want's words one token may be written as: a README gets
-// noGlue, a licence file nameGlueMax (nameStated).
-func toksGlued(toks []string, from, stop int, want []string, glue int) bool {
+// it, and returns the index of the token after the run, or -1 when the
+// words are not there. stop may be len(toks); for the id before a
+// licensing word it is that word's position, so the id ends where the
+// word begins. glue is how many of want's words one token may be
+// written as: a README gets noGlue, a licence file nameGlueMax
+// (nameStated). The index is the run's end, for the match's lines.
+func toksGlued(toks []string, from, stop int, want []string, glue int) int {
 	if from < 0 || stop > len(toks) || from > stop {
-		return false
+		return -1
 	}
 	pos, j := from, 0
 	for j < len(want) {
 		if pos >= stop {
-			return false
+			return -1
 		}
 		matched := false
 		for g := 1; g <= glue && j+g <= len(want); g++ {
@@ -526,10 +561,10 @@ func toksGlued(toks []string, from, stop int, want []string, glue int) bool {
 			}
 		}
 		if !matched {
-			return false
+			return -1
 		}
 	}
-	return true
+	return pos
 }
 
 // isBareNameWord reports whether t is a word that makes the id beside it
@@ -548,9 +583,11 @@ func isBareNameWord(t string) bool {
 // most files say it. The ids are the ones the SPDX list knows, cleaned
 // the way the data is, so no licence is named here; a bare name scores
 // 40 and says only that the file is named after the licence. nameMethod
-// is how the hit is reported and licenceFile whether the id may also be
-// read before the licensing word.
-func (m *licenceMatcher) bareNames(toks []string, licenceFile bool, nameMethod string) []License {
+// is how the hit is reported, licenceFile whether the id may also be
+// read before the licensing word, and lines, per token of toks, the line
+// it sits on: the match carries the lines of the licensing word and the
+// id beside it.
+func (m *licenceMatcher) bareNames(toks []string, lines []int, licenceFile bool, nameMethod string) []License {
 	if len(m.idList) == 0 {
 		return nil
 	}
@@ -559,8 +596,8 @@ func (m *licenceMatcher) bareNames(toks []string, licenceFile bool, nameMethod s
 		glue = nameGlueMax
 	}
 	type hit struct {
-		rec  int
-		span int
+		rec      int
+		from, to int
 	}
 	var hits []hit
 	seen := map[int]bool{}
@@ -570,40 +607,44 @@ func (m *licenceMatcher) bareNames(toks []string, licenceFile bool, nameMethod s
 		}
 		// The id follows the word within four tokens, longest first so
 		// "Apache-2.0" is not read as a shorter id. In a licence file a
-		// version glued on the stem counts too ("License: GPLv3").
+		// version glued on the stem counts too ("License: GPLv3"). The
+		// mention runs from the licensing word to the last token of the
+		// id, for the match's lines.
 		end := min(len(toks), i+5)
 		for _, e := range m.idList {
 			if len(e.toks) > end-i-1 {
 				continue
 			}
-			if !toksGlued(toks, i+1, len(toks), e.toks, glue) {
+			pos := toksGlued(toks, i+1, len(toks), e.toks, glue)
+			if pos < 0 {
 				continue
 			}
 			if seen[e.rec] {
 				continue
 			}
 			seen[e.rec] = true
-			hits = append(hits, hit{rec: e.rec, span: len(e.toks)})
+			hits = append(hits, hit{rec: e.rec, from: i, to: pos - 1})
 			break
 		}
 		// And the id may come before the word instead, "under the MIT
 		// license", within the same four tokens. Only a licence file
 		// reads it that way: a README that says "MIT licensed" of
-		// another project's software is not naming itself.
+		// another project's software is not naming itself. The mention
+		// runs from the id's first token to the licensing word.
 		if !licenceFile {
 			continue
 		}
 		lo := max(0, i-bareNameGap)
 		for start := i - 1; start >= lo; start-- {
 			for _, e := range m.idList {
-				if !toksGlued(toks, start, i, e.toks, glue) {
+				if toksGlued(toks, start, i, e.toks, glue) < 0 {
 					continue
 				}
 				if seen[e.rec] {
 					continue
 				}
 				seen[e.rec] = true
-				hits = append(hits, hit{rec: e.rec, span: i - start})
+				hits = append(hits, hit{rec: e.rec, from: start, to: i})
 			}
 		}
 	}
@@ -616,7 +657,7 @@ func (m *licenceMatcher) bareNames(toks []string, licenceFile bool, nameMethod s
 	}
 	var out []License
 	for _, h := range hits {
-		out = append(out, m.nameLicense(h.rec, readmeNameScore, method))
+		out = append(out, m.nameLicense(h.rec, readmeNameScore, method, lines[h.from], lines[h.to]))
 	}
 	return out
 }
@@ -786,70 +827,63 @@ func (m *licenceMatcher) guessNotice(words []string, pol noticePolicy, bundle bo
 	for _, w := range words {
 		fileCount[w]++
 	}
+	// The pre-check, the cheap test that keeps a scan over ordinary
+	// source fast: what the file's words cover of each sample's counts
+	// is totalled by walking the file's own words once over the index
+	// the data was built with (buildNoticeIndex), instead of walking
+	// every sample's counts once per file. The two walks total the same
+	// integers, so the bound below refuses and keeps exactly the
+	// samples it always did. A sample the file holds none of totals
+	// nothing and is refused without a word of it being read: that is
+	// the case an ordinary source file's first comment block is, and
+	// the case that used to cost the walk.
+	covered := make([]int, len(m.noticeSamples))
+	for w, r := range fileCount {
+		for _, e := range m.noticeWordIndex[w] {
+			c := min(r, int(e.count))
+			covered[e.sample] += c
+		}
+	}
 	type cand struct {
 		rec, hi              int
 		start, end           int
 		missing, unexplained float64
 	}
 	var cands []cand
-	for i := range m.recs {
-		if len(m.recs[i].texts) == 0 {
-			// Collapsed into another record: it never answers.
+	// The samples in the order they have always been tried: a record
+	// with no text of its own is out, and a deprecated header does not
+	// compete while its record holds a current one (buildNoticeIndex
+	// left those out, in this same order).
+	for si, smp := range m.noticeSamples {
+		h := &m.recs[smp.rec].headers[smp.hi]
+		matched := covered[si]
+		if matched == 0 {
 			continue
 		}
-		// A header of a deprecated id cannot say which of the
-		// record's current ids the notice is: its answer would be
-		// every one of them at once, which is wrong when the notice
-		// names one. While the record has a current header, the
-		// deprecated ones do not compete; a record whose every id is
-		// deprecated still answers through its own headers.
-		hasCurrent := false
-		for _, h := range m.recs[i].headers {
-			if !h.deprecated {
-				hasCurrent = true
-				break
-			}
+		if 1-float64(matched)/float64(len(h.text.words)) > sumAllow*tentativeMul {
+			continue
 		}
-		for hi := range m.recs[i].headers {
-			h := &m.recs[i].headers[hi]
-			if h.deprecated && hasCurrent {
-				continue
-			}
-			matched := 0.0
-			for w, c := range h.text.con {
-				if r := fileCount[w]; r > 0 {
-					if float64(r) < c {
-						matched += float64(r)
-					} else {
-						matched += c
-					}
-				}
-			}
-			if 1-float64(matched)/float64(len(h.text.words)) > sumAllow*tentativeMul {
-				continue
-			}
-			start, end, ov, ok := align(fidx, words, h.text.words)
-			if !ok || !presentEnough(ov, len(h.text.words)) {
-				continue
-			}
-			span := words[start:end]
-			if m.vetoFor(h.text.words, h.text.harm, h.text.opt, h.text.head, span, nil) {
-				continue
-			}
-			// A header that names a different licence version than the
-			// span does is a header of another licence: old boilerplate
-			// of one version fits another version's header a word at a
-			// time, and the version the file names is its own.
-			if versionConflict(h.text.words, span) {
-				continue
-			}
-			if m.nameConflict(i, span) {
-				continue
-			}
-			cands = append(cands, cand{rec: i, hi: hi, start: start, end: end,
-				missing:     1 - float64(ov)/float64(len(h.text.words)),
-				unexplained: 1 - float64(ov)/float64(end-start)})
+		start, end, ov, ok := align(fidx, words, h.text.words)
+		if !ok || !presentEnough(ov, len(h.text.words)) {
+			continue
 		}
+		span := words[start:end]
+		if m.vetoFor(h.text.words, h.text.harm, h.text.opt, h.text.head, span, nil) {
+			continue
+		}
+		// A header that names a different licence version than the
+		// span does is a header of another licence: old boilerplate
+		// of one version fits another version's header a word at a
+		// time, and the version the file names is its own.
+		if versionConflict(h.text.words, span) {
+			continue
+		}
+		if m.nameConflict(int(smp.rec), span) {
+			continue
+		}
+		cands = append(cands, cand{rec: int(smp.rec), hi: int(smp.hi), start: start, end: end,
+			missing:     1 - float64(ov)/float64(len(h.text.words)),
+			unexplained: 1 - float64(ov)/float64(end-start)})
 	}
 	if len(cands) == 0 {
 		return nil, false, 0, 0
