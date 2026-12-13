@@ -245,7 +245,7 @@ $ echo $?
 In short: a valid `SPDX-License-Identifier:` line wins outright; a licence
 file is matched against the full licence texts; a short notice in a comment
 or a README answers with a reduced confidence and is marked `notice`,
-`notice in README` or `named in README`; a file that states nothing
+`notice in README`, `named in README` or `named`; a file that states nothing
 inherits the licence of the nearest identified licence file in its folder.
 See
 [docs/how-it-works.md](docs/how-it-works.md) for the full rules.

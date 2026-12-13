@@ -65,11 +65,15 @@ there for.
    folder holds no licence file, so a `LICENSE` in the folder always
    wins.
 
-Everything a notice finds is marked as such: `notice`, `notice in README`
-or `named in README`. The leftovers rule and the whole-sentence veto apply
-to notices as they do to texts: a notice inside the text of another
-licence, or one that names a different version than the file does, answers
-nothing.
+A licence file that holds none of a licence's text but names it, and is
+short enough to be a notice of one licence rather than a page about them,
+answers with that licence at the same low confidence, marked `named`.
+
+Everything a notice finds is marked as such: `notice`, `notice in
+README`, `named in README` or `named`. The leftovers rule and the
+whole-sentence veto apply to notices as they do to texts: a notice inside
+the text of another licence, or one that names a different version than
+the file does, answers nothing.
 
 ## Matching
 

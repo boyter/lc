@@ -155,15 +155,45 @@ func (m *licenceMatcher) guessReadme(content []byte) []License {
 		res = dropMITOrJSON(content, res)
 		return m.drop0BSDButKeepISC(content, res)
 	}
-	return m.guessNames(content)
+	return m.guessNames(content, false)
 }
 
-// guessNames is what a README says about licences by name, once no text
-// of one is confirmed in it: the SPDX names it holds, one record each,
-// and the bare licence ids a "license" word introduces. A name is only
-// a name: no version is read out of prose, so "released under the GPL"
+// guessLicenceFile is the answer for a licence file: its texts and
+// notices first, and, when the file holds none of them, the licences it
+// names. A licence file that only says "Creative Commons Attribution 4.0
+// International License (CC BY 4.0)" and links to it states a licence as
+// surely as a README does.
+func (m *licenceMatcher) guessLicenceFile(content []byte) []License {
+	if res := m.guess(content); len(res) > 0 {
+		return res
+	}
+	if !noticePrefilter(content) {
+		return nil
+	}
+	if words, _ := m.fileWords(content); len(words) > namedFileWords {
+		return nil
+	}
+	return m.guessNames(content, true)
+}
+
+// namedFileWords is the most words a licence file may hold and still be
+// read as naming a licence rather than talking about them: "Creative
+// Commons Attribution 4.0 International License (CC BY 4.0)" and a link
+// is a licence stated, a page of prose naming five licences is not.
+const namedFileWords = 100
+
+// guessNames is what a file says about licences by name, once no text of
+// one is confirmed in it: the SPDX names it holds, one record each, and
+// the bare licence ids a "license" word introduces. A name is only a
+// name: no version is read out of prose, so "released under the GPL"
 // says nothing at all, and a name without its version cannot match.
-func (m *licenceMatcher) guessNames(content []byte) []License {
+// licenceFile says the file is itself the licence: it is reported as
+// "named", and a bare id may be read before the licensing word too.
+func (m *licenceMatcher) guessNames(content []byte, licenceFile bool) []License {
+	nameMethod := MatchTypeReadmeNotice
+	if licenceFile {
+		nameMethod = MatchTypeNamed
+	}
 	toks := strings.Fields(LcCleanText(string(content)))
 	if len(toks) == 0 {
 		return nil
@@ -184,14 +214,17 @@ func (m *licenceMatcher) guessNames(content []byte) []License {
 			continue
 		}
 		named[ne.rec] = true
-		found = append(found, m.nameLicense(ne.rec, readmeNoticeScore, MatchTypeReadmeNotice))
+		found = append(found, m.nameLicense(ne.rec, readmeNoticeScore, nameMethod))
 	}
 	if len(found) > 0 {
 		return found
 	}
 
 	// The bare ids a "license" word introduces, such as "License: MIT".
-	return m.bareNames(toks)
+	// Only a licence file also reads them the other way round: a file
+	// that is the licence says "under the MIT license" of itself, while
+	// a README may say it of another project's.
+	return m.bareNames(toks, licenceFile, nameMethod)
 }
 
 // nameLicense builds the match for one record named in a README.
@@ -272,12 +305,42 @@ func licensingWordNear(toks []string, start int) bool {
 	return false
 }
 
-// bareNames finds the licence ids a "license" word introduces in a
-// README: "License: MIT", "licensed under Apache-2.0". The ids are the
-// ones the SPDX list knows, cleaned the way the data is, so no licence
-// is named here; a bare name scores 40 and says only that the file is
-// named after the licence.
-func (m *licenceMatcher) bareNames(toks []string) []License {
+// bareNameGap is how far from the licensing word a bare id may sit,
+// tokens, on either side of it.
+const bareNameGap = 4
+
+// toksAre reports whether toks holds want starting at from.
+func toksAre(toks []string, from int, want []string) bool {
+	if from < 0 || from+len(want) > len(toks) {
+		return false
+	}
+	for k, w := range want {
+		if toks[from+k] != w {
+			return false
+		}
+	}
+	return true
+}
+
+// isBareNameWord reports whether t is a word that makes the id beside it
+// the name of the licence the file is under.
+func isBareNameWord(t string) bool {
+	switch t {
+	case "license", "licenses", "licensed", "licence", "licences", "licenced":
+		return true
+	}
+	return false
+}
+
+// bareNames finds the licence ids a "license" word gives in a README or
+// a licence file: "License: MIT", "licensed under Apache-2.0", and the
+// same words the other way round, "under the MIT license", which is how
+// most files say it. The ids are the ones the SPDX list knows, cleaned
+// the way the data is, so no licence is named here; a bare name scores
+// 40 and says only that the file is named after the licence. nameMethod
+// is how the hit is reported and licenceFile whether the id may also be
+// read before the licensing word.
+func (m *licenceMatcher) bareNames(toks []string, licenceFile bool, nameMethod string) []License {
 	if len(m.idList) == 0 {
 		return nil
 	}
@@ -288,9 +351,7 @@ func (m *licenceMatcher) bareNames(toks []string) []License {
 	var hits []hit
 	seen := map[int]bool{}
 	for i, t := range toks {
-		switch t {
-		case "license", "licenses", "licensed", "licence", "licences", "licenced":
-		default:
+		if !isBareNameWord(t) {
 			continue
 		}
 		// The id follows the word within four tokens, longest first so
@@ -300,14 +361,7 @@ func (m *licenceMatcher) bareNames(toks []string) []License {
 			if len(e.toks) > end-i-1 {
 				continue
 			}
-			match := true
-			for k, w := range e.toks {
-				if i+1+k >= end || toks[i+1+k] != w {
-					match = false
-					break
-				}
-			}
-			if !match {
+			if !toksAre(toks, i+1, e.toks) {
 				continue
 			}
 			if seen[e.rec] {
@@ -317,13 +371,39 @@ func (m *licenceMatcher) bareNames(toks []string) []License {
 			hits = append(hits, hit{rec: e.rec, span: len(e.toks)})
 			break
 		}
+		// And the id may come before the word instead, "under the MIT
+		// license", within the same four tokens. Only a licence file
+		// reads it that way: a README that says "MIT licensed" of
+		// another project's software is not naming itself.
+		if !licenceFile {
+			continue
+		}
+		lo := max(0, i-bareNameGap)
+		for _, e := range m.idList {
+			start := i - len(e.toks)
+			if start < lo {
+				continue
+			}
+			if !toksAre(toks, start, e.toks) {
+				continue
+			}
+			if seen[e.rec] {
+				continue
+			}
+			seen[e.rec] = true
+			hits = append(hits, hit{rec: e.rec, span: len(e.toks)})
+		}
 	}
 	if len(hits) == 0 {
 		return nil
 	}
+	method := MatchTypeReadmeName
+	if nameMethod == MatchTypeNamed {
+		method = MatchTypeNamed
+	}
 	var out []License
 	for _, h := range hits {
-		out = append(out, m.nameLicense(h.rec, readmeNameScore, MatchTypeReadmeName))
+		out = append(out, m.nameLicense(h.rec, readmeNameScore, method))
 	}
 	return out
 }

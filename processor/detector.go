@@ -103,7 +103,7 @@ func (d *Detector) Detect(filename string, content []byte) Detection {
 	if matcher := d.matcher; matcher != nil {
 		switch kind {
 		case KindLicence:
-			license = matcher.guess(content)
+			license = matcher.guessLicenceFile(content)
 		case KindReadme:
 			license = matcher.guessReadme(content)
 		default:

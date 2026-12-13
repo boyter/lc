@@ -173,6 +173,8 @@ func matchNote(m Match) string {
 		return "notice in README"
 	case MatchTypeReadmeName:
 		return "named in README"
+	case MatchTypeNamed:
+		return "named"
 	}
 	return ""
 }

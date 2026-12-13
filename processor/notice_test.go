@@ -488,3 +488,67 @@ func TestExplainedFileAddsNoNotice(t *testing.T) {
 		t.Errorf("want [MIT], got %v", got.Matches[0].LicenseIDs)
 	}
 }
+
+// TestNamedLicenceFile is plan 4.6: a licence file that holds none of a
+// licence's text but names it states the licence as surely as a README
+// does, and the answer is marked "named". A file too long to be a notice
+// of one licence, though, only talks about licences: it answers nothing,
+// which is how the third-party lists that ship as a LICENSE are kept out.
+func TestNamedLicenceFile(t *testing.T) {
+	t.Run("named by its SPDX name", func(t *testing.T) {
+		got := testDetector().Detect("LICENSE", []byte("Creative Commons Attribution 4.0 International License (CC BY 4.0)\n\nhttp://creativecommons.org/licenses/by/4.0/\n"))
+		if len(got.Matches) != 1 {
+			t.Fatalf("want one match, got %+v", got.Matches)
+		}
+		m := got.Matches[0]
+		if len(m.LicenseIDs) != 1 || m.LicenseIDs[0] != "CC-BY-4.0" {
+			t.Errorf("LicenseIDs = %v, want [CC-BY-4.0]", m.LicenseIDs)
+		}
+		if m.Method != MatchTypeNamed {
+			t.Errorf("Method = %q, want %q", m.Method, MatchTypeNamed)
+		}
+		if m.Score <= 0 || m.Score > 60 {
+			t.Errorf("Score = %v, want above 0 and at most 60", m.Score)
+		}
+	})
+	t.Run("named with the id before the word", func(t *testing.T) {
+		got := testDetector().Detect("LICENSE", []byte("MarionetteJS is distributed under the MIT license.\n"))
+		if len(got.Matches) != 1 {
+			t.Fatalf("want one match, got %+v", got.Matches)
+		}
+		m := got.Matches[0]
+		if len(m.LicenseIDs) != 1 || m.LicenseIDs[0] != "MIT" {
+			t.Errorf("LicenseIDs = %v, want [MIT]", m.LicenseIDs)
+		}
+		if m.Method != MatchTypeNamed {
+			t.Errorf("Method = %q, want %q", m.Method, MatchTypeNamed)
+		}
+		if m.Score <= 0 || m.Score > 40 {
+			t.Errorf("Score = %v, want above 0 and at most 40", m.Score)
+		}
+	})
+	t.Run("a README may say it of another project", func(t *testing.T) {
+		// The same words in a README are not the README's own licence:
+		// a list of other people's software says "MIT licensed" of it.
+		got := testDetector().Detect("README.md", []byte("# Games\n\n* Godot - Fully featured, MIT licensed, game engine.\n"))
+		if len(got.Matches) != 0 {
+			t.Errorf("a README naming another project's licence should answer nothing, got %+v", got.Matches)
+		}
+	})
+	t.Run("prose about several licences", func(t *testing.T) {
+		body := "This file lists the licences of the software that is redistributed beside it. " +
+			"Each entry below names the licence of one of those projects, and none of them is the " +
+			"licence of this repository. Dygraphs is released under the MIT License. jQuery Sparklines " +
+			"carries the New BSD License. Moment is under the MIT License. Chart.js is under the MIT " +
+			"License. Highlight.js is under the BSD license. Print.js is under the GPL v3 license. " +
+			"Bootswatch is under the MIT License. Select2 is under the MIT License. Typeahead.js is " +
+			"under the MIT License. Read every entry before drawing a conclusion about any of them.\n"
+		if n := len(strings.Fields(LcCleanText(body))); n <= namedFileWords {
+			t.Fatalf("the case holds %d words, want more than namedFileWords", n)
+		}
+		got := testDetector().Detect("LICENSE-REDISTRIBUTED", []byte(body))
+		if len(got.Matches) != 0 {
+			t.Errorf("a long file naming several licences should answer nothing, got %+v", got.Matches)
+		}
+	})
+}
