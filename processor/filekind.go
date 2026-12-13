@@ -59,6 +59,14 @@ var (
 	// org.apache.commons.lang.txt, must start with one, or a package
 	// name mentioning a licence word would count.
 	licenceStartRe = regexp.MustCompile(`^(?:` + licenceWords + `)`)
+
+	// gluedSuffixRe matches a licence word with a version glued straight
+	// onto it, no dash or dot between: COPYINGv2, LICENSEv3, COPYING2,
+	// which is how glibc and others name the versions of a licence they
+	// ship. The suffix has to start with a "v" and a digit or with a
+	// digit, and the licence word has to be at the start of the name, or
+	// "permits.txt" would count because it holds "mit".
+	gluedSuffixRe = regexp.MustCompile(`^(?:` + licenceWords + `)v?[0-9].*$`)
 )
 
 // textExtensions are the extensions of files that hold plain text and can
@@ -100,7 +108,7 @@ func KindOf(filename string) FileKind {
 		return KindReadme
 	}
 
-	if !licenseFileRe.MatchString(name) {
+	if !licenseFileRe.MatchString(name) && !gluedSuffixRe.MatchString(name) {
 		return KindOther
 	}
 

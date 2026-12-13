@@ -3,6 +3,7 @@
 package main
 
 import (
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -293,5 +294,69 @@ func TestCompareBetter(t *testing.T) {
 	}
 	if better(baseReport(), baseReport()) {
 		t.Error("better() = true for an identical report")
+	}
+}
+
+func TestExpectedLabels(t *testing.T) {
+	src := spdxSource{Same: map[string][]string{
+		// A GNU family: one text under the -only and -or-later ids and
+		// the bare id SPDX retired.
+		"GPL-2.0-only":     {"GPL-2.0", "GPL-2.0-only", "GPL-2.0-or-later"},
+		"GPL-2.0-or-later": {"GPL-2.0", "GPL-2.0-only", "GPL-2.0-or-later"},
+		"GPL-2.0":          {"GPL-2.0", "GPL-2.0-only", "GPL-2.0-or-later"},
+		// A twin that is not an only/or-later pair: the base, the
+		// shortest id, is the answer.
+		"MPL-2.0":                       {"MPL-2.0", "MPL-2.0-no-copyleft-exception"},
+		"MPL-2.0-no-copyleft-exception": {"MPL-2.0", "MPL-2.0-no-copyleft-exception"},
+		// An id on its own keeps its name.
+		"MIT": {"MIT"},
+	}}
+	tests := []struct{ id, want string }{
+		{"GPL-2.0-only", "GPL-2.0-only"},
+		{"GPL-2.0-or-later", "GPL-2.0-only"},
+		{"GPL-2.0", "GPL-2.0-only"},
+		{"MPL-2.0", "MPL-2.0"},
+		{"MPL-2.0-no-copyleft-exception", "MPL-2.0"},
+		{"MIT", "MIT"},
+	}
+	for _, tt := range tests {
+		if got := src.expected(tt.id); got != tt.want {
+			t.Errorf("expected(%q) = %q, want %q", tt.id, got, tt.want)
+		}
+	}
+}
+
+func TestExpectedOnRealData(t *testing.T) {
+	src, err := readLicenceTexts(filepath.Join("..", "database", "licenses"))
+	if err != nil {
+		t.Fatalf("readLicenceTexts: %v", err)
+	}
+	// The agreed rule, checked on every text the data holds: a bare GNU
+	// text is labelled with its -only id, and a text shared by ids that
+	// are not an only/or-later pair with the base id. Which ids those
+	// are comes from the data, so none is named here.
+	for id, group := range src.Same {
+		if len(group) < 2 {
+			continue
+		}
+		want := src.expected(id)
+		for _, twin := range group {
+			if got := src.expected(twin); got != want {
+				t.Errorf("text of %s and %s: labels differ, %q and %q", id, twin, want, got)
+			}
+		}
+		if !strings.HasSuffix(want, "-only") && len(want) != 0 {
+			// A group labelled with something other than an -only id
+			// must be labelled with its shortest id, the base.
+			shortest := group[0]
+			for _, g := range group {
+				if len(g) < len(shortest) {
+					shortest = g
+				}
+			}
+			if want != shortest {
+				t.Errorf("text of %s: label %q, want the base %q", id, want, shortest)
+			}
+		}
 	}
 }

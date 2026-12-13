@@ -68,3 +68,16 @@ release of the rewrite that began in 2023.
 
 - Every command line flag actually works; in 1.3.1 they did not
   (plan 1.3).
+- A licence is reported as one id. A licence text says neither "only" nor
+  "or later", so `GPL-2.0-only` and `GPL-2.0-or-later` were both reported
+  for one `COPYING`. Now the text answers the `-only` id, which claims
+  fewer rights, unless the file itself grants a later version outside the
+  licence text (plan 2.5).
+- A licence reported under two identical-text ids reports one: the base,
+  the shortest. `MPL-2.0` came with `MPL-2.0-no-copyleft-exception` and
+  `OFL-1.1` with `OFL-1.1-RFN`. Another id is answered only when the file
+  carries its distinguishing words as one run of its own outside the
+  licence text (plan 2.5).
+- `COPYINGv2` and friends, a licence word with a version glued onto it,
+  and the `NOTICE` file an Apache project ships are licence files, so
+  their text is matched (plan 2.4).

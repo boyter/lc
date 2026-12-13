@@ -55,6 +55,27 @@ var kindTests = []struct {
 	{name: "vendor/foo/LICENSE", want: KindLicence},
 	{name: "com.mit.thing.txt", want: KindOther},
 
+	// A licence word with a version glued straight onto it, no dash or
+	// dot between, and the NOTICE file an Apache project ships. Both
+	// were never matched before, so the glibc COPYINGv2 and a NOTICE
+	// holding an Apache notice were never text matched.
+	{name: "COPYINGv2", want: KindLicence},
+	{name: "COPYINGv3", want: KindLicence},
+	{name: "copyingv2.txt", want: KindLicence},
+	{name: "LICENSEv3", want: KindLicence},
+	{name: "LICENCE2", want: KindLicence},
+	{name: "COPYING2", want: KindLicence},
+	{name: "LICENSE-MIT", want: KindLicence},
+	{name: "LICENCE_APACHE", want: KindLicence},
+	{name: "NOTICE", want: KindLicence},
+	{name: "NOTICE.txt", want: KindLicence},
+	{name: "NOTICE.md", want: KindLicence},
+	{name: "NOTICES", want: KindLicence},
+	{name: "NOTICES.txt", want: KindLicence},
+	{name: "vendor/pkg/NOTICE", want: KindLicence},
+	{name: "NOTICE.go", want: KindLicenceSource},
+	{name: "NOTICE.java", want: KindLicenceSource},
+
 	// Licence-named source code: SPDX lines only.
 	{name: "license.go", want: KindLicenceSource},
 	{name: "legal.go", want: KindLicenceSource},
@@ -107,6 +128,15 @@ var kindTests = []struct {
 	{name: "copying.go", want: KindLicenceSource},
 	{name: "license.key", want: KindLicenceSource},
 	{name: "foo_bsd.xyz", want: KindLicenceSource},
+
+	// Words that hold a licence word inside another word are not licence
+	// files, glued suffix or not: the glued rule needs a version after
+	// the licence word, at the start of the name.
+	{name: "permits.txt", want: KindOther},
+	{name: "mitochondria.txt", want: KindOther},
+	{name: "licencehandler.txt", want: KindOther},
+	{name: "noticehandler.txt.go", want: KindOther},
+	{name: "submission.go", want: KindOther},
 }
 
 func TestKindOf(t *testing.T) {

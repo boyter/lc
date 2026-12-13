@@ -214,7 +214,17 @@ type licenceRecord struct {
 	// deprecated are this record's ids SPDX has replaced, kept so a test
 	// and the JSON output can still name them.
 	deprecated []string
-	texts      []licenceText
+	// variant is the pair of ids of this record that differ only in
+	// whether a later version is allowed, empty when the record has no
+	// such pair. One licence is one licence, so a record with the pair
+	// answers with one of the two, chosen by what the file says.
+	variant licenceVariant
+	// twins is how this record, answering several ids that are not an
+	// only/or-later pair for one identical text, picks the one id to
+	// report: the base unless the file carries an alt's distinguishing
+	// words. Empty when the record needs no such choice.
+	twins licenceTwins
+	texts []licenceText
 	// headers are the short notices of the licence, the second, shorter
 	// kind of sample (plan 2.6): a notice a file may hold without the
 	// whole text. Built in newLicenceMatcher, read only after.
@@ -270,6 +280,10 @@ func newLicenceMatcher() (*licenceMatcher, error) {
 		rec := licenceRecord{ids: er.LicenseIds, ngrams: er.Ngrams}
 		rec.deprecated = er.Deprecated
 		rec.answer = answerIDs(er.LicenseIds, er.Deprecated)
+		rec.variant = variantOf(rec.answer)
+		if !rec.variant.onlySet() {
+			rec.twins = twinOf(rec.answer)
+		}
 		for _, et := range er.Texts {
 			harm := make([]bool, len(et.Words))
 			head := make([]bool, len(et.Words))
@@ -445,6 +459,173 @@ func answerIDs(ids, deprecated []string) []string {
 	return out
 }
 
+// The two suffixes SPDX puts on the ids of a licence whose text is the
+// same for every version of the numbering: one says only that version,
+// the other that version or any later one. Which licences carry them is
+// the data's business; no licence is named here.
+const (
+	onlyIDSuffix    = "-only"
+	orLaterIDSuffix = "-or-later"
+)
+
+// licenceVariant is the pair of ids of one record that differ only in
+// whether a version later than the one matched is allowed. A licence
+// text says neither, so the record holds both ids for one text and lc
+// cannot take the choice from the record alone.
+type licenceVariant struct {
+	// only and later are the two ids, on one base id, or both empty when
+	// the record holds no such pair.
+	only, later string
+}
+
+// variantOf returns the -only and -or-later ids of a record's answer when
+// it holds both on one base id: the ids the data carries, nothing else.
+// A record holding only one of the two, or ids on different base ids, has
+// no variant and reports its answer as it is.
+func variantOf(answer []string) licenceVariant {
+	var only, later string
+	for _, id := range answer {
+		switch {
+		case strings.HasSuffix(id, onlyIDSuffix):
+			if only == "" {
+				only = id
+			}
+		case strings.HasSuffix(id, orLaterIDSuffix):
+			if later == "" {
+				later = id
+			}
+		}
+	}
+	if only == "" || later == "" {
+		return licenceVariant{}
+	}
+	if strings.TrimSuffix(only, onlyIDSuffix) != strings.TrimSuffix(later, orLaterIDSuffix) {
+		return licenceVariant{}
+	}
+	return licenceVariant{only: only, later: later}
+}
+
+// idOf returns the id to answer with for a variant record and a file: the
+// later one when the file itself grants a later version, and the -only
+// one otherwise. A licence text cannot say which of the two it is, and
+// the -only id claims fewer rights, so it is the answer until the file
+// says otherwise.
+func (v licenceVariant) idOf(grantsLater bool) string {
+	if !v.onlySet() {
+		return ""
+	}
+	if grantsLater {
+		return v.later
+	}
+	return v.only
+}
+
+// onlySet reports whether this is a pair of ids at all.
+func (v licenceVariant) onlySet() bool { return v.only != "" && v.later != "" }
+
+// licenceTwins is the choice a record answers several ids for when its
+// texts and templates are one text under more than one name and the names
+// are not the -only and -or-later pair: the base id, the shortest, is the
+// answer, unless the file itself carries the words that tell another of
+// the record's ids from the base. Which ids there are comes from the
+// data; no licence is named here.
+type licenceTwins struct {
+	// base is the id reported when no alt's words are in the file.
+	base string
+	// alts are the record's other ids, each with its distinguishing
+	// words: the words of the id that the base id does not carry.
+	alts []licenceTwin
+}
+
+// licenceTwin is one alternative id of a record and the words that
+// distinguish it from the base.
+type licenceTwin struct {
+	id    string
+	words []string
+}
+
+// twinOf returns the choice for a record's answer when it holds several
+// ids and the answer is not an only/or-later pair. The words of an id are
+// its own cleaned words without the base's, so "x-no-y" over "x" carries
+// "no" and "y". A record with nothing to choose between answers with no
+// twins and reports its answer as it is.
+func twinOf(answer []string) licenceTwins {
+	if len(answer) < 2 {
+		return licenceTwins{}
+	}
+	base := shortestID(answer)
+	out := licenceTwins{base: base}
+	baseWords := idWords(base)
+	for _, id := range answer {
+		if id == base {
+			continue
+		}
+		var words []string
+		for _, w := range idWords(id) {
+			if !slices.Contains(baseWords, w) {
+				words = append(words, w)
+			}
+		}
+		if len(words) > 0 {
+			out.alts = append(out.alts, licenceTwin{id: id, words: words})
+		}
+	}
+	return out
+}
+
+// idWords returns the cleaned words of a licence id, lowercased, the way
+// file words are cleaned.
+func idWords(id string) []string { return strings.Fields(LcCleanText(id)) }
+
+// chooseTwin gives every accepted licence of a record that answers several
+// ids for one identical text the one id it is reported as: the base, the
+// shortest, unless the file carries another id's distinguishing words as
+// one run of its own, in order and at a place no licence was aligned onto.
+// covered holds every span a licence was aligned onto, so a twin's words
+// that are the licence's own text never count: every file holding the
+// whole text would carry them, and the scattered use of one of the words
+// in the file's prose is not the id's phrase either.
+func (m *licenceMatcher) chooseTwin(accs []match, words []string, covered []bool) {
+	for i := range accs {
+		if accs[i].hi >= 0 {
+			continue
+		}
+		tw := m.recs[accs[i].rec].twins
+		if tw.base == "" {
+			continue
+		}
+		id := tw.base
+		for _, alt := range tw.alts {
+			if runUncovered(words, covered, alt.words) {
+				id = alt.id
+				break
+			}
+		}
+		accs[i].ids = []string{id}
+	}
+}
+
+// runUncovered reports whether want appears in the file one word after
+// another, at positions the covered mask does not mark.
+func runUncovered(words []string, covered []bool, want []string) bool {
+	if len(want) == 0 || len(want) > len(words) {
+		return false
+	}
+	for i := 0; i+len(want) <= len(words); i++ {
+		hit := true
+		for j, w := range want {
+			if words[i+j] != w || (i+j < len(covered) && covered[i+j]) {
+				hit = false
+				break
+			}
+		}
+		if hit {
+			return true
+		}
+	}
+	return false
+}
+
 // signature is what a record says it is: the cleaned words of all of its
 // texts and the optional ranges of all of its templates. Two records with
 // the same signature are one licence under two ids.
@@ -596,6 +777,12 @@ type match struct {
 	start, end int
 	origStart  int // start in the words of the whole file, before spans were removed
 
+	// ids are the ids to report, set for a record holding the -only and
+	// -or-later pair of one licence: one licence is one id, and which of
+	// the two depends on what the file says. Empty reports the record's
+	// answer.
+	ids []string
+
 	licLen      int
 	missing     float64
 	unexplained float64
@@ -669,6 +856,11 @@ func (m *licenceMatcher) guessTexts(content []byte) []License {
 	for i := range restIdx {
 		restIdx[i] = i
 	}
+	// covered marks, over the words of the whole file, every word a
+	// licence was aligned onto, whether or not that placement was
+	// reported: a file may hold the same licence twice, and the second
+	// copy is licence text like the first.
+	covered := make([]bool, len(words))
 	for round := 0; round < maxRounds && len(rest) >= minSearch; round++ {
 		fidx := trigramIndex(rest)
 		restCount := make(map[string]int, len(rest))
@@ -808,6 +1000,7 @@ func (m *licenceMatcher) guessTexts(content []byte) []License {
 			top.origStart = restIdx[top.start]
 			accs = append(accs, top)
 		}
+		markCovered(covered, restIdx, top)
 		rest = append(rest[:top.start:top.start], rest[top.end:]...)
 		restIdx = append(restIdx[:top.start:top.start], restIdx[top.end:]...)
 		if restMeta != nil {
@@ -829,6 +1022,9 @@ func (m *licenceMatcher) guessTexts(content []byte) []License {
 		accs = nil
 	}
 	bigLeft := len(rest) >= minLeft && float64(len(rest)) >= bigLeftover*float64(len(words))
+
+	m.chooseVersion(accs, words, covered)
+	m.chooseTwin(accs, words, covered)
 
 	out := m.emit(accs, bigLeft, noticePolicy{})
 	out = dropMITOrJSON(content, out)
@@ -1213,10 +1409,140 @@ func presentEnough(overlap, licLen int) bool {
 	return float64(overlap)/float64(licLen) >= minPresent
 }
 
-// emit turns accepted spans into matches in file order, ids sorted
-// ascending so a record listing several identical-text ids gives the
-// current one first: the deprecated ids are already out of answer, and
-// sorted, "GPL-x.y-only" leads its alternatives. The score is the share
+// markCovered marks the words of the whole file that a span found in the
+// rest lies on.
+func markCovered(covered []bool, restIdx []int, a match) {
+	lo, hi := 0, 0
+	if len(restIdx) > 0 {
+		lo = restIdx[min(a.start, len(restIdx)-1)]
+		if a.end > a.start && a.end-1 < len(restIdx) {
+			hi = restIdx[a.end-1] + 1
+		} else {
+			hi = lo
+		}
+	}
+	for k := lo; k < hi && k < len(covered); k++ {
+		covered[k] = true
+	}
+}
+
+// grantLook is how far back from "any later version" a grant is looked
+// for: the "either version 2 of the License, or" that introduces it, and
+// the "(at your option)" in the middle of it. Words.
+const grantLook = 25
+
+// chooseVersion gives every accepted licence that holds the -only and
+// -or-later pair of one licence the one id it is reported as. The licence
+// text says neither, so the file's own words decide: a grant of a later
+// version anywhere that is not licence text. covered holds every span a
+// licence was aligned onto, which is the licence text and, at its end,
+// the "how to apply" appendix whose sample notice offers any later
+// version in every file of that licence and says nothing about this one.
+func (m *licenceMatcher) chooseVersion(accs []match, words []string, covered []bool) {
+	needed := false
+	for i := range accs {
+		if accs[i].hi < 0 && m.recs[accs[i].rec].variant.onlySet() {
+			needed = true
+			break
+		}
+	}
+	if !needed {
+		return
+	}
+	for i := range accs {
+		if accs[i].hi >= 0 {
+			continue
+		}
+		v := m.recs[accs[i].rec].variant
+		if !v.onlySet() {
+			continue
+		}
+		texts := m.recs[accs[i].rec].texts
+		accs[i].ids = []string{v.idOf(grantsLater(texts, words, covered))}
+	}
+}
+
+// grantsLater reports whether the file grants a version of the licence
+// later than the one matched, in the file's own prose: "either version 2
+// of the License, or (at your option) any later version", or the same
+// without "at your option". The words are the cleaned ones, so the
+// brackets of "(at your option)" are gone. Two things rule an occurrence
+// out. covered says the words are licence text lc aligned a licence onto.
+// And when the words around the notice are the licence's own wording in
+// order, the notice is the licence's and not the file's: the appendix
+// sample notice says it in every file of that licence, and a file may
+// hold the licence twice. A grant lc cannot read leaves the -only answer
+// standing, which claims fewer rights.
+func grantsLater(texts []licenceText, words []string, covered []bool) bool {
+	for i := 2; i+1 < len(words); i++ {
+		// The tail of the grant: "any later version".
+		if words[i] != "later" || words[i+1] != "version" || words[i-1] != "any" {
+			continue
+		}
+		if inMask(covered, i-1, i+2) {
+			continue
+		}
+		var or, option, either, version bool
+		lo := max(0, i-grantLook)
+		for j := i - 2; j >= lo; j-- {
+			switch words[j] {
+			case "or":
+				if !inMask(covered, j, i+2) {
+					or = true
+				}
+			case "option":
+				option = true
+			case "either":
+				either = true
+			case "version":
+				version = true
+			}
+		}
+		if !or {
+			continue
+		}
+		if !option && (!either || !version) {
+			continue
+		}
+		if textHasRun(texts, words[lo:i+2]) {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
+// textHasRun reports whether run, one word after another, appears in one
+// of the texts of a licence.
+func textHasRun(texts []licenceText, run []string) bool {
+	needle := strings.Join(run, " ")
+	if needle == "" {
+		return false
+	}
+	for _, t := range texts {
+		if len(t.words) < len(run) {
+			continue
+		}
+		if strings.Contains(strings.Join(t.words, " "), needle) {
+			return true
+		}
+	}
+	return false
+}
+
+// inMask reports whether any word of words[from:to] is in the mask.
+func inMask(mask []bool, from, to int) bool {
+	for k := max(0, from); k < min(len(mask), to); k++ {
+		if mask[k] {
+			return true
+		}
+	}
+	return false
+}
+
+// emit turns accepted spans into matches in file order. A span that chose
+// one id of a record reporting several (chooseVersion, chooseTwin) reports
+// that one; the rest report their record's answer, ids sorted ascending. The score is the share
 // of the two lengths explained, 0 to 100. A match made from a header
 // sample (plan 2.6) reports the one id its header came from, when that
 // id is a current one: a header says only or or-later where the text
@@ -1228,6 +1554,9 @@ func (m *licenceMatcher) emit(accs []match, bigLeft bool, pol noticePolicy) []Li
 	var matches []License
 	for _, a := range accs {
 		ids := slices.Clone(m.recs[a.rec].answer)
+		if len(a.ids) > 0 {
+			ids = a.ids
+		}
 		sort.Strings(ids)
 		score := clampScore(100 * (1 - (a.missing+a.unexplained)/2))
 		method := MatchTypeText

@@ -26,7 +26,13 @@ is put into one of four kinds (`processor/filekind.go`):
 The name test itself looks for, in any letter case:
 
     "li[cs]en[cs]e(s?)", "legal", "copy(left|right|ing)", "unlicense",
-    "l?gpl([-_ v]?)(\\d\\.?\\d)?", "bsd", "mit", "apache"
+    "notice(s?)", "l?gpl([-_ v]?)(\\d\\.?\\d)?", "bsd", "mit", "apache"
+
+A licence word with a version glued straight onto it also counts, with no
+dash or dot between: `COPYINGv2`, `LICENSEv3`, `COPYING2`. The suffix has
+to start with a "v" and a digit or with a digit, and the licence word has
+to be at the start of the name, so `permits.txt` is not a licence file
+because it holds "mit".
 
 A name like `licence` or `copying` is highly likely to hold a licence but
 says nothing about which, and it may hold several (`COPYING` files that
