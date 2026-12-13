@@ -472,19 +472,30 @@ type spdxLicenseRefMapper struct {
 // the results and works out the reference for each, deterministically:
 // the original ids are considered in sorted order.
 func newSpdxLicenseRefMapper(files []FileResult) *spdxLicenseRefMapper {
+	// seen deduplicates the ids as they are collected: the list is sorted
+	// below, so the order of first sight does not matter, but a set keeps
+	// this linear where a slices.Contains over the list is quadratic
+	// (REVIEW finding 2).
 	var unknowns []string
+	seen := map[string]bool{}
+	add := func(id string) {
+		if !seen[id] {
+			seen[id] = true
+			unknowns = append(unknowns, id)
+		}
+	}
 	for _, r := range files {
 		for _, e := range r.Expressions {
 			for _, id := range e.Licenses {
-				if !id.Known && !slices.Contains(unknowns, id.ID) {
-					unknowns = append(unknowns, id.ID)
+				if !id.Known {
+					add(id.ID)
 				}
 			}
 		}
 		for i := range r.Matches {
 			if len(r.Matches[i].LicenseIDs) > 0 {
-				if id := r.Matches[i].LicenseIDs[0]; !spdxIsKnownID(id) && !slices.Contains(unknowns, id) {
-					unknowns = append(unknowns, id)
+				if id := r.Matches[i].LicenseIDs[0]; !spdxIsKnownID(id) {
+					add(id)
 				}
 			}
 		}

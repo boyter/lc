@@ -35,16 +35,22 @@ type Detection struct {
 // Detector runs licence detection on file contents. It is safe to use from
 // many goroutines at once.
 //
-// The licence database is not loaded until a file asks for it (plan 3.1):
-// a scan that finds nothing but SPDX lines, or none at all, never pays for
-// the load. once guards that, so several workers loading together prepare
+// The licence database is not loaded until a file asks for it (plan 3.1),
+// which is the first file without a valid SPDX-License-Identifier line:
+// a scan of SPDX lines alone, or of files that state nothing, never pays
+// for the load. The load costs about 300 ms and about 100 MB once per
+// Detector. once guards that, so several workers loading together prepare
 // the data exactly once.
 type Detector struct {
 	once    sync.Once
 	matcher *licenceMatcher
-	// loadErr is why the data did not load, nil when it did or when no
-	// file has asked for it yet.
-	loadErr error
+	// loadErrMu guards loadErr, which is written by prepare and may be
+	// read by Err from another goroutine while the load runs: without
+	// it, that read races with the write (REVIEW finding 1). loadErr is
+	// why the data did not load, nil when it did or when no file has
+	// asked for it yet.
+	loadErrMu sync.Mutex
+	loadErr   error
 }
 
 // NewDetector returns a Detector ready for use. It loads nothing: see
@@ -57,15 +63,24 @@ func NewDetector() *Detector {
 // prepare loads the licence data on the first call and does nothing after.
 func (d *Detector) prepare() {
 	d.once.Do(func() {
-		d.matcher, d.loadErr = newLicenceMatcher()
+		m, err := newLicenceMatcher()
+		// loadErr is written under its mutex: Err reads it from
+		// another goroutine while this load is still running.
+		d.loadErrMu.Lock()
+		d.matcher, d.loadErr = m, err
+		d.loadErrMu.Unlock()
 	})
 }
 
 // Err reports the error from loading the licence data, nil when it loaded
-// or when nothing has asked for it yet. A Detector whose data failed to
-// load answers only SPDX lines, so a caller that prints results should
-// report this too.
+// or when nothing has asked for it yet, including while the load is still
+// running: it does not wait. A Detector whose data failed to load answers
+// only SPDX lines, so a caller that prints results should report this
+// too. It is safe to call from many goroutines at once, while Detect is
+// running.
 func (d *Detector) Err() error {
+	d.loadErrMu.Lock()
+	defer d.loadErrMu.Unlock()
 	return d.loadErr
 }
 

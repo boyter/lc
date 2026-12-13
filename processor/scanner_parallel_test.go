@@ -4,6 +4,7 @@ package processor
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -258,10 +259,17 @@ func TestScanWorkerPanicBecomesAnError(t *testing.T) {
 
 	scanner := &Scanner{Options: Options{Paths: []string{dir}}}
 	var results []FileResult
-	if err := scanner.Scan(context.Background(), func(r FileResult) {
+	// The scan itself reports the panic too, as an error matching
+	// ErrInternal: a caller that only checks the returned error must not
+	// see success. It does not stop the scan: every file is still emitted.
+	err := scanner.Scan(context.Background(), func(r FileResult) {
 		results = append(results, r)
-	}); err != nil {
-		t.Fatalf("Scan error: %v", err)
+	})
+	if err == nil || !errors.Is(err, ErrInternal) {
+		t.Fatalf("Scan error = %v, want an error matching ErrInternal", err)
+	}
+	if !strings.Contains(err.Error(), "internal error") {
+		t.Errorf("Scan error %q does not say \"internal error\"", err)
 	}
 	byPath := map[string]FileResult{}
 	for _, r := range results {
@@ -270,8 +278,15 @@ func TestScanWorkerPanicBecomesAnError(t *testing.T) {
 	if len(results) != 2 {
 		t.Fatalf("emitted %d results, want 2", len(results))
 	}
-	if r := byPath[licence]; r.Err == nil || !strings.Contains(r.Err.Error(), "panic") {
-		t.Errorf("LICENSE = %+v, want a panic reported as its error", r)
+	if r := byPath[licence]; r.Err == nil || !errors.Is(r.Err, ErrInternal) ||
+		!strings.Contains(r.Err.Error(), "internal error") ||
+		!strings.Contains(r.Err.Error(), "panic") ||
+		!strings.Contains(r.Err.Error(), "goroutine ") {
+		t.Errorf("LICENSE = %+v, want an *InternalPanicError naming the panic and holding a stack", r)
+	}
+	var panicErr *InternalPanicError
+	if !errors.As(byPath[licence].Err, &panicErr) || panicErr.Value == nil || panicErr.Stack == "" {
+		t.Errorf("LICENSE error does not unwrap to an *InternalPanicError with a value and stack")
 	}
 	if r := byPath[good]; r.Err != nil || len(r.Matches) != 1 || r.Matches[0].LicenseIDs[0] != "MIT" {
 		t.Errorf("a.go = %+v, want the other file still detected", r)

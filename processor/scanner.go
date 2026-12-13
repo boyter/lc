@@ -16,9 +16,11 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/boyter/gocodewalker"
 )
@@ -106,6 +108,16 @@ type FileResult struct {
 const DefaultMaxSize int64 = 100_000
 
 // Scanner walks a directory, reads files and detects licences in them.
+//
+// Memory: every FileResult is held in memory until the scan ends, because
+// emit is only called once everything is known and the results are sorted
+// by path. A scan of a million files retains a million results, each with
+// its matches and, when Options.Hashes is set, three hash strings
+// (REVIEW finding 5).
+//
+// Cost: the licence database loads during the scan, on the first file
+// without a valid SPDX-License-Identifier line (plan 3.1); a scan of SPDX
+// lines alone never pays for it.
 type Scanner struct {
 	Options  Options
 	detector *Detector
@@ -114,6 +126,9 @@ type Scanner struct {
 	// tests use it to cancel the context from inside the scan, at a known
 	// point, instead of sleeping and hoping.
 	detectHook func(location string)
+	// internalPanics counts the files whose detection panicked during the
+	// current Scan, written by workers and read once the scan ends.
+	internalPanics atomic.Int64
 }
 
 // NewScanner checks the options. The licence data is not loaded until the
@@ -139,10 +154,19 @@ func NewScanner(options Options) (*Scanner, error) {
 // so what the caller sees, the order of the errors and the exit code do
 // not depend on which worker finished first.
 //
-// When ctx is cancelled the walk stops as soon as it can, the file queue
-// is drained so nothing leaks, nothing is emitted and ctx.Err() is
-// returned. Otherwise the joined errors, if any, are returned.
+// When ctx is cancelled the walk stops as soon as it can, files still
+// waiting in the queue are dropped rather than detected, the queue is
+// drained so nothing leaks, nothing is emitted and ctx.Err() is returned.
+// Otherwise the joined errors, if any, are returned.
+//
+// A panic inside the detection of one file is that file's error and never
+// the end of the scan: the FileResult carries an *InternalPanicError,
+// which errors.Is(err, ErrInternal) recognises, with the panic value and
+// the stack. Scan also returns an error matching ErrInternal when any
+// file panicked, so a caller that only checks the returned error sees
+// the failure (REVIEW finding 3).
 func (s *Scanner) Scan(ctx context.Context, emit func(FileResult)) error {
+	s.internalPanics.Store(0)
 	paths := s.Options.Paths
 	if len(paths) == 0 {
 		paths = []string{"."}
@@ -202,7 +226,7 @@ func (s *Scanner) Scan(ctx context.Context, emit func(FileResult)) error {
 		if !newFile(cleaned) {
 			continue
 		}
-		direct = append(direct, scanJob{location: cleaned, filename: filepath.Base(cleaned)})
+		direct = append(direct, scanJob{ctx: ctx, location: cleaned, filename: filepath.Base(cleaned)})
 	}
 
 	if ctx.Err() != nil {
@@ -237,6 +261,13 @@ func (s *Scanner) Scan(ctx context.Context, emit func(FileResult)) error {
 		go func() {
 			defer workersDone.Done()
 			for job := range jobs {
+				// A cancelled context stops detection promptly: files
+				// still waiting in the queue are dropped, not detected,
+				// so at most the file in hand finishes (REVIEW finding 4).
+				// Nothing is emitted either way; Scan returns ctx.Err().
+				if ctx.Err() != nil {
+					continue
+				}
 				if s.detectHook != nil {
 					s.detectHook(job.location)
 				}
@@ -337,7 +368,7 @@ dispatch:
 				continue
 			}
 			select {
-			case jobs <- scanJob{location: f.Location, filename: f.Filename}:
+			case jobs <- scanJob{ctx: ctx, location: f.Location, filename: f.Filename}:
 			case <-ctx.Done():
 				cancelled = true
 			}
@@ -367,6 +398,14 @@ dispatch:
 	})
 	for _, result := range collected {
 		emit(result)
+	}
+
+	// A panic in detection is each file's error too, printed through
+	// emit, but a caller that only checks the returned error must still
+	// see that lc failed (REVIEW finding 3). One joined error says how
+	// many files panicked; the stacks stay in the per-file errors.
+	if n := s.internalPanics.Load(); n > 0 {
+		pathErrors = append(pathErrors, fmt.Errorf("%w: panic while checking %d file(s)", ErrInternal, n))
 	}
 
 	// The licence data is loaded while the scan runs, so a load that
@@ -405,28 +444,54 @@ type walkError struct {
 // scanJob is one file to read and detect: a path and the file name the
 // detection is told it has.
 type scanJob struct {
+	ctx      context.Context
 	location string
 	filename string
 }
 
 // detectJob reads and detects one file. A panic inside is that file's
 // error, not the end of the scan: recover turns it into a FileResult whose
-// Path names the file once and whose Err is a short message, so the stack
-// trace stays out of the output and the worker carries on.
+// Path names the file once and whose Err is an *InternalPanicError with
+// the panic value and the stack, so the failure is unmistakable (it says
+// "internal error" and errors.Is(err, ErrInternal) matches) and the worker
+// carries on.
 func (s *Scanner) detectJob(job scanJob) (result FileResult) {
 	defer func() {
 		if p := recover(); p != nil {
+			s.internalPanics.Add(1)
 			result = FileResult{
 				Path: job.location,
-				Err:  fmt.Errorf("%w: %v", errPanic, p),
+				Err: &InternalPanicError{
+					Value: p,
+					Stack: string(debug.Stack()),
+				},
 			}
 		}
 	}()
-	return s.scanFile(job.location, job.filename)
+	return s.scanFile(job.ctx, job.location, job.filename)
 }
 
-// errPanic is the error a file that made a worker panic is reported with.
-var errPanic = errors.New("panic while checking the file")
+// ErrInternal marks a failure caused by a bug in lc itself, never by the
+// files scanned: a panic during the detection of a file. Scan returns an
+// error matching it when any file panicked, and each such FileResult
+// carries an *InternalPanicError, which also matches.
+var ErrInternal = errors.New("internal error")
+
+// InternalPanicError is the error of a file whose detection panicked:
+// lc hit a bug rather than a problem with the file. Value is what the
+// panic carried and Stack is the stack trace at the recover. It matches
+// errors.Is(err, ErrInternal).
+type InternalPanicError struct {
+	Value any
+	Stack string
+}
+
+func (e *InternalPanicError) Error() string {
+	return fmt.Sprintf("internal error: panic while checking the file: %v\n%s", e.Value, e.Stack)
+}
+
+// Unwrap makes errors.Is(err, ErrInternal) true.
+func (e *InternalPanicError) Unwrap() error { return ErrInternal }
 
 // pathOf returns the path held in an *fs.PathError, or "" when there is
 // none.
@@ -452,7 +517,7 @@ func errCause(err error) error {
 // detects licences in what was read. Anything that is not a regular file
 // is marked NotRegular and never opened: reading a pipe or a device can
 // hang forever.
-func (s *Scanner) scanFile(location string, filename string) FileResult {
+func (s *Scanner) scanFile(ctx context.Context, location string, filename string) FileResult {
 	result := FileResult{Path: location}
 
 	info, err := os.Stat(location)
@@ -533,6 +598,14 @@ func (s *Scanner) scanFile(location string, filename string) FileResult {
 	// TODO actually it shouldn't even read it unless the filename is useful
 	if !s.Options.IncludeBinaryFiles && isBinary(data) {
 		result.Binary = true
+		return result
+	}
+
+	// Stop before the expensive part: a cancelled context must not pay
+	// for loading the licence data for a file nobody will see (REVIEW
+	// finding 4). Scan discards the result when it was cancelled.
+	if err := ctx.Err(); err != nil {
+		result.Err = err
 		return result
 	}
 

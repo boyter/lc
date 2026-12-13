@@ -632,7 +632,7 @@ func TestScanSymlinkProblemsWhileWalking(t *testing.T) {
 // symlinks are skipped.
 func TestScanFileMissingPathIsError(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "gone.go")
-	r := newTestScanner(t).scanFile(missing, "gone.go")
+	r := newTestScanner(t).scanFile(context.Background(), missing, "gone.go")
 	if !errors.Is(r.Err, fs.ErrNotExist) {
 		t.Errorf("scanFile(%s).Err = %v, want fs.ErrNotExist", missing, r.Err)
 	}
