@@ -211,7 +211,8 @@ func TestTabularFormatInherit(t *testing.T) {
 
 // TestTabularFormatInheritOff checks the narrow table without the
 // option lists no inherit-only file and carries no inherited text, and
-// the wide table with the option has the Inherited column.
+// the wide table with the option gives the inherited ids rows of their
+// own with the licence file path as the note.
 func TestTabularFormatInheritOff(t *testing.T) {
 	results := []FileResult{
 		inheritLicence("LICENSE", "MIT"),
@@ -225,10 +226,10 @@ func TestTabularFormatInheritOff(t *testing.T) {
 	if err := with.Format(&withBuf, NewReport(results)); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(withBuf.String(), "Inherited") {
-		t.Fatalf("wide table with the option has no Inherited column: %q", withBuf.String())
+	if strings.Contains(withBuf.String(), "Inherited") {
+		t.Fatalf("wide table with the option has an Inherited column: %q", withBuf.String())
 	}
-	if !strings.Contains(withBuf.String(), "MIT (LICENSE)") {
+	if !strings.Contains(withBuf.String(), "a.go") || !strings.Contains(withBuf.String(), "MIT") {
 		t.Fatalf("wide table with the option does not show the inherited licence: %q", withBuf.String())
 	}
 
@@ -278,10 +279,10 @@ func TestTabularFormatInheritUnidentified(t *testing.T) {
 }
 
 // TestTabularFormatInheritAllMatches checks that every match of an
-// inherited licence file is shown in the wide table, each with its own
-// "licence (path)" entry, not only the first, and that the narrow
-// table gives the inherited ids rows of their own with "inh." as the
-// note.
+// inherited licence file is shown in the wide table, each as a row of
+// its own with the licence file path as the note, not only the first,
+// and that the narrow table gives the inherited ids rows of their own
+// with "inh." as the note.
 func TestTabularFormatInheritAllMatches(t *testing.T) {
 	results := []FileResult{
 		{Path: "LICENSE", Detection: Detection{LicenceFile: true, Matches: []Match{
@@ -298,9 +299,21 @@ func TestTabularFormatInheritAllMatches(t *testing.T) {
 	if err := wide.Format(&wideBuf, NewReport(results)); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(wideBuf.String(), "MIT (LICENSE), JSON (LICENSE)") {
-		t.Errorf("wide inherited column printed as %q, want it to hold %q", wideBuf.String(), "MIT (LICENSE), JSON (LICENSE)")
+	// Both ids get a row of their own, each noting the path of the
+	// licence file they were found in.
+	for _, id := range []string{"MIT", "JSON"} {
+		found := false
+		for _, line := range strings.Split(wideBuf.String(), "\n") {
+			if strings.HasPrefix(line, "a.go") && strings.Contains(line, id) && strings.HasSuffix(line, " LICENSE") {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("wide table printed as %q, want a row for %s with the note LICENSE", wideBuf.String(), id)
+		}
 	}
+	checkWideWidth(t, wideBuf.String())
 
 	f, err := NewFormatter("tabular", FormatOptions{Inherit: true})
 	if err != nil {
@@ -313,6 +326,38 @@ func TestTabularFormatInheritAllMatches(t *testing.T) {
 	if !strings.Contains(buf.String(), "inh.") {
 		t.Errorf("narrow table printed as %q, want the short note %q", buf.String(), "inh.")
 	}
+}
+
+// TestTabularFormatInheritWide checks the exact 109-column table with
+// the Inherit option: files that only inherit get one row per
+// inherited licence, the id in the Licence column with "-" as the
+// confidence, and the path of the licence file in the Note column,
+// shortened from the front with "~" when it is too long for the column.
+func TestTabularFormatInheritWide(t *testing.T) {
+	results := []FileResult{
+		inheritLicence("vendor/very/deep/licenses/MIT-LICENSE", "MIT"),
+		inheritPlain("vendor/very/deep/licenses/a.go"),
+	}
+	f, err := NewFormatter("tabular", FormatOptions{Inherit: true, Wide: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	if err := f.Format(&buf, NewReport(results)); err != nil {
+		t.Fatal(err)
+	}
+	want := wideRuleLine + "\n" +
+		"Path                                 Licence                      Confidence Note\n" +
+		wideRuleLine + "\n" +
+		"~very/deep/licenses/MIT-LICENSE      MIT                               96.7%\n" +
+		"vendor/very/deep/licenses/a.go       MIT                                   - ~very/deep/licenses/MIT-LICENSE\n" +
+		wideRuleLine + "\n" +
+		"\n" +
+		"2 files checked, 1 file with no licence found\n"
+	if buf.String() != want {
+		t.Errorf("wide tabular format =\n%q\nwant\n%q", buf.String(), want)
+	}
+	checkWideWidth(t, buf.String())
 }
 
 // TestTabularFormatExpressions checks the exact narrow table for SPDX

@@ -19,29 +19,25 @@ const (
 )
 
 // The --wide table has fixed column widths, like scc's wide table, and
-// the sums are written out as scc does (see history_hotspots.go in
-// scc):
+// the sum is written out as scc does (see history_hotspots.go in scc):
 //
-//	without --inherit: 36 + 1 + 28 + 1 + 10 + 1 + 32 = 109
-//	with --inherit:    26 + 1 + 28 + 1 + 10 + 1 + 22 + 1 + 19 = 109
+//	36 + 1 + 28 + 1 + 10 + 1 + 32 = 109
 //
 // The confidence column is right-aligned. A path longer than its column
 // is shortened from the front with "~", the notes are printed whole; a
 // licence or note longer than its column is printed whole too and the
-// row runs over, as it does in scc.
+// row runs over, as it does in scc. With the Inherit option the rows
+// of inherited licences carry the path of the licence file the id was
+// found in in the Note column, shortened from the front with "~".
 
-// wideFormatNoInherit is the fixed row format of the --wide table
-// without the Inherit option: 36 + 1 + 28 + 1 + 10 + 1 + 32 = 109.
-const wideFormatNoInherit = "%-36s %-28s %10s %-32s"
+// wideFormat is the fixed row format of the --wide table, both with
+// and without the Inherit option: 36 + 1 + 28 + 1 + 10 + 1 + 32 = 109.
+const wideFormat = "%-36s %-28s %10s %-32s"
 
-// wideFormatInherit is the fixed row format of the --wide table with
-// the Inherit option: 26 + 1 + 28 + 1 + 10 + 1 + 22 + 1 + 19 = 109.
-const wideFormatInherit = "%-26s %-28s %10s %-22s %-19s"
-
-// The path column widths of the two --wide formats above.
+// The column widths of the --wide row format above.
 const (
-	widePathNoInherit = 36
-	widePathInherit   = 26
+	widePathWidth = 36
+	wideNoteWidth = 32
 )
 
 // tabularFormatter is the default output, in the style of scc: a ─
@@ -58,9 +54,10 @@ const (
 // still too long for its column. With FormatOptions.CI the rules are
 // ASCII "-" instead of "─", both widths, as scc does with its --ci
 // output. With FormatOptions.Inherit the inherited licences get a row
-// of their own in the narrow table, the id in the Licence column with
-// "-" and "inh." as the note, an Inherited column in the wide one, and
-// files that only inherit are listed too.
+// of their own in both tables, the id in the Licence column with "-"
+// as the confidence: "inh." as the note in the narrow table, the path
+// of the licence file, shortened from the front with "~", in the wide
+// one, and files that only inherit are listed too.
 //
 // Files stating nothing are not listed. There is no header or rules
 // when there are no rows. A file with SPDX expressions gets one row
@@ -80,11 +77,9 @@ func newTabularFormatter(options FormatOptions) Formatter {
 // tableRow is one row of the table: the cells shared by the narrow and
 // wide layouts. note holds every note of the row already joined whole
 // ("cut short, malformed"), short the same notes as the short words of
-// the narrow Note column ("short, malformed"), and inherited the
-// Inherited cell, "-" when there is nothing to show or the Inherit
-// option is off.
+// the narrow Note column ("short, malformed").
 type tableRow struct {
-	path, licence, conf, note, short, inherited string
+	path, licence, conf, note, short string
 }
 
 // Format writes the report as a table, narrow (the default) or wide.
@@ -120,37 +115,32 @@ func (f *tabularFormatter) collect(report Report) []tableRow {
 			continue
 		}
 		// The notes of the row, whole and short, built in step and
-		// joined per row below. The inherited text is a column of
-		// its own in the wide table; in the narrow one the
-		// inherited ids get rows of their own, like stated
-		// licences, with "inh." as their note.
+		// joined per row below.
 		var notes, shorts []string
 		if r.Truncated {
 			notes = append(notes, "cut short")
 			shorts = append(shorts, "short")
 		}
-		inherited := "-"
-		if f.options.Inherit {
-			inherited = inheritedText(r.Inherited)
-		}
 		if !states(r) {
-			// A file that only inherits gets, in the narrow
-			// table, one row per inherited id with the id in the
-			// Licence column; in the wide one a single "-" row
-			// with the Inherited column. A licence file nothing
-			// was identified in prints "unidentified", as it does
+			// A file that only inherits gets, in both tables, one
+			// row per inherited id with the id in the Licence
+			// column and "-" as its confidence: the narrow table
+			// notes "inh.", the wide one shows the path of the
+			// licence file the id was found in, shortened from
+			// the front with "~". A licence file nothing was
+			// identified in prints "unidentified", as it does
 			// without the option.
-			if !f.options.Wide && inheritOnly {
-				for _, id := range inheritedIDs(r.Inherited) {
-					rows = append(rows, tableRow{safePath(r.Path), id, "-", "", "inh.", "-"})
+			if inheritOnly {
+				for _, inh := range inheritedRows(r.Inherited) {
+					note := "inh."
+					if f.options.Wide {
+						note = shortenPath(inh.path, wideNoteWidth)
+					}
+					rows = append(rows, tableRow{safePath(r.Path), inh.id, "-", note, "inh."})
 				}
 				continue
 			}
-			licence := "unidentified"
-			if inheritOnly {
-				licence = "-"
-			}
-			rows = append(rows, tableRow{safePath(r.Path), licence, "-", joinUnique(notes), joinUnique(shorts), inherited})
+			rows = append(rows, tableRow{safePath(r.Path), "unidentified", "-", joinUnique(notes), joinUnique(shorts)})
 			continue
 		}
 		// One row per distinct expression text, in order, in
@@ -167,7 +157,7 @@ func (f *tabularFormatter) collect(report Report) []tableRow {
 				notes = append(notes, exprNote)
 				shorts = append(shorts, exprShort)
 			}
-			rows = append(rows, tableRow{safePath(r.Path), licence, "100.0%", joinUnique(notes), joinUnique(shorts), inherited})
+			rows = append(rows, tableRow{safePath(r.Path), licence, "100.0%", joinUnique(notes), joinUnique(shorts)})
 		}
 		// Matches by another method keep their own rows. Only a
 		// licence file can have one, and those carry no
@@ -180,7 +170,7 @@ func (f *tabularFormatter) collect(report Report) []tableRow {
 				notes = append(notes, mn)
 				shorts = append(shorts, shortNote(mn))
 			}
-			rows = append(rows, tableRow{safePath(r.Path), firstLicenseID(m), confidence(m), joinUnique(notes), joinUnique(shorts), inherited})
+			rows = append(rows, tableRow{safePath(r.Path), firstLicenseID(m), confidence(m), joinUnique(notes), joinUnique(shorts)})
 		}
 	}
 	return rows
@@ -197,17 +187,10 @@ func (f *tabularFormatter) formatWide(w io.Writer, report Report) error {
 		return err
 	}
 	rule := f.rule(wideWidth)
-	header, lines := "", make([]string, 0, len(rows))
-	if f.options.Inherit {
-		header = fmt.Sprintf(wideFormatInherit, "Path", "Licence", "Confidence", "Inherited", "Note")
-		for _, r := range rows {
-			lines = append(lines, strings.TrimRight(fmt.Sprintf(wideFormatInherit, shortenPath(r.path, widePathInherit), r.licence, r.conf, r.inherited, r.note), " "))
-		}
-	} else {
-		header = fmt.Sprintf(wideFormatNoInherit, "Path", "Licence", "Confidence", "Note")
-		for _, r := range rows {
-			lines = append(lines, strings.TrimRight(fmt.Sprintf(wideFormatNoInherit, shortenPath(r.path, widePathNoInherit), r.licence, r.conf, r.note), " "))
-		}
+	header := fmt.Sprintf(wideFormat, "Path", "Licence", "Confidence", "Note")
+	lines := make([]string, 0, len(rows))
+	for _, r := range rows {
+		lines = append(lines, strings.TrimRight(fmt.Sprintf(wideFormat, shortenPath(r.path, widePathWidth), r.licence, r.conf, r.note), " "))
 	}
 	return writeFramed(w, rule, strings.TrimRight(header, " "), lines, summaryLine(report.Results))
 }
@@ -408,34 +391,18 @@ func joinUnique(notes []string) string {
 	return strings.Join(out, ", ")
 }
 
-// inheritedText formats the inherited licences of one file for the
-// Inherited column: every match of every inherited licence file as
-// "MIT (LICENSE)", joined with ", ", so a file with several matches
-// shows them all.
-func inheritedText(inherited []Inherited) string {
-	if len(inherited) == 0 {
-		return "-"
-	}
-	var b strings.Builder
-	for _, in := range inherited {
-		for _, m := range in.Matches {
-			if b.Len() > 0 {
-				b.WriteString(", ")
-			}
-			b.WriteString(firstLicenseID(m))
-			b.WriteString(" (")
-			b.WriteString(safePath(in.Path))
-			b.WriteString(")")
-		}
-	}
-	return b.String()
+// inheritedLicence is one inherited licence for a row of the table:
+// the licence id and the path of the licence file it was found in.
+type inheritedLicence struct {
+	id, path string
 }
 
-// inheritedIDs returns the distinct licence ids a file inherits, in
-// order: every id of every match of every inherited licence file, each
-// shown once. In the narrow table each of them gets a row of its own.
-func inheritedIDs(inherited []Inherited) []string {
-	var ids []string
+// inheritedRows returns the distinct licence ids a file inherits with
+// the path of the licence file each was first found in, in order:
+// every id of every match of every inherited licence file, each shown
+// once. Both tables give each of them a row of their own.
+func inheritedRows(inherited []Inherited) []inheritedLicence {
+	var out []inheritedLicence
 	seen := map[string]bool{}
 	for _, in := range inherited {
 		for _, m := range in.Matches {
@@ -444,8 +411,8 @@ func inheritedIDs(inherited []Inherited) []string {
 				continue
 			}
 			seen[id] = true
-			ids = append(ids, id)
+			out = append(out, inheritedLicence{id, safePath(in.Path)})
 		}
 	}
-	return ids
+	return out
 }

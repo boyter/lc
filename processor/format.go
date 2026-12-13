@@ -47,7 +47,8 @@ func NewReport(results []FileResult) Report {
 // format changes.
 type FormatOptions struct {
 	// Inherit shows the licence each file inherits from its folder as
-	// an extra column in the table.
+	// rows of its own in the table: the id in the Licence column, the
+	// path of the licence file in the Note column of --wide.
 	Inherit bool
 
 	// Wide prints the fixed 109-column table, like scc's wide table:

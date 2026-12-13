@@ -650,7 +650,8 @@ func TestLCInheritFlag(t *testing.T) {
 
 	// With --inherit the plain files show the inherited licence: the
 	// narrow table marks them with the short note "inh.", the wide one
-	// gives the full "MIT (LICENSE)" text.
+	// gives the id in the Licence column and the licence file path as
+	// the note.
 	stdout, stderr, code = runLC(t, root, "--inherit")
 	if code != 0 || stderr != "" {
 		t.Fatalf("exit code = %d, stderr %q", code, stderr)
@@ -684,8 +685,8 @@ func TestLCInheritFlag(t *testing.T) {
 		if len(fields) == 0 {
 			continue
 		}
-		if fields[0] == "a.go" && !strings.Contains(line, "MIT (LICENSE)") {
-			t.Errorf("wide row %q does not show MIT (LICENSE)", line)
+		if fields[0] == "a.go" && (!strings.Contains(line, "MIT") || !strings.HasSuffix(line, "LICENSE")) {
+			t.Errorf("wide row %q does not show MIT with the note LICENSE", line)
 		}
 	}
 

@@ -62,8 +62,8 @@ are always skipped; `.gitignore` and `.ignore` rules are obeyed unless
 |---|---|
 | `-f`, `--format` | Output format: `tabular` (default), `json`, `csv`, `summary`, `spdx` or `spdx-json`. |
 | `-o`, `--output` | Write the results to a file instead of stdout (`-` means stdout). The file is written once, after the whole scan, and replaces what was there. |
-| `--inherit` | Show the licence each file inherits from the nearest identified licence file in its folder or a parent folder. The default table gives each inherited id a row of its own, with the note `inh.`; `--wide` gives it an `Inherited` column. |
-| `--wide` | Print the fixed 109-column table, like `scc`'s wide table: the notes whole, a path shortened only if it is still too long, and an `Inherited` column with `--inherit`. |
+| `--inherit` | Show the licence each file inherits from the nearest identified licence file in its folder or a parent folder. The table gives each inherited id a row of its own, with the note `inh.`; `--wide` puts the path of the licence file in the Note column. |
+| `--wide` | Print the fixed 109-column table, like `scc`'s wide table: the notes whole, a path shortened only if it is still too long. |
 | `--ci` | Draw the table rules with ASCII `-` instead of `─`, in both table widths, for logs that are not UTF-8. |
 | `-i`, `--include-ext` | Only check files with these extensions. Licence-named files are still checked. |
 | `--exclude-dir` | Directory names to skip. |
@@ -174,9 +174,10 @@ MIT         1
 ```
 
 `--inherit` shows what the nearest licence file in a folder says, without
-mixing it into what the file itself states: the default table gives each
-inherited id a row of its own, with the note `inh.`; the licence file
-path is shown in the `Inherited` column of `--wide`.
+mixing it into what the file itself states: the table gives each
+inherited id a row of its own, with the note `inh.`; `--wide` shows the
+path of the licence file in the Note column instead, shortened with `~`
+if it is too long for the column.
 
 ```
 $ lc --inherit
@@ -193,19 +194,18 @@ src/util.py  Apache-2.0       90.0%  notice
 ```
 
 `--wide` prints the fixed 109-column table, in the style of `scc`'s wide
-table: fixed column widths, the notes whole and, with `--inherit`, an
-`Inherited` column with the full text; a path is shortened with `~` only
-if it is still too long for its column.
+table: fixed column widths and the notes whole; a path is shortened with
+`~` only if it is still too long for its column.
 
 ```
 $ lc --wide --inherit
 ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
-Path                       Licence                      Confidence Inherited              Note
+Path                                 Licence                      Confidence Note
 ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
-LICENSE                    MIT                              100.0% -
-README.md                  -                                     - MIT (LICENSE)
-src/main.go                Apache-2.0                       100.0% -
-src/util.py                Apache-2.0                        90.0% -                      notice
+LICENSE                              MIT                              100.0%
+README.md                            MIT                                   - LICENSE
+src/main.go                          Apache-2.0                       100.0%
+src/util.py                          Apache-2.0                        90.0% notice
 ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 4 files checked, 1 file with no licence found
