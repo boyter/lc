@@ -362,6 +362,97 @@ func (m *licenceMatcher) guessSourceComment(content []byte) []License {
 	return nil
 }
 
+// nameWinLen is the length, in words, of the run of another licence's
+// name that rules a notice out: four words of a name ("gnu lesser
+// general", "lesser general public") is the name spoken, three is too
+// little to tell one GNU licence from another ("general public license"
+// is every GNU licence's).
+const nameWinLen = 4
+
+// nameWinCommon is how many names may hold a word before the word is no
+// longer one that tells a name from another: "license" sits in 282 names
+// and "version" in 14, neither tells anything, while "lesser" sits in 8
+// and "library" in 12 and are those licences' own. A run of a name only
+// rules a notice out when it carries a word below this count, and a
+// merged notice is only believed when it carries one of its own.
+const nameWinCommon = 13
+
+// nameStopWords are the English words a name run may not lean on to be
+// distinctive: "the license of with" is every name's tail and head, not
+// a name. Licensing-generic words, as nameGapWords are for the README
+// passes; no licence is named here.
+var nameStopWords = map[string]bool{
+	"the": true, "of": true, "with": true, "and": true, "or": true,
+	"in": true, "for": true, "to": true, "a": true, "an": true,
+	"on": true, "v": true, "version": true,
+}
+
+// winDistinct reports whether a run of a name carries a word that tells
+// the name from another licence's: a word few names hold and no English
+// stop word.
+func winDistinct(win []string, freq map[string]int) bool {
+	for _, w := range win {
+		if nameStopWords[w] {
+			continue
+		}
+		if freq[w] < nameWinCommon {
+			return true
+		}
+	}
+	return false
+}
+
+// twinKey is the pair of records a twin question is asked of, ordered.
+type twinKey struct{ a, b int }
+
+// isTwin reports whether two records are twins: nearly the same text
+// under two ids, one licence, so neither rules the other out.
+func (m *licenceMatcher) isTwin(a, b int) bool {
+	if a == b {
+		return true
+	}
+	k := twinKey{a, b}
+	if a > b {
+		k = twinKey{b, a}
+	}
+	if v, ok := m.twinCache[k]; ok {
+		return v
+	}
+	v := m.twinAt(a, 0, -1, b, 0, -1)
+	m.twinCache[k] = v
+	return v
+}
+
+// nameConflict reports whether a span aligned onto a header sample holds
+// a run of another record's name that the sample's own record cannot
+// hold: a notice that names another licence. The GPL-3.0 header fits an
+// LGPL notice a word at a time, "lesser" the only difference, and the
+// run "gnu lesser general public" in the span is the LGPL name spoken
+// in full, so the GPL notice is refused and nothing is reported rather
+// than the wrong licence. Only a run carrying a word few names carry
+// counts (winDistinct): "license version 2 0" is every licence's tail
+// and tells nothing, while "lesser general public" is the LGPL name's.
+// A run the candidate's own names hold rules nothing out either, and
+// twins are one licence under two names and never conflict.
+func (m *licenceMatcher) nameConflict(rec int, span []string) bool {
+	if len(m.nameWins) == 0 || len(span) < nameWinLen {
+		return false
+	}
+	own := m.ownWins[rec]
+	for i := 0; i+nameWinLen <= len(span); i++ {
+		w := strings.Join(span[i:i+nameWinLen], " ")
+		for _, r := range m.nameWins[w] {
+			if r == rec || own[w] {
+				continue
+			}
+			if !m.isTwin(rec, r) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // guessHeaderSamples aligns every header sample of every record against
 // one file's words and reports the best, with the runs, the floor and
 // the rival rule of the full matcher applied to it. It is the pass
@@ -370,8 +461,24 @@ func (m *licenceMatcher) guessSourceComment(content []byte) []License {
 // whose notices land on the same span without one clearly ahead report
 // nothing: a miss beats a wrong answer.
 func (m *licenceMatcher) guessHeaderSamples(words []string, pol noticePolicy) []License {
+	res, _, _, _ := m.guessNotice(words, pol, false)
+	return res
+}
+
+// guessNotice is guessHeaderSamples with more to say. bundle says the
+// file is a bundle: its texts confirmed a licence and left a big part of
+// the file unexplained, so the file holds the licence it states beside
+// the texts and prose of the code it covers, as a NOTICE file does. The
+// leftovers rule then does not refuse a confirmed notice for a leftover
+// that is licence text: the leftover is the bundle's own content, not a
+// text the notice is a guess at. The other results say the notice sits
+// at the head of the file, the licence the file declares rather than one
+// among others, and the span of the file's words the notice was aligned
+// onto, so a caller can tell a notice that lies on text a licence was
+// already confirmed on from one beside it.
+func (m *licenceMatcher) guessNotice(words []string, pol noticePolicy, bundle bool) ([]License, bool, int, int) {
 	if len(words) < minSearch {
-		return nil
+		return nil, false, 0, 0
 	}
 	fidx := trigramIndex(words)
 	fileCount := make(map[string]int, len(words))
@@ -435,13 +542,16 @@ func (m *licenceMatcher) guessHeaderSamples(words []string, pol noticePolicy) []
 			if versionConflict(h.text.words, span) {
 				continue
 			}
+			if m.nameConflict(i, span) {
+				continue
+			}
 			cands = append(cands, cand{rec: i, hi: hi, start: start, end: end,
 				missing:     1 - float64(ov)/float64(len(h.text.words)),
 				unexplained: 1 - float64(ov)/float64(end-start)})
 		}
 	}
 	if len(cands) == 0 {
-		return nil
+		return nil, false, 0, 0
 	}
 	sort.Slice(cands, func(a, b int) bool {
 		sa, sb := cands[a].missing+cands[a].unexplained, cands[b].missing+cands[b].unexplained
@@ -476,7 +586,7 @@ func (m *licenceMatcher) guessHeaderSamples(words []string, pol noticePolicy) []
 			if m.twinAt(top.rec, -1, top.hi, c.rec, -1, c.hi) {
 				continue
 			}
-			return nil
+			return nil, false, 0, 0
 		}
 	}
 	// The leftover rule, as in the full matcher: the words the notice
@@ -490,7 +600,28 @@ func (m *licenceMatcher) guessHeaderSamples(words []string, pol noticePolicy) []
 	rest = append(rest, words[top.end:]...)
 	h := &m.recs[top.rec].headers[top.hi]
 	if m.leftoverIsLicenceText(rest, len(h.text.words)) {
-		return nil
+		// In a bundle the leftover may be the bundle's own content:
+		// the texts and prose of the code the NOTICE file covers. The
+		// notice stands unless the file is in fact the text of the
+		// notice's own licence, which makes the notice a guess at
+		// that text after all.
+		if !bundle {
+			return nil, false, 0, 0
+		}
+	}
+	// A notice merged beside confirmed texts is a second answer, so it
+	// is held to the acceptance share and to naming its own licence:
+	// the span must carry a word of the record's names or ids that few
+	// names hold. A bundle holds the texts of the code it covers, and
+	// their boilerplate fits a sibling's header a word at a time: the
+	// Mesa and OpenColorIO bundles' MIT and BSD paragraphs fit the ICU,
+	// Imlib2 and Open-MPI headers, and the notice is the sibling's text
+	// read as a header unless the notice says its own name.
+	if bundle {
+		share := top.missing + top.unexplained
+		if share > sumAllow || !m.nameEndorsed(top.rec, words[top.start:top.end]) {
+			return nil, false, 0, 0
+		}
 	}
 	ids := slices.Clone(m.recs[top.rec].answer)
 	sort.Strings(ids)
@@ -501,7 +632,44 @@ func (m *licenceMatcher) guessHeaderSamples(words []string, pol noticePolicy) []
 	if score > pol.cap {
 		score = pol.cap
 	}
-	return []License{{LicenseIds: ids, ScorePercentage: score, MatchType: pol.method}}
+	return []License{{LicenseIds: ids, ScorePercentage: score, MatchType: pol.method}},
+		top.start <= headWords, top.start, top.end
+}
+
+// nameEndorsed reports whether the span carries the notice's own name:
+// a word of the record's SPDX names or ids that few names hold, "apache"
+// in an Apache notice, "library" in an LGPL one, and no stop word. The
+// word may sit anywhere in the span: the notice states the licence, and
+// the words that state it are the licence's own.
+func (m *licenceMatcher) nameEndorsed(rec int, span []string) bool {
+	inSpan := make(map[string]bool, len(span))
+	for _, w := range span {
+		inSpan[w] = true
+	}
+	seen := map[string]bool{}
+	add := func(toks []string) bool {
+		for _, w := range toks {
+			if seen[w] || nameStopWords[w] || m.nameTokFreq[w] >= nameWinCommon {
+				continue
+			}
+			seen[w] = true
+			if inSpan[w] {
+				return true
+			}
+		}
+		return false
+	}
+	for _, ne := range m.nameEntries {
+		if ne.rec == rec && add(ne.toks) {
+			return true
+		}
+	}
+	for _, id := range m.recs[rec].answer {
+		if add(strings.Fields(LcCleanText(id))) {
+			return true
+		}
+	}
+	return false
 }
 
 // leftoverLicenceRel is the least the vector comparison of the words

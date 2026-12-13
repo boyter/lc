@@ -382,3 +382,109 @@ func TestNoticeReadmeLateNotice(t *testing.T) {
 		t.Errorf("the Apache notice later in the README was missed: %+v", got.Matches)
 	}
 }
+
+// TestNoticeLgplIsNotGpl is the corpus case of the libnvidia-container
+// NOTICE: the file states an LGPL notice, and the GPL-3.0 standard header
+// fits it a word at a time, "lesser" the only difference. The GPL header
+// must be refused: the notice names another licence, so nothing is
+// reported rather than the wrong one. A miss beats a wrong answer.
+func TestNoticeLgplIsNotGpl(t *testing.T) {
+	body := `Copyright (c) 2017-2018, NVIDIA CORPORATION. All rights reserved.
+
+This software is licensed under the terms of the "BSD 3-clause" license
+For details, refer to the LICENSE file located alongside this notice.
+
+If this program is being compiled and dynamically linked against libelf
+from the elfutils package, the following license notice covers the use
+of said library along with the terms from the COPYING and COPYING.LESSER
+files located alongside this notice:
+
+elfutils is free software: you can redistribute it and/or modify it under
+the terms of the GNU Lesser General Public License as published by the
+Free Software Foundation, either version 3 of the License, or (at your
+option) any later version.
+
+elfutils is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+FITNESS FOR A PARTICULAR PURPOSE. See the GNU Lesser General Public
+License for more details.
+`
+	got := testDetector().Detect("NOTICE", []byte(body))
+	for _, m := range got.Matches {
+		for _, id := range m.LicenseIDs {
+			if id == "GPL-3.0-only" || id == "GPL-3.0-or-later" {
+				t.Errorf("the LGPL notice reported %v; want nothing or LGPL, never GPL-3.0", m.LicenseIDs)
+				return
+			}
+		}
+	}
+}
+
+// mitTestText is a whole MIT licence text, as a NOTICE file holds for the
+// code it covers.
+const mitTestText = `The MIT License (MIT)
+
+Copyright (c) 2007-2011 Projet RNRT SAPHIR
+
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of this software and associated documentation files (the "Software"),
+to deal in the Software without restriction, including without limitation
+the rights to use, copy, modify, merge, publish, distribute, sublicense,
+and/or sell copies of the Software, and to permit persons to whom the
+Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.`
+
+// TestNoticeBundleApacheAndMIT is the corpus case of the qpdf NOTICE: a
+// file that declares Apache-2.0 with its boilerplate notice and holds the
+// MIT text of the code it covers. The notice states the file's licence
+// and the text is what it covers, so both are reported, as plan 2.7
+// reports every licence a file holds.
+func TestNoticeBundleApacheAndMIT(t *testing.T) {
+	prose := "The distribution also contains other components. " +
+		"The build system is written in CMake and the tests run under " +
+		"the project's own harness. Please see the manual for the list " +
+		"of the parts and where each of them comes from before " +
+		"redistributing anything at all.\n"
+	body := "Widget is copyright (c) 2005-2021 Jay Berkenbilt\n\n" +
+		apacheHeader + "\n\n" + prose + "\n" + mitTestText + "\n"
+	got := testDetector().Detect("NOTICE.md", []byte(body))
+	var apache, mit bool
+	for _, m := range got.Matches {
+		for _, id := range m.LicenseIDs {
+			switch id {
+			case "Apache-2.0":
+				apache = true
+			case "MIT":
+				mit = true
+			}
+		}
+	}
+	if !apache || !mit {
+		t.Errorf("want Apache-2.0 and MIT, got %+v", got.Matches)
+	}
+}
+
+// TestExplainedFileAddsNoNotice keeps the bundle from leaking into files
+// the texts explain: a whole MIT licence answers with MIT alone, never
+// with a sibling whose header fits the permission paragraph a word at a
+// time, as the ICU and the X11 headers fit MIT text.
+func TestExplainedFileAddsNoNotice(t *testing.T) {
+	body := "MIT License\n\nCopyright (c) 2019 Some Guy\n\n" + mitTestText + "\n"
+	got := testDetector().Detect("LICENSE", []byte(body))
+	if len(got.Matches) != 1 {
+		t.Fatalf("want exactly one match, got %+v", got.Matches)
+	}
+	if len(got.Matches[0].LicenseIDs) != 1 || got.Matches[0].LicenseIDs[0] != "MIT" {
+		t.Errorf("want [MIT], got %v", got.Matches[0].LicenseIDs)
+	}
+}

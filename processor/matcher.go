@@ -257,6 +257,22 @@ type licenceMatcher struct {
 	// License, Version 2.0"). Only names of at least nameMinWords words
 	// are kept: a shorter one is a word or two lc cannot place.
 	nameEntries []nameEntry
+	// idRecs map a licence id to the records that answer with it, for
+	// the merge to tell a notice of a licence the texts already
+	// confirmed from one beside them.
+	idRecs map[string][]int
+	// nameTokFreq counts, per word, how many names hold it, for the
+	// windows of nameConflict and the endorsement of a merged notice.
+	nameTokFreq map[string]int
+	// nameWins are the four-word runs of every kept name, each mapped
+	// to the records whose name holds it, and ownWins says, per record,
+	// the runs its own names hold. They tell a notice that names another
+	// licence from the notice of the licence it was taken for: a span
+	// holding "gnu lesser general public" is an LGPL notice, never a
+	// GPL one (nameConflict).
+	nameWins  map[string][]int
+	ownWins   []map[string]bool
+	twinCache map[twinKey]bool
 	// idEntries map a cleaned licence id to its record, for the bare
 	// names a README gives ("License: MIT"); idList holds the same ids
 	// as cleaned word lists, longest first, so a scan for a bare name
@@ -413,6 +429,51 @@ func newLicenceMatcher() (*licenceMatcher, error) {
 		}
 	}
 	sort.Slice(m.idList, func(a, b int) bool { return len(m.idList[a].toks) > len(m.idList[b].toks) })
+
+	// The name runs that tell one licence's name from another's, for
+	// nameConflict: first how often each word sits in a name, then the
+	// runs that carry a word few names carry.
+	m.nameTokFreq = map[string]int{}
+	for _, ne := range m.nameEntries {
+		seen := map[string]bool{}
+		for _, w := range ne.toks {
+			if !seen[w] {
+				seen[w] = true
+				m.nameTokFreq[w]++
+			}
+		}
+	}
+	m.nameWins = map[string][]int{}
+	m.ownWins = make([]map[string]bool, len(m.recs))
+	for _, ne := range m.nameEntries {
+		if m.ownWins[ne.rec] == nil {
+			m.ownWins[ne.rec] = map[string]bool{}
+		}
+		for k := 0; k+nameWinLen <= len(ne.toks); k++ {
+			if !winDistinct(ne.toks[k:k+nameWinLen], m.nameTokFreq) {
+				continue
+			}
+			w := strings.Join(ne.toks[k:k+nameWinLen], " ")
+			if m.ownWins[ne.rec][w] {
+				continue
+			}
+			m.ownWins[ne.rec][w] = true
+			m.nameWins[w] = append(m.nameWins[w], ne.rec)
+		}
+	}
+	m.twinCache = map[twinKey]bool{}
+
+	// The records that answer with each id. Collapsed records, texts
+	// nil, never answer and are left out.
+	m.idRecs = map[string][]int{}
+	for i := range m.recs {
+		if len(m.recs[i].texts) == 0 {
+			continue
+		}
+		for _, id := range m.recs[i].answer {
+			m.idRecs[id] = append(m.idRecs[id], i)
+		}
+	}
 
 	// A text that is nearly the first text of a record of its own is
 	// that licence's sample left inside another record's texts: it is
@@ -827,31 +888,162 @@ func (m *licenceMatcher) guess(content []byte) []License {
 }
 
 // guessWithPolicy is guess with the reporting policy of the short
-// notices given instead of the licence-file one. The texts run first and
-// on their own: a file that confirms a licence text answers with it and
-// nothing else, so the full-text answers never change under the short
-// notices of plan 2.6. The notices are a second pass, for the file that
-// confirms no text at all: a licence stated without its text, the case
-// the plan is about.
+// notices given instead of the licence-file one. The texts run first: a
+// file that confirms a licence text answers with it. The notices run
+// beside the texts when the texts left a big part of the file
+// unexplained: such a file bundles the licence it declares, stated as a
+// notice without its text, with the texts and prose of the code it
+// covers, as a NOTICE file does, so the notice stands beside the text
+// and both are reported, as in plan 2.7. A file the texts explain is
+// not a bundle: its notices are guesses at the text and stay refused,
+// as the leftovers rule has them. A notice of a licence the texts
+// already confirmed is not added again.
 func (m *licenceMatcher) guessWithPolicy(content []byte, pol noticePolicy) []License {
-	if res := m.guessTexts(content); len(res) > 0 {
-		return res
-	}
+	texts, restWords := m.guessTextsRest(content)
 	words, _ := m.fileWords(content)
-	res := m.guessHeaderSamples(words, pol)
+	// A file the texts explain answers with the texts alone: a notice
+	// aligned into a licence text is a guess at the text, not a second
+	// licence. Only a bundle, a file the texts left a big part
+	// unexplained, takes a notice beside the texts, as plan 2.7 reports
+	// every licence a file holds.
+	bundle := len(texts) > 0 && restWords >= minLeft &&
+		float64(restWords) >= bigLeftover*float64(len(words))
+	res, head, nStart, nEnd := m.guessNotice(words, pol, bundle)
+	if !bundle {
+		if len(texts) > 0 {
+			return texts
+		}
+		if len(res) == 0 {
+			return nil
+		}
+		res = dropMITOrJSON(content, res)
+		return m.drop0BSDButKeepISC(content, res)
+	}
+	if len(texts) == 0 {
+		if len(res) == 0 {
+			return nil
+		}
+		res = dropMITOrJSON(content, res)
+		return m.drop0BSDButKeepISC(content, res)
+	}
+	// A notice of a licence the texts already confirmed is that licence
+	// again, not a second one: the texts answer for it. So is a notice
+	// lying on the words a confirmed text was aligned onto: it is that
+	// text's own notice, a sibling of the licence the file holds, and
+	// the texts answer for it too.
+	if len(res) == 0 {
+		return texts
+	}
+	textRecs := m.recsOfIDs(licenceIDs(texts))
+	if !m.overlapsRecs(res[0].LicenseIds, textRecs) &&
+		!m.onTextSpans(textRecs, words, nStart, nEnd) {
+		res = res[:1]
+	} else {
+		res = nil
+	}
+	if len(res) == 0 {
+		return texts
+	}
+	// The notice at the head of a file is the licence the file declares;
+	// the texts are what it covers, so the declared one leads. A notice
+	// found later in the file follows the texts.
+	var merged []License
+	if head {
+		merged = append(res, texts...)
+	} else {
+		merged = append(texts, res...)
+	}
+	merged = dropMITOrJSON(content, merged)
+	return m.drop0BSDButKeepISC(content, merged)
+}
+
+// onTextSpans reports whether the span [start,end) of the file's words
+// lies on words a text of one of the records was confirmed on: half of
+// the smaller span inside the other, the rival rule's own measure.
+func (m *licenceMatcher) onTextSpans(recs map[int]bool, words []string, start, end int) bool {
+	if len(recs) == 0 || end <= start {
+		return false
+	}
+	idx := trigramIndex(words)
+	for r := range recs {
+		for ti := range m.recs[r].texts {
+			lw := m.recs[r].texts[ti].words
+			s, e, ov, ok := align(idx, words, lw)
+			if !ok || !presentEnough(ov, len(lw)) {
+				continue
+			}
+			lo, hi := max(s, start), min(e, end)
+			if hi <= lo {
+				continue
+			}
+			smaller := min(e-s, end-start)
+			if float64(hi-lo) >= 0.5*float64(smaller) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// recsOfIDs returns the records whose answer holds any of the ids.
+func (m *licenceMatcher) recsOfIDs(ids map[string]bool) map[int]bool {
+	out := map[int]bool{}
+	if len(ids) == 0 {
+		return out
+	}
+	for id := range ids {
+		for _, r := range m.idRecs[id] {
+			out[r] = true
+		}
+	}
+	return out
+}
+
+// overlapsRecs reports whether any record answering with one of the ids
+// is in recs.
+func (m *licenceMatcher) overlapsRecs(ids []string, recs map[int]bool) bool {
+	if len(recs) == 0 {
+		return false
+	}
+	for _, id := range ids {
+		for _, r := range m.idRecs[id] {
+			if recs[r] {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// licenceIDs collects the ids of a set of answers, for the leftovers
+// rule to tell the licences a file already confirmed from others.
+func licenceIDs(res []License) map[string]bool {
 	if len(res) == 0 {
 		return nil
 	}
-	res = dropMITOrJSON(content, res)
-	return m.drop0BSDButKeepISC(content, res)
+	out := map[string]bool{}
+	for _, l := range res {
+		for _, id := range l.LicenseIds {
+			out[id] = true
+		}
+	}
+	return out
 }
 
 // guessTexts is the matcher's answer from the licence texts alone: what
 // guess always was, before the short notices of plan 2.6.
 func (m *licenceMatcher) guessTexts(content []byte) []License {
+	res, _ := m.guessTextsRest(content)
+	return res
+}
+
+// guessTextsRest is guessTexts with the number of words no confirmed
+// span explains, so a caller can tell a file the texts explain from one
+// that bundles a licence with much else.
+func (m *licenceMatcher) guessTextsRest(content []byte) ([]License, int) {
 	words, meta := m.fileWords(content)
 	if len(words) < minSearch {
-		return nil
+		return nil, 0
 	}
 	hits := m.ngramHits(words)
 	short := m.shortlist(words, hits)
@@ -994,10 +1186,10 @@ func (m *licenceMatcher) guessTexts(content []byte) []License {
 			only := m.emit([]match{top}, false, noticePolicy{})
 			netted := m.drop0BSDButKeepISC(content, dropMITOrJSON(content, only))
 			if len(netted) > 0 && !sameLicences(netted, only) {
-				return netted
+				return netted, len(rest)
 			}
 			if round == 0 {
-				return nil
+				return nil, len(rest)
 			}
 			break
 		}
@@ -1055,7 +1247,7 @@ func (m *licenceMatcher) guessTexts(content []byte) []License {
 
 	out := m.emit(accs, bigLeft, noticePolicy{})
 	out = dropMITOrJSON(content, out)
-	return m.drop0BSDButKeepISC(content, out)
+	return m.drop0BSDButKeepISC(content, out), len(rest)
 }
 
 // shortlist builds the records worth aligning against: the vector
