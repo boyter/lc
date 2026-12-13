@@ -89,6 +89,16 @@ const (
 	// bigLeftover: a leftover at least this share of the file that
 	// nothing explains.
 	bigLeftover = 0.4
+	// tailHold: how much of the accepted span another candidate's text
+	// may hold back from the removal, share of the accepted span. A
+	// rival that covers most of the accepted span is another reading of
+	// the same text; one that lies beyond its end holds only its own
+	// words back, so a licence the accepted span ran over is still
+	// found on what is left. Measured on the v1 cross-check corpus: the
+	// licences a file holds side by side leave 1 to 4% of the larger
+	// span to the smaller, and a rival reading of one text leaves 66 to
+	// 99%, so any cut between them does the same. 0.25 is the middle.
+	tailHold = 0.25
 	// maxRounds caps the repeat.
 	maxRounds = 8
 	// covN is how many records the word coverage proposes on top.
@@ -1220,10 +1230,20 @@ func (m *licenceMatcher) guessTextsRest(content []byte) ([]License, int) {
 			accs = append(accs, top)
 		}
 		markCovered(covered, restIdx, top)
-		rest = append(rest[:top.start:top.start], rest[top.end:]...)
-		restIdx = append(restIdx[:top.start:top.start], restIdx[top.end:]...)
+		// The accepted span is removed, but not the tail another
+		// candidate's text was confirmed on when that candidate lies
+		// mostly beyond the end of the span: the span ran over that
+		// text, and the words are still there to be found on. A
+		// candidate covering most of the span is another reading of
+		// the same text and holds nothing back.
+		remEnd := top.end
+		if from, ok := heldBackTail(list, top); ok {
+			remEnd = from
+		}
+		rest = append(rest[:top.start:top.start], rest[remEnd:]...)
+		restIdx = append(restIdx[:top.start:top.start], restIdx[remEnd:]...)
 		if restMeta != nil {
-			restMeta = append(restMeta[:top.start:top.start], restMeta[top.end:]...)
+			restMeta = append(restMeta[:top.start:top.start], restMeta[remEnd:]...)
 		}
 	}
 
@@ -1670,6 +1690,32 @@ func (m *licenceMatcher) runsWithFor(lw []string, harm, opt, head []bool, span [
 // candidate at all.
 func presentEnough(overlap, licLen int) bool {
 	return float64(overlap)/float64(licLen) >= minPresent
+}
+
+// heldBackTail returns the word of the rest where the accepted span
+// stops being removed, when another candidate holds that tail back: the
+// earliest start of the candidates confirmed on a span that runs into the
+// accepted one and on beyond its end, and only when that leaves the
+// accepted span no more than tailHold of itself. A candidate lying
+// wholly inside or wholly beyond the accepted span holds nothing back. It
+// returns false when nothing is held back and the whole span goes.
+func heldBackTail(list []match, top match) (int, bool) {
+	from := -1
+	for _, c := range list {
+		if c.rec == top.rec || c.end <= top.end || c.start <= top.start || c.start >= top.end {
+			continue
+		}
+		if from < 0 || c.start < from {
+			from = c.start
+		}
+	}
+	if from < 0 {
+		return 0, false
+	}
+	if float64(top.end-from) > tailHold*float64(top.end-top.start) {
+		return 0, false
+	}
+	return from, true
 }
 
 // markCovered marks the words of the whole file that a span found in the

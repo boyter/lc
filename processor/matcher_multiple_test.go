@@ -86,3 +86,99 @@ func TestNoOperatorBetweenLicences(t *testing.T) {
 		}
 	}
 }
+
+// licenceFileText turns one record's first sample text into words over
+// lines, the way a licence file holds it, for a test to paste into a
+// file of its own.
+func licenceFileText(t *testing.T, m *licenceMatcher, id string) []byte {
+	t.Helper()
+	recs := m.idRecs[id]
+	if len(recs) == 0 {
+		t.Fatalf("no record answers with %s", id)
+	}
+	words := m.recs[recs[0]].texts[0].plain
+	var b strings.Builder
+	for i, w := range words {
+		if i > 0 && i%12 == 0 {
+			b.WriteString("\n")
+		}
+		b.WriteString(w)
+		b.WriteString(" ")
+	}
+	return []byte(b.String())
+}
+
+// TestLicenceAfterALongerLicenceIsReportedToo is the second licence of a
+// bundle whose span a longer licence's span ran over: a file holding a
+// whole long licence and, after it, a short one. The long licence's span
+// reaches past the head of the short one, so the words the short one is
+// written on are found only if the accepted span leaves them where they
+// are — the tail another candidate holds back. Both are reported, and the
+// long licence alone reports only itself.
+func TestLicenceAfterALongerLicenceIsReportedToo(t *testing.T) {
+	m := sharedMatcher()
+	long := licenceFileText(t, m, "GPL-2.0-only")
+	short := licenceFileText(t, m, "MIT")
+	divider := "\n\n---------------------------------\n\nThe file below is licensed under the following terms.\n\n"
+
+	bundle := append(append([]byte{}, long...), []byte(divider)...)
+	bundle = append(bundle, short...)
+	ids := guessIDsOf(t, m, bundle)
+	if !slices.Contains(ids, "MIT") {
+		t.Fatalf("want MIT beside the long licence, got %v", ids)
+	}
+	if !slices.ContainsFunc(ids, func(id string) bool { return strings.HasPrefix(id, "GPL-2.0") }) {
+		t.Fatalf("want the long licence too, got %v", ids)
+	}
+
+	alone := guessIDsOf(t, m, long)
+	if slices.Contains(alone, "MIT") {
+		t.Fatalf("the long licence alone must not report MIT, got %v", alone)
+	}
+}
+
+// guessIDsOf returns the ids of every match over one content, in order.
+func guessIDsOf(t *testing.T, m *licenceMatcher, content []byte) []string {
+	t.Helper()
+	var ids []string
+	for _, match := range m.guess(content) {
+		ids = append(ids, match.LicenseIds...)
+	}
+	slices.Sort(ids)
+	return ids
+}
+
+// TestHeldBackTail is the rule that keeps the words a second licence was
+// confirmed on where the search can still find them: a candidate lying
+// beyond the end of the accepted span holds that tail back, while one
+// covering most of the span is another reading of the same text and holds
+// nothing back.
+func TestHeldBackTail(t *testing.T) {
+	top := match{rec: 1, start: 10, end: 110}
+	cases := []struct {
+		name   string
+		others []match
+		want   int
+		wantOK bool
+	}{
+		{"none", nil, 0, false},
+		{"same record", []match{{rec: 1, start: 20, end: 120}}, 0, false},
+		{"inside the span", []match{{rec: 2, start: 20, end: 60}}, 0, false},
+		{"covers the span", []match{{rec: 2, start: 0, end: 200}}, 0, false},
+		{"starts before it", []match{{rec: 2, start: 5, end: 200}}, 0, false},
+		{"wholly beyond it", []match{{rec: 2, start: 110, end: 300}}, 0, false},
+		{"tail beyond, a little", []match{{rec: 2, start: 95, end: 200}}, 95, true},
+		// top is 100 words, so a quarter of it is 25.
+		{"tail beyond, at the limit", []match{{rec: 2, start: 85, end: 200}}, 85, true},
+		{"tail beyond, one over", []match{{rec: 2, start: 84, end: 200}}, 0, false},
+		{"earliest of two", []match{{rec: 3, start: 90, end: 300}, {rec: 2, start: 98, end: 150}}, 90, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := heldBackTail(tc.others, top)
+			if ok != tc.wantOK || (ok && got != tc.want) {
+				t.Fatalf("heldBackTail = %d, %v; want %d, %v", got, ok, tc.want, tc.wantOK)
+			}
+		})
+	}
+}
