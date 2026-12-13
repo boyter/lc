@@ -82,8 +82,15 @@ func (d *Detector) Detect(filename string, content []byte) Detection {
 	ids, valid := spdxMatches(expressions)
 
 	// SPDX lines are the one answer lc can be certain of, so a valid one
-	// beats any text match: report those ids and stop.
-	if valid {
+	// beats any text match: report those ids and stop. The ids of the
+	// valid lines are no certain answer when they are several names of
+	// one and the same licence text: a file may hold a licence whose
+	// own text shows sample notices under more than one of its names,
+	// and the names then say nothing about which. The texts decide
+	// that, and the lines stand in Expressions either way. Ids of
+	// different records are a file holding several licences, and every
+	// line is reported.
+	if valid && (!spdxAmbiguousNames(d, expressions) || d.matcher == nil) {
 		return Detection{
 			LicenceFile: kind == KindLicence,
 			Matches:     ids,
@@ -126,6 +133,33 @@ func (d *Detector) Detect(filename string, content []byte) Detection {
 		})
 	}
 	return Detection{LicenceFile: kind == KindLicence, Matches: matches, Expressions: expressions}
+}
+
+// spdxAmbiguousNames reports whether the valid expressions of a file
+// name several ids that are all names of one record of the licence
+// database, the one text under more than one id. The data answers: a
+// licence is named nowhere here.
+func spdxAmbiguousNames(d *Detector, expressions []Expression) bool {
+	seen := map[string]bool{}
+	for _, expr := range expressions {
+		if expr.Malformed {
+			continue
+		}
+		for _, id := range expr.Licenses {
+			if id.Known {
+				seen[id.ID] = true
+			}
+		}
+	}
+	if len(seen) < 2 {
+		return false
+	}
+	d.prepare()
+	m := d.matcher
+	if m == nil {
+		return false
+	}
+	return m.oneRecord(seen)
 }
 
 // spdxMatches turns SPDX expressions into matches, one match per known

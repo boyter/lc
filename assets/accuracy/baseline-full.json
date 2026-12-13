@@ -3,60 +3,60 @@
     "changed": {
       "counts": {
         "cases": 2538,
-        "right": 2458,
-        "extra": 12,
+        "right": 2487,
+        "extra": 0,
         "wrong": 28,
-        "missed": 40,
-        "top": 2470
+        "missed": 23,
+        "top": 2487
       },
       "subs": {
         "block": {
           "cases": 423,
-          "right": 418,
-          "extra": 2,
+          "right": 423,
+          "extra": 0,
           "wrong": 0,
-          "missed": 3,
-          "top": 420
+          "missed": 0,
+          "top": 423
         },
         "copyright": {
           "cases": 423,
-          "right": 418,
-          "extra": 2,
+          "right": 423,
+          "extra": 0,
           "wrong": 0,
-          "missed": 3,
-          "top": 420
+          "missed": 0,
+          "top": 423
         },
         "cut": {
           "cases": 423,
-          "right": 371,
-          "extra": 2,
+          "right": 376,
+          "extra": 0,
           "wrong": 28,
-          "missed": 22,
-          "top": 373
+          "missed": 19,
+          "top": 376
         },
         "rewrap": {
           "cases": 423,
-          "right": 415,
-          "extra": 2,
+          "right": 420,
+          "extra": 0,
           "wrong": 0,
-          "missed": 6,
-          "top": 417
+          "missed": 3,
+          "top": 420
         },
         "slashes": {
           "cases": 423,
-          "right": 418,
-          "extra": 2,
+          "right": 423,
+          "extra": 0,
           "wrong": 0,
-          "missed": 3,
-          "top": 420
+          "missed": 0,
+          "top": 423
         },
         "surrounded": {
           "cases": 423,
-          "right": 418,
-          "extra": 2,
+          "right": 422,
+          "extra": 0,
           "wrong": 0,
-          "missed": 3,
-          "top": 420
+          "missed": 1,
+          "top": 422
         }
       }
     },
@@ -73,11 +73,11 @@
     "spdx": {
       "counts": {
         "cases": 423,
-        "right": 418,
-        "extra": 2,
+        "right": 423,
+        "extra": 0,
         "wrong": 0,
-        "missed": 3,
-        "top": 420
+        "missed": 0,
+        "top": 423
       }
     }
   }

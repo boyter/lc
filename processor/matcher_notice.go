@@ -495,6 +495,8 @@ func (m *licenceMatcher) isTwin(a, b int) bool {
 	if a > b {
 		k = twinKey{b, a}
 	}
+	m.twinMu.Lock()
+	defer m.twinMu.Unlock()
 	if v, ok := m.twinCache[k]; ok {
 		return v
 	}

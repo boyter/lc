@@ -29,6 +29,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // Tuning, measured on files no matcher was tuned on (plan 2.5, E3).
@@ -280,8 +281,11 @@ type licenceMatcher struct {
 	// licence from the notice of the licence it was taken for: a span
 	// holding "gnu lesser general public" is an LGPL notice, never a
 	// GPL one (nameConflict).
-	nameWins  map[string][]int
-	ownWins   []map[string]bool
+	nameWins map[string][]int
+	ownWins  []map[string]bool
+	// twinMu guards twinCache: Detect runs on many goroutines and the
+	// cache fills as they go.
+	twinMu    sync.Mutex
 	twinCache map[twinKey]bool
 	// idEntries map a cleaned licence id to its record, for the bare
 	// names a README gives ("License: MIT"); idList holds the same ids
@@ -995,6 +999,35 @@ func (m *licenceMatcher) onTextSpans(recs map[int]bool, words []string, start, e
 	return false
 }
 
+// oneRecord reports whether every id of the set is answered by one and
+// the same record of the database: the one licence text under more than
+// one name. Ids no record answers, or ids of different records, are not
+// one name.
+func (m *licenceMatcher) oneRecord(ids map[string]bool) bool {
+	var first string
+	for id := range ids {
+		if first == "" {
+			first = id
+			continue
+		}
+		a, b := m.idRecs[first], m.idRecs[id]
+		if len(a) == 0 || len(b) == 0 {
+			return false
+		}
+		found := false
+		for _, r := range a {
+			if slices.Contains(b, r) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
+}
+
 // recsOfIDs returns the records whose answer holds any of the ids.
 func (m *licenceMatcher) recsOfIDs(ids map[string]bool) map[int]bool {
 	out := map[int]bool{}
@@ -1125,6 +1158,17 @@ func (m *licenceMatcher) guessTextsRest(content []byte) ([]License, int) {
 					continue
 				}
 				missing := 1 - float64(ov)/float64(len(lw.words))
+				if forgiveCutOffEnd {
+					// The end-of-licence forgiveness the veto gives, in
+					// the score too: a copy cut off at the end leaves its
+					// tail words out, and a share that counts them rules
+					// the truncated licence out in favour of a shorter one
+					// that fits what is left.
+					missing -= float64(tailMissing(lw.words, rest[start:end])) / float64(len(lw.words))
+					if missing < 0 {
+						missing = 0
+					}
+				}
 				unexplained := 1 - float64(ov)/float64(end-start)
 				c := match{rec: i, ti: ti, hi: -1, start: start, end: end, licLen: len(lw.words),
 					missing: missing, unexplained: unexplained, share: missing + unexplained}
@@ -1175,7 +1219,12 @@ func (m *licenceMatcher) guessTextsRest(content []byte) ([]License, int) {
 			lo, hi := max(c.start, top.start), min(c.end, top.end)
 			if hi > lo {
 				smaller := min(c.end-c.start, top.end-top.start)
-				if float64(hi-lo) >= 0.5*float64(smaller) && c.share-top.share < rivalMargin &&
+				// A winner that explains every word of the licence and of the span
+				// (share nil) cannot be ruled out: a rival cannot explain it
+				// better, and a rival too close to tell apart is a tie lc does
+				// not need to break when one reading is perfect.
+				if top.share > 0 &&
+					float64(hi-lo) >= 0.5*float64(smaller) && c.share-top.share < rivalMargin &&
 					float64(c.end-c.start) >= rivalCover*float64(top.end-top.start) {
 					if m.twinAt(top.rec, top.ti, top.hi, c.rec, c.ti, c.hi) {
 						// Records of nearly the same text are one
@@ -1716,6 +1765,27 @@ func heldBackTail(list []match, top match) (int, bool) {
 		return 0, false
 	}
 	return from, true
+}
+
+// tailMissing counts the words at the very end of a licence that the
+// span does not hold at all: from the last licence word the span holds,
+// every word after it is left off, the way a truncated copy drops its
+// tail. Walking back over the span's word counts, it stops at the first
+// word the span still has, so words missing in the middle of the
+// licence do not count: only a cut-off ending is forgiven.
+func tailMissing(lw, span []string) int {
+	cnt := make(map[string]int, len(span))
+	for _, w := range span {
+		cnt[w]++
+	}
+	tail := 0
+	for i := len(lw) - 1; i >= 0; i-- {
+		if cnt[lw[i]] > 0 {
+			break
+		}
+		tail++
+	}
+	return tail
 }
 
 // markCovered marks the words of the whole file that a span found in the
