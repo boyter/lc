@@ -47,6 +47,13 @@ func (l *SpdxDetector) SpdxDetect(content string) []Expression {
 	// before it. Both only ever move forward, so one long line holding
 	// many markers costs no more than the same bytes in short lines.
 	scanned, quotes, ticks := 0, 0, 0
+	// lineEnd is the offset just past the end of the line the last
+	// marker sat on. A marker on the same line reuses it instead of
+	// scanning to the end of the line again, so a long line of markers
+	// costs each byte once. It only holds while a marker sits before
+	// it: lineEnd is -1 until the first marker, and a marker at or
+	// after it starts a new line.
+	lineEnd := -1
 	next := 0
 	for next < len(content) {
 		idx := strings.Index(content[next:], fileLicenceIdentifier)
@@ -72,14 +79,21 @@ func (l *SpdxDetector) SpdxDetect(content string) []Expression {
 
 		// The expression ends at the end of the line or at the next
 		// marker on the line, whichever comes first, and the search
-		// resumes there.
+		// resumes there. The end of the line is found once per line.
+		if marker >= lineEnd {
+			if cut := strings.IndexAny(content[marker:], "\n\r"); cut >= 0 {
+				lineEnd = marker + cut
+			} else {
+				lineEnd = len(content)
+			}
+		}
 		start := marker + len(fileLicenceIdentifier)
 		rest := content[start:]
-		end := len(rest)
-		if cut := strings.IndexAny(rest, "\n\r"); cut >= 0 {
-			end = cut
+		end := lineEnd - start
+		if end < 0 {
+			end = 0
 		}
-		if cut := strings.Index(rest, fileLicenceIdentifier); cut >= 0 && cut < end {
+		if cut := strings.Index(rest, fileLicenceIdentifier); cut >= 0 && start+cut < lineEnd {
 			end = cut
 		}
 		if !mentioned {
