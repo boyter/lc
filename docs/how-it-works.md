@@ -174,8 +174,8 @@ two columns of the same names in CSV.
 - A licence text match is the first and last line of the span the text
   was aligned onto; a notice match, including a notice inside a comment,
   is the first and last line of the notice itself.
-- A licence named in prose, which has no span to point at, carries no
-  lines.
+- A licence named in prose is the line or lines of the words that name
+  it.
 - Inherited matches carry no lines: they were found in the licence file
   they come from, not in the file inheriting them.
 

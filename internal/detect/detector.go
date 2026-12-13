@@ -20,9 +20,8 @@ type Match struct {
 	// StartLine and EndLine are the 1-based, inclusive lines of the
 	// file the match was found in: an SPDX line is its own line; a
 	// licence text or a notice, the first and last line of the span it
-	// was aligned onto. They are 0 when lc cannot say where the match
-	// sits: a licence named in prose, and inherited matches, which come
-	// from another file. The lines are of the content Detect was given,
+	// was aligned onto; a licence named in prose, the words that name it.
+	// They are 0 for inherited matches, which come from another file. The lines are of the content Detect was given,
 	// which for a file cut by the size limit is the cut part.
 	StartLine int
 	EndLine   int

@@ -54,6 +54,15 @@ GNU Affero General Public License v3.0 only. The Go module is
 - A short licence file that holds no text, only a licence's name ("This
   project is released under the MIT license"), answers that name marked
   `named`.
+- CC0's human-readable waiver ("To the extent possible under law ...
+  has waived all copyright and related or neighboring rights") is notice
+  data for `CC0-1.0`, so CC0 READMEs are found.
+- In licence files, a licence name written another way — `GNU AGPLv3`,
+  `LGPLv2.1`, "version 2.0 of the Apache License" — is read too. In
+  READMEs it is not, because there it as often describes a dependency or
+  a logo. Nine more real files and four more projects of the
+  go-license-detector dataset are right, with no new wrong or extra
+  answers.
 - A `NOTICE` file that holds licence texts and an Apache notice reports the
   notice beside them: when the texts leave a large part of the file
   unexplained, a notice that names its own licence stands beside them
@@ -96,8 +105,9 @@ GNU Affero General Public License v3.0 only. The Go module is
   `end_line` in JSON, two columns of the same names in CSV, 1-based and
   inclusive. An SPDX line is its own line; a licence text or a notice,
   including a notice inside a comment, is the span it was matched over.
-  A licence named in prose and an inherited match carry none, and the
-  SPDX formats are unchanged: SPDX 2.3 has no per-file line range.
+  A licence named in prose carries the lines of the words that named
+  it. Only an inherited match carries none, and the SPDX formats are
+  unchanged: SPDX 2.3 has no per-file line range.
 - Read errors are reported per file instead of ignored (plan 1.4).
 - `-o` overwrites its file and writes it only after the whole scan. 1.3.1's
   CSV mode appended, so a second run doubled the file.
@@ -118,15 +128,37 @@ GNU Affero General Public License v3.0 only. The Go module is
 
 ### Library
 
-- The library is `Scanner`, `Detector`, `Report` and `Formatter` in
-  `github.com/boyter/lc/v2/processor`, safe to use from many goroutines.
+- The detection engine moved to `internal/detect`, which nothing outside
+  the module can import. `github.com/boyter/lc/v2/processor` is now a
+  thin public package — `Detector`, `Scanner` and `Options`, the
+  formatters, the result types, `ErrInternal`, `SpdxDataVersion`,
+  `VersionString` and `Tree` — safe to use from many goroutines.
+- A caller that walks files itself adds each file's `Detection` to a
+  `Tree` (`Tree.Add`), in any order and from many goroutines, marks the
+  files it skipped with `Tree.MarkUnseen`, calls `Tree.Freeze` and asks
+  `Tree.Under(path)` for the `Chain` of licences the file can be under,
+  nearest first. `Chain.Links` shows the whole chain: a folder lc looked
+  into and found nothing — an unidentified licence file, a README that
+  states no licence — is a link with no matches, and only what the caller
+  marked unseen is a gap. `Chain.Effective` gives the nearest answer and
+  stops at a gap: an unseen folder between the file and the licence that
+  would decide it answers empty (unknown), since it may hold a closer
+  licence. Empty always means unknown, never unlicensed.
+- `Tree` normalises paths the same way in `Add`, `MarkUnseen` and `Under`
+  (the OS separator becomes a slash; `.` and `..` elements and a trailing
+  `/` are removed), so one file is one entry whatever spelling the walk
+  used, and adding a path that was marked unseen clears its unseen mark.
+- A panic in detection comes back as `ErrInternal` (`errors.Is(err,
+  ErrInternal)`) on the file's result and from `Scan`: a bug in lc is
+  told apart from a bad file, and one bad file does not stop a caller's
+  walk.
 - `Scanner.Scan` takes a `context.Context`: cancelling it stops the walk,
   drops queued files and returns `context.Canceled`.
 - `Detector` loads the licence data on the first file that needs it, so a
   scan of SPDX lines alone never pays for the load.
 - The vector comparison helpers `Concordance`, `BuildConcordance` and
-  `Relation` stay exported, but nothing in lc scores a file with them any
-  more.
+  `Relation` went into the internal engine with the rest, and nothing in
+  lc scores a file with them any more.
 
 ### Performance
 
@@ -137,6 +169,13 @@ GNU Affero General Public License v3.0 only. The Go module is
   smaller and an empty directory costs milliseconds and a few MB (plan 3.1).
 - A long `SPDX-License-Identifier:` line is scanned in linear time instead
   of time with the square of its length.
+- A source file's first comment block is matched against the notices
+  through an index: the samples' word counts are inverted once at load,
+  so a file's words are walked once over the index instead of every
+  sample's counts once per file. The totals are the same integers and
+  answers are byte-identical; on the Go standard library a source file
+  drops from 0.8 ms to 18 us (median) and lc takes 4 s of CPU instead of
+  13.
 - GoReleaser builds linux, macOS and Windows on amd64 and arm64 with
   checksums, and every archive carries `LICENSE` and the vendored
   dependencies' licences.

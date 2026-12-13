@@ -118,8 +118,8 @@ found; the table above lists only files with a result, then a count line.
 Each match also carries `start_line` and `end_line`: the 1-based,
 inclusive lines the match was found on. An SPDX line is its own line; a
 licence text or a notice, including a notice inside a comment, is the
-span it was matched over. A licence named in prose carries none, and so
-do inherited matches, which come from another file. Part of `lc -f json`:
+span it was matched over; a licence named in prose, the words that name
+it. Inherited matches carry none: they come from another file. Part of `lc -f json`:
 
 ```
 $ lc -f json
@@ -412,11 +412,19 @@ returns everything detected in it. For folder-aware answers, add each
 file to a `Tree` (`Tree.Add`), mark files you skipped, such as binary or
 oversized ones, with `Tree.MarkUnseen`, call `Tree.Freeze`, and ask
 `Tree.Under(path)`: it returns the `Chain` of licences the file can be
-under, nearest first. `Chain.Links` lists the whole chain, file, folder
-licence files and READMEs, with gaps where you marked something unseen;
-`Chain.Effective` gives the nearest answer, the rule the command line's
-inheritance uses. Empty means unknown. Both are safe to call from many
-goroutines.
+under, nearest first. `Chain.Links` lists the whole chain — the file, the
+folder licence files and READMEs on the way up — where a folder lc looked
+into and found nothing, an unidentified licence file or a README that
+states no licence, is a link with no matches, and only what you marked
+unseen is a gap. `Chain.Effective` gives the nearest answer, the rule the
+command line's inheritance uses, and stops at a gap: an unseen folder
+between the file and the licence that would decide it answers empty
+(unknown), because it may hold a closer licence. Empty always means
+unknown, never unlicensed. `Add`, `MarkUnseen` and `Under` normalise
+paths the same way — the OS separator becomes a slash, `.` and `..`
+elements and a trailing `/` are removed — so one file is one entry
+whatever spelling the walk used. All of it is safe to call from many
+goroutines; `Add` and `MarkUnseen` panic after `Freeze`.
 
 ```go
 package main
