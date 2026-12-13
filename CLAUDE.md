@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-`lc` (licensechecker) is a CLI tool that recursively scans directories to identify software licenses in files. It uses SPDX license identification with multiple detection strategies: SPDX header parsing, filename matching, and content analysis (keyword matching, vector space, Levenshtein distance). Written in Go, currently at v2.0.0 alpha.
+`lc` (licensechecker) is a CLI tool that recursively scans directories and files to identify software licences. It matches files against the SPDX licence list using: SPDX expression parsing (`SPDX-License-Identifier:` lines), span matching of full licence texts, and short notices and headers in comments and READMEs. Written in Go, currently at v2.0.0 alpha. Licence detection is fuzzy and is not legal advice. See `docs/how-it-works.md` for the detection rules.
 
 ## Build & Development Commands
 
@@ -14,10 +14,12 @@ go test ./...                   # Run all tests
 go test -v -run TestName ./processor/  # Run a single test
 gofmt -s -w main.go processor assets/database scripts  # Format code
 golangci-lint run               # Lint
-./check.sh                      # Full verification (fmt, vet, lint, test, cross-compile)
+./check.sh                      # Full verification (fmt, vet, lint, test, accuracy, cross-compile)
 ./race.sh                       # Full test run with race detection (run by hand; takes minutes and several GB)
 ./fuzz.sh 60                    # Fuzz all targets for 60s each (run by hand)
 ```
+
+Tests are slow: the `processor` package takes about 22 s. Race and fuzz tests are run by hand, never by default.
 
 ### Regenerating the License Database
 
@@ -25,28 +27,47 @@ golangci-lint run               # Lint
 ./generate_database.sh          # Build DB, copy JSON, run go generate, test
 ```
 
-This builds `assets/database/`, produces `licence_database.json` in the repository root, then `go generate` (via `scripts/include.go`) copies it to `processor/licence_database.json`, where `processor/licence_data.go` embeds it with `//go:embed`.
+This builds `assets/database/`, produces `licence_database.json` in the repository root, then `go generate` (via `scripts/include.go`) copies it to `processor/licence_database.json`, where `processor/licence_data.go` embeds it with `//go:embed`. The data loads lazily, only when detection first runs.
+
+### Accuracy benchmark
+
+```bash
+go run ./assets/accuracy        # Run all sets, print a table
+```
+
+`check.sh` runs a sampled set and fails if accuracy drops against `assets/accuracy/baseline.json`. Baselines are only updated when numbers improve or cases change on purpose. See `assets/accuracy/README.md`.
 
 ## Architecture
 
-**Entry point:** `main.go` — Cobra CLI that creates `processor.NewProcess(".")` and calls `StartProcess()`.
+**Entry point:** `main.go` — Cobra CLI. Flags go into `processor.Options`; `run()` builds a `Scanner`, scans, collects `processor.FileResult`s and prints once via a `processor.Formatter`. Exit codes: 0 finished, 1 read/write failure, 2 bad usage.
 
-**`processor/` package** (active v2 code):
-- `processor.go` — Orchestrator: walks files via `gocodewalker`, reads content (max 100KB), routes through detection pipeline
-- `detector_spdx.go` — Parses `SPDX-License-Identifier:` headers from source files (100% confidence)
-- `guesser.go` — `LicenceGuesser` interface and framework; two instances: common licenses (fast path) and full database
-- `guesser_keyword.go` — Keyword-based license detection using Aho-Corasick
-- `guesser_vectorspace.go` — TF-IDF vector space similarity matching
-- `guesser_blended.go` — Combines keyword + vector space scores
-- `licence_data.go` — Embeds `licence_database.json` (built by `assets/database`, copied by `go generate`); `licence_database.json` in this directory is a copy, do not edit either by hand
-- `structs.go` — Core data types (`FileResult`, `LicenseMatch`, etc.)
-- `common.go` — Shared utilities and compiled regex patterns for license filename detection
+**`processor/` package:**
+- `scanner.go` — `Scanner.Scan`: walks and reads files (via `gocodewalker`, honouring `.gitignore`/`.ignore`, parallel), calls `Detect` per file, emits one `FileResult` per file, including files with no match
+- `detector.go` — `Detector.Detect`: all detection for one file's contents; loads the database once
+- `detector_spdx.go` — parses `SPDX-License-Identifier:` lines; `spdx_expression.go` parses the expressions
+- `filekind.go` — sorts files into kinds (licence file, licence-named source, README, other); detection differs per kind
+- `matcher.go` — span matching of licence texts; `matcher_notice.go` — short notices and headers
+- `matcher_align.go`, `vectorspace.go` — alignment and vector space similarity used by the matcher
+- `inherit.go` — the licence each file inherits from the nearest licence file in its folder
+- `format.go` — `Formatter` interface and `NewFormatter`; one file per format (`format_tabular.go`, `format_json.go`, `format_csv.go`, `format_summary.go`, `format_spdx.go`); a new format is a new file and one line in `format.go`
+- `licence_data.go` — embeds `licence_database.json` (built by `assets/database`, copied by `go generate`); do not edit either by hand
+- `structs.go` — `License`, one licence a file matched
+- `common.go` — shared utilities; contains code copied from go-license-detector (Apache-2.0), keep that credit
 
+**`assets/database/`** — Database builder that processes the SPDX licence JSON files into `licence_database.json`.
 
-**`assets/database/`** — Database builder that processes 425+ SPDX license definition files into `licence_database.json`.
+**`assets/accuracy/`** — The accuracy benchmark (plan 2.1); run by `check.sh`.
 
 ## Detection Pipeline
 
-1. Check if file is binary (null byte detection) — skip unless `--binary` flag
-2. For files matching license filename patterns (license, copying, mit, apache, etc.): run through `LicenceGuesser` (keyword → vector space → blended)
-3. For all other files: scan for `SPDX-License-Identifier:` headers
+1. Read at most `--max-size` bytes; skip binary files (null byte) unless `--binary`
+2. Read `SPDX-License-Identifier:` lines first: a valid expression with known ids is the answer and no text matching runs
+3. Licence-named plain-text files are matched against the licence texts, then the short notices
+4. Source files give their first comment block (first 4 KB) and READMEs the whole file to the notices, at reduced confidence (90 for source, 60 for README notices, 40 for a bare name in a README)
+5. Files with no stated licence inherit the nearest identified licence file's licence, kept apart from what the file states
+
+## Conventions
+
+- New Go files start with `// SPDX-License-Identifier: AGPL-3.0-only`. Do not add that line to code copied from elsewhere.
+- Race and fuzz findings get an ordinary unit test.
+- Plan documents for in-flight work live in `plan/`.
