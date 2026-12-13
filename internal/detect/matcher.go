@@ -79,6 +79,11 @@ const (
 	// rules the licence out.
 	runLimit  = 14
 	missLimit = 14
+	// forgiveSum: the most missing plus unexplained a placement may
+	// have, shares of the two lengths, for a single run over runLimit
+	// or missLimit to be forgiven: the rest of the text has to match at
+	// very high coverage. See midRunForgives.
+	forgiveSum = 0.2
 	// dupSim: a text of one record that shares this much of its 3-word
 	// sequences with another record's first text is that licence's
 	// sample left inside this record's texts, and is not compared.
@@ -1443,10 +1448,15 @@ func (m *licenceMatcher) guessTextsRest(content []byte) ([]License, int) {
 				if restMeta != nil {
 					sm = restMeta[start:end]
 				}
-				if m.veto(i, ti, lw.words, rest[start:end], sm) {
+				missing := 1 - float64(ov)/float64(len(lw.words))
+				unexplained := 1 - float64(ov)/float64(end-start)
+				// A single mid-text run over the limit is forgiven when
+				// the rest matches at very high coverage and no near
+				// copy of the licence tells the two apart there.
+				if m.veto(i, ti, lw.words, rest[start:end], sm) &&
+					!m.midRunForgives(i, ti, lw.words, rest[start:end], sm, missing, unexplained) {
 					continue
 				}
-				missing := 1 - float64(ov)/float64(len(lw.words))
 				if forgiveCutOffEnd {
 					// The end-of-licence forgiveness the veto gives, in
 					// the score too: a copy cut off at the end leaves its
@@ -1458,7 +1468,6 @@ func (m *licenceMatcher) guessTextsRest(content []byte) ([]License, int) {
 						missing = 0
 					}
 				}
-				unexplained := 1 - float64(ov)/float64(end-start)
 				c := match{rec: i, ti: ti, hi: -1, start: start, end: end, licLen: len(lw.words),
 					missing: missing, unexplained: unexplained, share: missing + unexplained}
 				if prev, ok := best[i]; !ok || c.share < prev.share {
@@ -1834,9 +1843,11 @@ func distinctWordsPresent(a, b, span []string) bool {
 }
 
 // distinctRun is one run of a text's unshared words: the words of a
-// that b's text lacks, in order, and the position of the last of them.
+// that b's text lacks, in order, and the positions of the first and the
+// last of them in a.
 type distinctRun struct {
 	words []string
+	first int
 	last  int
 }
 
@@ -1861,6 +1872,9 @@ func distinctRuns(a, b []string) []distinctRun {
 			// A new run: the one before this word is done.
 			runs = append(runs, run)
 			run = distinctRun{}
+		}
+		if len(run.words) == 0 {
+			run.first = i
 		}
 		run.words = append(run.words, w)
 		run.last = i
@@ -2219,6 +2233,105 @@ func (m *licenceMatcher) vetoFor(lw []string, harm, opt, head []bool, span []str
 	return false
 }
 
+// midRunForgives reports whether a placement the veto rules out may be
+// kept anyway. A single mid-text run over runLimit or missLimit is
+// forgiven when the rest of the text matches at very high coverage
+// (forgiveSum over missing plus unexplained), the difference is the one
+// run, and that run is not where the licence differs from a near copy of
+// it. The last is the near-copy rule of nearCopyRival asked before the
+// candidate answers rather than after: a run holding the words that tell
+// the licence from a rival of nearly the same text - the conditions
+// clause that tells MIT from MIT-0, the consortium clause that tells it
+// from X11 - leaves the file unreadable as this licence, so the veto
+// stands and a miss is better than a wrong answer. A missing run on the
+// licence's distinguishing words means the file lacks what tells the two
+// apart; an inserted run holding the rival's own distinguishing words,
+// more than half of one of its runs, means the file may be a mangled
+// copy of the rival. Only the side the run is on is asked. Nothing here
+// names a licence: near copy, distinguishing runs and the file's own
+// words are all measured.
+func (m *licenceMatcher) midRunForgives(rec, ti int, lw, span []string, meta []bool, missing, unexplained float64) bool {
+	if missing+unexplained > forgiveSum {
+		return false
+	}
+	t := &m.recs[rec].texts[ti]
+	rm := m.runMeasureFor(lw, t.harm, t.opt, t.head, span, meta, forgiveCutOffEnd)
+	if rm.run == runUnknown || rm.overRun+rm.overMiss != 1 {
+		return false
+	}
+	for r2 := range m.recs {
+		if r2 == rec {
+			continue
+		}
+		for j := range m.recs[r2].texts {
+			b := m.recs[r2].texts[j].words
+			if !nearCopyShare(lw, b) && !nearCopyShare(b, lw) {
+				continue
+			}
+			if rm.overMiss == 1 && missingOnDistinguishing(rm, lw, b) {
+				return false
+			}
+			if rm.overRun == 1 && extraIsRivalText(rm, span, b, lw) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// missingOnDistinguishing reports whether the placement's missing words
+// of the licence fall on a run of the licence's text a near copy's text
+// lacks, the words that tell the two apart: a file missing them cannot
+// be told from the rival, so the run may not be forgiven.
+func missingOnDistinguishing(rm runMeasure, a, b []string) bool {
+	for _, run := range distinctRuns(a, b) {
+		if len(run.words) < distinctRunWords {
+			continue
+		}
+		inRun := countWords(run.words)
+		for i := run.first; i <= run.last; i++ {
+			if rm.unmatchedLic[i] && inRun[a[i]] > 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// extraIsRivalText reports whether the placement's unexplained words of
+// the file hold more than half of one of the pair's distinguishing runs,
+// a run of words one of the two texts has and the other lacks, in either
+// direction: the file's extra words then lie in the place where the
+// licence differs from its near copy - the clause that tells the two
+// apart - and read as that difference, mangled, not as an insertion into
+// this licence.
+func extraIsRivalText(rm runMeasure, span, b, a []string) bool {
+	extra := make(map[string]int, len(span))
+	for i, w := range span {
+		if rm.unmatchedFile[i] {
+			extra[w]++
+		}
+	}
+	for _, pair := range [][2][]string{{b, a}, {a, b}} {
+		for _, run := range distinctRuns(pair[0], pair[1]) {
+			if len(run.words) < distinctRunWords {
+				continue
+			}
+			held := 0
+			for _, w := range run.words {
+				if extra[w] > 0 {
+					extra[w]--
+					held++
+				}
+			}
+			if 2*held > len(run.words) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // runs measures the longest run of consecutive words of the span the
 // licence does not explain and of consecutive words of the licence missing
 // from the span. Harmless words do not count and do not break a run, and
@@ -2250,6 +2363,25 @@ func (m *licenceMatcher) runsWith(rec, ti int, lw, span []string, meta []bool, f
 // runsWithFor is runsWith with the sample's marks given instead of
 // looked up.
 func (m *licenceMatcher) runsWithFor(lw []string, harm, opt, head []bool, span []string, meta []bool, forgiveTail bool) (int, int) {
+	rm := m.runMeasureFor(lw, harm, opt, head, span, meta, forgiveTail)
+	return rm.run, rm.miss
+}
+
+// runMeasure is the full measurement runs takes from one placement: the
+// longest run of each side, how many runs of each side are over their
+// limit, and which words of the licence and of the span are unmatched.
+type runMeasure struct {
+	run, miss                   int
+	overRun, overMiss           int
+	unmatchedLic, unmatchedFile map[int]bool
+}
+
+// runMeasureFor is runsWithFor with the counts midRunForgives needs:
+// the number of maximal runs over runLimit and over missLimit on each
+// side, and the unmatched words by position. A run over the limit that
+// the end-of-licence forgiveness would drop from miss still counts as a
+// run over the limit here: forgiveness of one run may not hide another.
+func (m *licenceMatcher) runMeasureFor(lw []string, harm, opt, head []bool, span []string, meta []bool, forgiveTail bool) runMeasure {
 	run := 0
 	miss := 0
 	// The words the two share in order stay put; only what is between
@@ -2277,15 +2409,20 @@ func (m *licenceMatcher) runsWithFor(lw []string, harm, opt, head []bool, span [
 		unmatchedLic = allBut(am, len(a))
 		unmatchedFile = allBut(bm, len(b))
 	} else {
-		return runUnknown, runUnknown
+		return runMeasure{run: runUnknown, miss: runUnknown}
 	}
 	unmatchedFile = shift(unmatchedFile, p)
 	unmatchedLic = shift(unmatchedLic, p)
+	rm := runMeasure{unmatchedLic: unmatchedLic, unmatchedFile: unmatchedFile}
 
-	// The longest run of span words the licence does not explain.
+	// The longest run of span words the licence does not explain, and
+	// how many of its runs are over the limit.
 	cur := 0
 	for i := 0; i < len(span); i++ {
 		if !unmatchedFile[i] {
+			if cur > runLimit {
+				rm.overRun++
+			}
 			cur = 0
 			continue
 		}
@@ -2296,6 +2433,9 @@ func (m *licenceMatcher) runsWithFor(lw []string, harm, opt, head []bool, span [
 		if cur > run {
 			run = cur
 		}
+	}
+	if cur > runLimit {
+		rm.overRun++
 	}
 
 	// The last word of the licence the file matched: a missing run that
@@ -2312,6 +2452,9 @@ func (m *licenceMatcher) runsWithFor(lw []string, harm, opt, head []bool, span [
 	}
 	cur, runStart := 0, -1
 	endRun := func() {
+		if cur > missLimit {
+			rm.overMiss++
+		}
 		if cur > 0 && runStart > lastMatch && lastMatch >= 0 {
 			// The run is at the end of the licence.
 			// forgiveCutOffEnd forgives any of them; otherwise only an
@@ -2344,7 +2487,8 @@ func (m *licenceMatcher) runsWithFor(lw []string, harm, opt, head []bool, span [
 		cur++
 	}
 	endRun()
-	return run, miss
+	rm.run, rm.miss = run, miss
+	return rm
 }
 
 // presentEnough is the hard floor on how much of a licence must be
