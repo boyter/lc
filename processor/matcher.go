@@ -1062,7 +1062,8 @@ func (m *licenceMatcher) guessTexts(content []byte) []License {
 // comparison's widest slice, then the records with ngram hits, most hits
 // first, then the records whose words the file holds most of. A record
 // that defines many unique ngrams and holds none of them lacks its own
-// distinctive words and is left out, unless it defines too few to tell.
+// distinctive words and is left out, unless it defines too few to tell
+// or the rescue below keeps it in.
 func (m *licenceMatcher) shortlist(words []string, hits []int) []int {
 	fileCon := BuildConcordance(words)
 	rels := make([]float64, len(m.recs))
@@ -1188,12 +1189,55 @@ func (m *licenceMatcher) shortlist(words []string, hits []int) []int {
 		added++
 	}
 
+	// The rescue: a real file often lacks the lines a record's unique
+	// ngrams come from — a licence text opens with wording a font file
+	// or a rewrap drops — so the true record can hold no hit and be
+	// dropped while its words are the file's best explanation. One
+	// dropped record is kept back when all of these hold: it answers
+	// several ids for one text, so it reports the base id, the safe
+	// one; its words are matched at least as many as every record the
+	// drop kept; no other record in coverage's near-top ties its word
+	// count, for a tie means the file could be the other reading and
+	// a miss is better than a wrong answer.
+	matched := make(map[int]int, len(short))
+	for _, c := range covs {
+		matched[c.rec] = c.matched
+	}
 	kept := short[:0:0]
+	other := 0
 	for _, i := range short {
 		if m.ngCount[i] >= ngMin && hits[i] == 0 {
 			continue
 		}
+		if matched[i] > other {
+			other = matched[i]
+		}
 		kept = append(kept, i)
+	}
+	if other > 0 && len(covs) > 0 {
+		for j, c := range covs {
+			if matched[c.rec] < matched[covs[0].rec]-2 {
+				break
+			}
+			if m.ngCount[c.rec] < ngMin || hits[c.rec] != 0 || matched[c.rec] < other {
+				continue
+			}
+			if len(m.recs[c.rec].answer) < 2 || slices.Contains(kept, c.rec) {
+				continue
+			}
+			tied := false
+			for _, e := range covs[:j] {
+				if matched[e.rec] == matched[c.rec] {
+					tied = true
+					break
+				}
+			}
+			if tied {
+				continue
+			}
+			kept = append(kept, c.rec)
+			break
+		}
 	}
 
 	return kept
