@@ -14,7 +14,7 @@
 
 * Before submitting, please specify that you explicitly licence your contribution under AGPL-3.0-only.
 
-* If you include compatible code from a third party souce with an altunate license please add a SDPX tag to indicate this.
+* If you include compatible code from a third party source with an alternate license please add a SPDX tag to indicate this.
 
 
 #### **Always remember**

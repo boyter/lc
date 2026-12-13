@@ -1,0 +1,17 @@
+[codespell]
+# Ref: https://github.com/codespell-project/codespell#using-a-config-file
+# Adapted from the .codespellrc of @yarikoptic's pull request #53 to the
+# 2.0 layout. codespell is not wired into check.sh yet; this records where
+# the verbatim licence data lives so a future run skips it.
+#   assets/database/licenses, assets/database/spdx-exceptions: SPDX licence
+#     list data, verbatim, incl. non-English texts
+#   licence_database.json: the built licence database
+#   assets/accuracy/negatives: no-licence test fixtures
+#   plan/: planning notes that quote v1 code and prose as it was
+skip = .git,vendor,go.sum,*.lock,./assets/database/licenses,./assets/database/spdx-exceptions,./assets/accuracy/negatives,./licence_database.json,./plan
+check-hidden = true
+# Filename patterns v1 looked for and users may still name a file with:
+# misspelt on purpose, never "correct" them.
+ignore-words-list =
+  lisence,
+  lisense

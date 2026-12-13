@@ -201,3 +201,5 @@ GNU Affero General Public License v3.0 only. The Go module is
 - **Matching.** The keyword guesser, the vector-space guesser and the
   blended guesser, and their confidence cutoff, are gone with the span
   matcher that replaced them.
+
+Thanks to @yarikoptic for the spelling fixes (pull request #53).
