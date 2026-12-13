@@ -25,10 +25,16 @@ TARGETS=(
 	FuzzIsBinary
 	FuzzRelation
 	FuzzMatch
+	FuzzDetect
+	FuzzNotice
+	FuzzAlign
+	FuzzMultipleLicences
+	FuzzFormatters
 )
 
-# Targets that share one loaded licence database (~100 MB).
-GUESS_TARGETS=" FuzzMatch "
+# Targets that share one loaded licence database (~100 MB). FuzzDetect
+# loads its own through the Detector, so it counts twice.
+GUESS_TARGETS=" FuzzMatch FuzzDetect FuzzNotice FuzzMultipleLicences "
 
 run_target() {
 	local target=$1

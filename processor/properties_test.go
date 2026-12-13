@@ -91,3 +91,61 @@ func TestMatchProperties(t *testing.T) {
 		}
 	}
 }
+
+// TestDetectProperties runs the whole detector over the fixed file names
+// and contents the Detect fuzz target uses: the kind agrees with KindOf,
+// the matches are sound and the answer is the same twice.
+func TestDetectProperties(t *testing.T) {
+	d := sharedDetector()
+	names := detectFileNames()
+	contents := detectContents()
+	for i, name := range names {
+		checkDetect(t, d, name, []byte(contents[i%len(contents)]))
+	}
+}
+
+// TestNoticeProperties checks the notice matcher on the fixed inputs.
+func TestNoticeProperties(t *testing.T) {
+	m := sharedMatcher()
+	for _, in := range noticeSeeds() {
+		checkNotice(t, m, in)
+	}
+}
+
+// TestAlignProperties checks the alignment and the longest common
+// subsequence on the fixed word lists.
+func TestAlignProperties(t *testing.T) {
+	for _, in := range alignSeeds() {
+		words := alignWords(in, 2*fuzzMaxAlignWords)
+		half := len(words) / 2
+		checkAlign(t, words[:half], words[half:])
+		checkLcsDiff(t, words[:half], words[half:])
+		checkLcsDiff(t, words[half:], words[:half])
+	}
+}
+
+// TestMultipleLicenceProperties checks a file built from several licence
+// texts, cut as the fuzz target cuts it.
+func TestMultipleLicenceProperties(t *testing.T) {
+	m := sharedMatcher()
+	for _, in := range multipleSeeds() {
+		checkMultipleLicences(t, m, []byte(in))
+	}
+}
+
+// TestFormatterProperties writes every format over the fixed reports and
+// reads the output back.
+func TestFormatterProperties(t *testing.T) {
+	checkFormattedReport(t, NewReport(sampleResults()))
+	checkFormattedReport(t, NewReport(nil))
+	// A file name holding bytes that are not valid UTF-8: the JSON
+	// format cannot carry them and writes one replacement character
+	// for each.
+	checkFormattedReport(t, NewReport([]FileResult{{Path: "lic\x80\xffense"}}))
+	// A file name holding a CRLF: encoding/csv reads it back as a line
+	// feed.
+	checkFormattedReport(t, NewReport([]FileResult{{Path: "a\r\nb.txt"}}))
+	for _, in := range formatterSeeds() {
+		checkFormatters(t, in)
+	}
+}

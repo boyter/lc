@@ -147,3 +147,84 @@ func FuzzMatch(f *testing.F) {
 	addFuzzGuessSeeds(f)
 	f.Fuzz(func(t *testing.T, in string) { checkMatch(t, m, in) })
 }
+
+// The targets below cover the code the ones above never reached: the end
+// to end Detector.Detect, the notice matcher, the alignment, a file
+// holding several licences and every Formatter. The checks live in
+// testhelpers_test.go, shared with the property tests.
+
+// FuzzDetect runs the whole detection of one file: a file name that
+// decides the kind and any bytes as the content. It checks the answer in
+// time, that the kind agrees with KindOf, that the matches are sound and
+// that the same call twice gives the same answer.
+func FuzzDetect(f *testing.F) {
+	d := sharedDetector()
+
+	names := detectFileNames()
+	contents := detectContents()
+	for i, name := range names {
+		f.Add(name, []byte(contents[i%len(contents)]))
+	}
+	f.Add("README", []byte("# Project\n\nReleased under the MIT License.\n"))
+	f.Add("LICENSE", []byte(contents[0]))
+	f.Add("main.go", []byte(contents[3]))
+	f.Add(strings.Repeat("deep/", 40)+"LICENSE", []byte(strings.Repeat("a", 8192)))
+	// The largest input the check allows, so the time bound is run over
+	// a file of the size the plan asks about.
+	if text, ok := databaseText("Apache-2.0"); ok {
+		f.Add("LICENSE", []byte(strings.Repeat(text, fuzzMaxDetectInput/len(text)+1)[:fuzzMaxDetectInput]))
+	}
+
+	f.Fuzz(func(t *testing.T, name string, content []byte) {
+		checkDetect(t, d, name, content)
+	})
+}
+
+// FuzzNotice runs the notice matcher of plan 2.6 on both of its callers:
+// a README and a source file.
+func FuzzNotice(f *testing.F) {
+	m := sharedMatcher()
+	for _, in := range noticeSeeds() {
+		f.Add(in)
+	}
+	f.Fuzz(func(t *testing.T, in string) { checkNotice(t, m, in) })
+}
+
+// FuzzAlign runs the alignment of matcher_align.go directly, on two word
+// lists taken from one input split in half.
+func FuzzAlign(f *testing.F) {
+	for _, in := range alignSeeds() {
+		f.Add(in)
+	}
+	f.Fuzz(func(t *testing.T, in string) {
+		words := alignWords(in, 2*fuzzMaxAlignWords)
+		half := len(words) / 2
+		file := words[:half]
+		lic := words[half:]
+		checkAlign(t, file, lic)
+		// The longest common subsequence runs on the same lists and is
+		// quadratic, so it gets the same limit.
+		checkLcsDiff(t, file, lic)
+		checkLcsDiff(t, lic, file)
+	})
+}
+
+// FuzzMultipleLicences feeds the matcher files built to hold several
+// licences at once, the repeat loop of plan 2.7.
+func FuzzMultipleLicences(f *testing.F) {
+	m := sharedMatcher()
+	for _, in := range multipleSeeds() {
+		f.Add([]byte(in))
+	}
+	f.Add([]byte(strings.Join(multipleLicenceTexts(), "\n\n")))
+	f.Fuzz(func(t *testing.T, in []byte) { checkMultipleLicences(t, m, in) })
+}
+
+// FuzzFormatters writes every output format over a report built from the
+// input and reads the output back.
+func FuzzFormatters(f *testing.F) {
+	for _, in := range formatterSeeds() {
+		f.Add(in)
+	}
+	f.Fuzz(func(t *testing.T, in []byte) { checkFormatters(t, in) })
+}
