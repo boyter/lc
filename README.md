@@ -48,7 +48,7 @@ Flags:
       --no-gitignore                disables .gitignore file logic
       --no-ignore                   disables .ignore file logic
   -o, --output string               write results to a file
-      --package-name string         name of the SPDX package [default: the scanned directory]
+      --package-name string         name of the SPDX package [default: the base name of the package root]
   -v, --version                     version for lc
 ```
 
@@ -69,7 +69,7 @@ are always skipped; `.gitignore` and `.ignore` rules are obeyed unless
 | `--no-gitignore` | Do not obey `.gitignore` files. |
 | `--max-size` | Bytes of each file to check, default 100000. Longer files are marked truncated in the output. |
 | `--document-name` | SPDX formats: name of the SPDX document. Default: the package name. |
-| `--package-name` | SPDX formats: name of the SPDX package. Default: the scanned directory. |
+| `--package-name` | SPDX formats: name of the SPDX package. Default: the base name of the package root: the working directory with no arguments, or the deepest directory holding every argument (`package` if that root is `/`). |
 | `--document-namespace` | SPDX formats: namespace of the document. Default: a random one. |
 | `-h`, `--help` | Show help. |
 | `-v`, `--version` | Show the version. |
@@ -209,15 +209,17 @@ $ lc -f csv -o results.csv .
 ```
 
 `spdx` and `spdx-json` write an SPDX document with SHA1 and SHA256
-checksums of every file. The document namespace is random by default, so
-the output differs between runs; set `--document-namespace` to pin it.
+checksums of every file. The output is not reproducible between runs: the
+`Created:` field is the time of the run, and the document namespace is
+random by default. Pinning `--document-namespace` removes only the
+namespace; `Created:` still differs. `SOURCE_DATE_EPOCH` is not honoured.
 
 ### Exit codes
 
 | Code | Meaning |
 |---|---|
 | 0 | Finished. |
-| 1 | A file could not be read, the licence data failed to load, or the results could not be written. Results are still printed. |
+| 1 | A file could not be read, the licence data failed to load, the results could not be written, or the scan was interrupted with Ctrl-C (`interrupted` on stderr). A second Ctrl-C kills the process at once, which the shell reports as 130. |
 | 2 | Bad usage: an unknown flag, an unknown format, or a value like `--max-size 0`. |
 
 ```

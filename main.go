@@ -4,12 +4,15 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/boyter/lc/v2/processor"
 	"github.com/spf13/cobra"
@@ -43,6 +46,18 @@ func run() int {
 	// Run never happens (--help, --version) nothing was asked for and
 	// nothing failed.
 	exitCode := exitFinished
+
+	// Ctrl-C and SIGTERM cancel ctx, which stops the scanner's walk
+	// cleanly: the file queue is drained, nothing is emitted and Scan
+	// returns the context error. Once the first signal has arrived the
+	// handler is removed (stop), so a second one kills the process at
+	// once, the way a shell expects.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	go func() {
+		<-ctx.Done()
+		stop()
+	}()
 
 	rootCmd := &cobra.Command{
 		Use: "lc [flags] [files or directories]",
@@ -130,7 +145,7 @@ func run() int {
 		&flags.PackageName,
 		"package-name",
 		"",
-		"name of the SPDX package [default: the scanned directory]",
+		"name of the SPDX package [default: the base name of the package root]",
 	)
 	cmdFlags.StringVar(
 		&flags.DocumentNamespace,
@@ -139,7 +154,7 @@ func run() int {
 		"namespace of the SPDX document [default: a random one]",
 	)
 
-	if err := rootCmd.Execute(); err != nil {
+	if err := rootCmd.ExecuteContext(ctx); err != nil {
 		// Cobra has already printed its own error text and usage, as it
 		// does for an unknown flag. Anything it rejects is bad usage.
 		return exitUsage
@@ -163,8 +178,8 @@ type flagValues struct {
 }
 
 // work scans what args names and returns the exit code: read failures,
-// including a path argument that could not be read, exit 1; bad flag
-// values exit 2. The results are formatted once, at the end, to stdout
+// including a path argument that could not be read, and an interrupted
+// scan (Ctrl-C), exit 1; bad flag values exit 2. The results are formatted once, at the end, to stdout
 // or, with --output, to a file written only after the whole scan, so a
 // second run gives the same bytes as the first.
 func work(cmd *cobra.Command, args []string, options *processor.Options, flags *flagValues) int {
@@ -243,7 +258,13 @@ func work(cmd *cobra.Command, args []string, options *processor.Options, flags *
 		results = append(results, result)
 	})
 	if scanErr != nil {
-		fmt.Fprintln(os.Stderr, scanErr)
+		if errors.Is(scanErr, context.Canceled) {
+			// Ctrl-C or SIGTERM: the scan stopped on purpose. It is
+			// still a run that did not finish, so the exit code is 1.
+			fmt.Fprintln(os.Stderr, "interrupted")
+		} else {
+			fmt.Fprintln(os.Stderr, scanErr)
+		}
 		somethingFailed = true
 	}
 

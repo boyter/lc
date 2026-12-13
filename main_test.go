@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // lcBinary is the lc binary built once for the whole package, so each test
@@ -797,5 +799,66 @@ func TestLCSpdxExpressions(t *testing.T) {
 	}
 	if !strings.Contains(stdout, "FooBar-9 (unknown)") {
 		t.Errorf("summary does not count the unknown id: %q", stdout)
+	}
+}
+
+// TestLCInterruptedStopsCleanly checks Ctrl-C (SIGINT) stops a running
+// scan cleanly: lc exits with code 1 and says it was interrupted. It
+// runs the binary as a subprocess over a tree big enough that the scan
+// is still running when the signal arrives. Skipped on Windows, where
+// SIGINT cannot be sent this way.
+func TestLCInterruptedStopsCleanly(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("SIGINT delivery is not available on Windows")
+	}
+
+	// A tree of 100,000 small files: seconds of scanning on any
+	// machine, so the signal below lands while the walk is still
+	// running.
+	root := t.TempDir()
+	for d := range 50 {
+		dir := filepath.Join(root, fmt.Sprintf("d%02d", d))
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for i := range 2000 {
+			path := filepath.Join(dir, fmt.Sprintf("f%04d.txt", i))
+			if err := os.WriteFile(path, []byte("hello world\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	cmd := exec.Command(lcBinary, ".")
+	cmd.Dir = root
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Let the scan get going, then interrupt it.
+	time.Sleep(300 * time.Millisecond)
+	if err := cmd.Process.Signal(os.Interrupt); err != nil {
+		t.Fatalf("sending SIGINT: %v", err)
+	}
+
+	errBuf := new(bytes.Buffer)
+	if _, err := io.Copy(errBuf, stderr); err != nil {
+		t.Fatal(err)
+	}
+	err = cmd.Wait()
+
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) {
+		t.Fatalf("lc did not exit with an error after SIGINT: %v", err)
+	}
+	if code := exitErr.ExitCode(); code != 1 {
+		t.Errorf("exit code after SIGINT = %d, want 1 (stderr %q)", code, errBuf.String())
+	}
+	if !strings.Contains(errBuf.String(), "interrupted") {
+		t.Errorf("stderr = %q, want it to say interrupted", errBuf.String())
 	}
 }
