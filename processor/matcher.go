@@ -345,6 +345,10 @@ type licenceMatcher struct {
 	// reads "Apache-2.0" as one id and not as a shorter one.
 	idEntries map[string]int
 	idList    []nameEntry
+	// idSpellings holds, per record, the spellings of its ids with
+	// the version glued on ("AGPL-3.0" as the words "agpl v 3"), for
+	// the README pass: files write "GNU AGPLv3", "GPLv3", "LGPLv2.1".
+	idSpellings [][][]string
 	// net holds the record the named safety-net rules fall back on,
 	// prepared by licence_rules.go, which names the licences those
 	// rules look for.
@@ -488,6 +492,11 @@ func newLicenceMatcher() (*licenceMatcher, error) {
 			if toks := strings.Fields(LcCleanText(id)); len(toks) > 0 {
 				m.idList = append(m.idList, nameEntry{rec: i, toks: toks})
 			}
+			// The id's spelling with its version glued on, for the
+			// files that write "GPLv3" for GPL-3.0.
+			for _, f := range idVersionForms(id) {
+				m.idList = append(m.idList, nameEntry{rec: i, toks: f})
+			}
 		}
 		for _, name := range m.recs[i].names {
 			toks := strings.Fields(LcCleanText(name))
@@ -498,6 +507,27 @@ func newLicenceMatcher() (*licenceMatcher, error) {
 		}
 	}
 	sort.Slice(m.idList, func(a, b int) bool { return len(m.idList[a].toks) > len(m.idList[b].toks) })
+
+	// The glued version spellings of each live record's ids, deduped:
+	// the ids of one licence agree but for only and or-later, and the
+	// spellings of them are the same.
+	m.idSpellings = make([][][]string, len(m.recs))
+	for i := range m.recs {
+		if dead[i] {
+			continue
+		}
+		seen := map[string]bool{}
+		for _, id := range m.recs[i].ids {
+			for _, f := range idVersionForms(id) {
+				k := strings.Join(f, " ")
+				if seen[k] {
+					continue
+				}
+				seen[k] = true
+				m.idSpellings[i] = append(m.idSpellings[i], f)
+			}
+		}
+	}
 
 	// The name runs that tell one licence's name from another's, for
 	// nameConflict: first how often each word sits in a name, then the

@@ -192,7 +192,8 @@ const namedFileWords = 100
 // name: no version is read out of prose, so "released under the GPL"
 // says nothing at all, and a name without its version cannot match.
 // licenceFile says the file is itself the licence: it is reported as
-// "named", and a bare id may be read before the licensing word too.
+// "named", a bare id may be read before the licensing word too, and the
+// spellings of a name are read as the file writes them (nameStated).
 func (m *licenceMatcher) guessNames(content []byte, licenceFile bool) []License {
 	nameMethod := MatchTypeReadmeNotice
 	if licenceFile {
@@ -214,7 +215,7 @@ func (m *licenceMatcher) guessNames(content []byte, licenceFile bool) []License 
 		if named[ne.rec] {
 			continue
 		}
-		if !nameMentioned(toks, ne.toks) {
+		if !m.nameStated(toks, ne, licenceFile) {
 			continue
 		}
 		named[ne.rec] = true
@@ -247,28 +248,82 @@ var nameGapWords = map[string]bool{
 	"version": true, "v": true, "the": true, "of": true,
 }
 
-// nameMentioned reports whether toks hold a name's words in order, with
-// a short gap of a licensing-generic word between them ("Apache License
-// Version 2.0" for "Apache License 2.0") and a licensing word not far
-// before: a name spoken of in passing, far from any word of licensing,
-// is the false positive the plan warns of.
-func nameMentioned(toks, name []string) bool {
+// nameGlueMax is the most words of a name or an id one file token may
+// be written as: "noncommercial" for the name's "non commercial", and
+// "agplv3" for the id's "agpl v 3". Files write these spellings with
+// hyphens and camel case, which the cleaning takes to one word. Only a
+// licence file is read this way: see nameStated.
+const nameGlueMax = 3
+
+// noGlue is the glue limit where no spelling but the one the data
+// carries is read: a README, whose prose names other things' licences.
+const noGlue = 1
+
+// glueEq reports whether t is the run of words written as one token,
+// with nothing between them: "noncommercial" for ["non",
+// "commercial"], "gplv3" for ["gpl", "v", "3"].
+func glueEq(t string, run []string) bool {
+	if len(run) < 2 {
+		return len(run) == 1 && run[0] == t
+	}
+	n := 0
+	for _, w := range run {
+		n += len(w)
+	}
+	if n != len(t) {
+		return false
+	}
+	var b strings.Builder
+	b.Grow(n)
+	for _, w := range run {
+		b.WriteString(w)
+	}
+	return b.String() == t
+}
+
+// nameMentionedEnd reports whether toks hold a name's words in order,
+// with a short gap of a licensing-generic word between them ("Apache
+// License Version 2.0" for "Apache License 2.0") and a licensing word
+// not far before: a name spoken of in passing, far from any word of
+// licensing, is the false positive the plan warns of. It returns the
+// index of the token after the mention: the first token the mention did
+// not read, or -1 when the name is not mentioned. glue is how many of
+// the name's words one file token may be written as, so a word may be
+// written joined with the word after it ("Attribution-NonCommercial"
+// for "Attribution Non Commercial"): nameGlueMax in a licence file,
+// noGlue anywhere else (nameStated).
+func nameMentionedEnd(toks, name []string, glue int) int {
 	for start := 0; start < len(toks); start++ {
-		if toks[start] != name[0] {
+		head := 0
+		for g := 1; g <= glue && g <= len(name); g++ {
+			if glueEq(toks[start], name[:g]) {
+				head = g
+				break
+			}
+		}
+		if head == 0 {
 			continue
 		}
 		if !licensingWordNear(toks, start) {
 			continue
 		}
-		i, skips := start+1, 0
+		// The head consumed one file token, how many words of the
+		// name soever it wrote.
+		i, skips, j := start+1, 0, head
 		ok := true
-		for _, w := range name[1:] {
+		for j < len(name) {
 			matched := false
 			for k := 0; k <= 2 && i+k < len(toks); k++ {
-				if toks[i+k] == w {
-					i += k + 1
-					skips += k
-					matched = true
+				for g := 1; g <= glue && j+g <= len(name); g++ {
+					if glueEq(toks[i+k], name[j:j+g]) {
+						i += k + 1
+						skips += k
+						j += g
+						matched = true
+						break
+					}
+				}
+				if matched {
 					break
 				}
 				if !nameGapWords[toks[i+k]] {
@@ -281,8 +336,140 @@ func nameMentioned(toks, name []string) bool {
 			}
 		}
 		if ok && skips <= 4 {
-			return true
+			return i
 		}
+	}
+	return -1
+}
+
+// allDigits reports whether t is one or more digits and nothing else.
+func allDigits(t string) bool {
+	if t == "" {
+		return false
+	}
+	for i := 0; i < len(t); i++ {
+		if t[i] < '0' || t[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// idVersionForms returns the spellings of a cleaned licence id with
+// its version written on as "v" + the version's numbers: "AGPL-3.0"
+// as the words "agpl v 3", and again with the whole version "agpl v
+// 3 0". A trailing 0 of the version is left off the shorter one, as
+// files write "GPLv3" for GPL-3.0. Ids whose numbers are not a version
+// at all ("BSD-3-Clause") give nothing: only an id that is a stem
+// followed by nothing but numbers has a version to spell.
+func idVersionForms(id string) [][]string {
+	toks := strings.Fields(LcCleanText(id))
+	i := 0
+	for i < len(toks) && !allDigits(toks[i]) {
+		i++
+	}
+	if i == 0 || i == len(toks) {
+		return nil
+	}
+	for _, t := range toks[i:] {
+		if !allDigits(t) {
+			return nil
+		}
+	}
+	full := make([]string, 0, len(toks)+1)
+	full = append(full, toks[:i]...)
+	full = append(full, "v")
+	full = append(full, toks[i:]...)
+	out := [][]string{full}
+	if len(toks) > i+1 && toks[len(toks)-1] == "0" {
+		short := slices.Clone(full)
+		out = append(out, short[:len(short)-1])
+	}
+	return out
+}
+
+// leadVersionForm returns the name with its version moved to the
+// front, for the files that write "version 2.0 of the Apache License"
+// rather than "Apache License, Version 2.0": the word "version", the
+// version's numbers, then the name's words before the version, with
+// the tail after it ("only", "or later") dropped: a mention need not
+// say which of a licence's versions it is, and the answer carries
+// both. It returns nil when the name holds no version to move.
+func leadVersionForm(name []string) []string {
+	for i := 0; i < len(name); i++ {
+		if name[i] != "v" && name[i] != "version" {
+			continue
+		}
+		j := i + 1
+		for j < len(name) && allDigits(name[j]) {
+			j++
+		}
+		if j == i+1 || i == 0 {
+			continue
+		}
+		form := make([]string, 0, len(name)+1)
+		form = append(form, "version")
+		form = append(form, name[i+1:j]...)
+		form = append(form, name[:i]...)
+		return form
+	}
+	if len(name) > 1 && allDigits(name[len(name)-1]) {
+		i := len(name)
+		for i > 0 && allDigits(name[i-1]) {
+			i--
+		}
+		if i == 0 || i == len(name) {
+			return nil
+		}
+		form := make([]string, 0, len(name)+1)
+		form = append(form, "version")
+		form = append(form, name[i:]...)
+		form = append(form, name[:i]...)
+		return form
+	}
+	return nil
+}
+
+// nameStated reports whether toks state the licence the name entry is
+// the name of: the name itself, the name with its version moved to the
+// front ("version 2.0 of the Apache License"), or one of the record's
+// ids with its version glued on ("GNU AGPLv3", "GPLv3", "LGPLv2.1").
+// Every spelling still carries the version: a name without one states
+// nothing, as it never did.
+//
+// Only a licence file gets the other spellings. A README is prose, and
+// its prose names licences that are not the project's own: a dependency's
+// ("jsartoolkit5 is under LGPLv3"), a logo's, a badge's. A file that is
+// the licence, by contrast, states one licence and nothing else, so its
+// spellings are read as it writes them. In any other file only the
+// SPDX names written the way the data writes them count, as before.
+func (m *licenceMatcher) nameStated(toks []string, ne nameEntry, licenceFile bool) bool {
+	glue := noGlue
+	if licenceFile {
+		glue = nameGlueMax
+	}
+	if nameMentionedEnd(toks, ne.toks, glue) >= 0 {
+		return true
+	}
+	if !licenceFile {
+		return false
+	}
+	if form := leadVersionForm(ne.toks); form != nil && nameMentionedEnd(toks, form, glue) >= 0 {
+		return true
+	}
+	for _, form := range m.idSpellings[ne.rec] {
+		end := nameMentionedEnd(toks, form, glue)
+		if end < 0 {
+			continue
+		}
+		// The version the file writes does not go on past the
+		// mention: "LGPLv2.1" is LGPL-2.1 and not LGPL-2.0 with a
+		// stray 1, so a spelling whose last word a digit follows is
+		// not this record's.
+		if end < len(toks) && allDigits(toks[end]) {
+			continue
+		}
+		return true
 	}
 	return false
 }
@@ -313,13 +500,32 @@ func licensingWordNear(toks []string, start int) bool {
 // tokens, on either side of it.
 const bareNameGap = 4
 
-// toksAre reports whether toks holds want starting at from.
-func toksAre(toks []string, from int, want []string) bool {
-	if from < 0 || from+len(want) > len(toks) {
+// toksGlued reports whether toks hold want's words between from and
+// stop, in order, each its own token or, where a file writes them as
+// one word ("License: GPLv3"), written joined with the words after
+// it. stop may be len(toks); for the id before a licensing word it is
+// that word's position, so the id ends where the word begins. glue is
+// how many of want's words one token may be written as: a README gets
+// noGlue, a licence file nameGlueMax (nameStated).
+func toksGlued(toks []string, from, stop int, want []string, glue int) bool {
+	if from < 0 || stop > len(toks) || from > stop {
 		return false
 	}
-	for k, w := range want {
-		if toks[from+k] != w {
+	pos, j := from, 0
+	for j < len(want) {
+		if pos >= stop {
+			return false
+		}
+		matched := false
+		for g := 1; g <= glue && j+g <= len(want); g++ {
+			if glueEq(toks[pos], want[j:j+g]) {
+				j += g
+				pos++
+				matched = true
+				break
+			}
+		}
+		if !matched {
 			return false
 		}
 	}
@@ -348,6 +554,10 @@ func (m *licenceMatcher) bareNames(toks []string, licenceFile bool, nameMethod s
 	if len(m.idList) == 0 {
 		return nil
 	}
+	glue := noGlue
+	if licenceFile {
+		glue = nameGlueMax
+	}
 	type hit struct {
 		rec  int
 		span int
@@ -359,13 +569,14 @@ func (m *licenceMatcher) bareNames(toks []string, licenceFile bool, nameMethod s
 			continue
 		}
 		// The id follows the word within four tokens, longest first so
-		// "Apache-2.0" is not read as a shorter id.
+		// "Apache-2.0" is not read as a shorter id. In a licence file a
+		// version glued on the stem counts too ("License: GPLv3").
 		end := min(len(toks), i+5)
 		for _, e := range m.idList {
 			if len(e.toks) > end-i-1 {
 				continue
 			}
-			if !toksAre(toks, i+1, e.toks) {
+			if !toksGlued(toks, i+1, len(toks), e.toks, glue) {
 				continue
 			}
 			if seen[e.rec] {
@@ -383,19 +594,17 @@ func (m *licenceMatcher) bareNames(toks []string, licenceFile bool, nameMethod s
 			continue
 		}
 		lo := max(0, i-bareNameGap)
-		for _, e := range m.idList {
-			start := i - len(e.toks)
-			if start < lo {
-				continue
+		for start := i - 1; start >= lo; start-- {
+			for _, e := range m.idList {
+				if !toksGlued(toks, start, i, e.toks, glue) {
+					continue
+				}
+				if seen[e.rec] {
+					continue
+				}
+				seen[e.rec] = true
+				hits = append(hits, hit{rec: e.rec, span: i - start})
 			}
-			if !toksAre(toks, start, e.toks) {
-				continue
-			}
-			if seen[e.rec] {
-				continue
-			}
-			seen[e.rec] = true
-			hits = append(hits, hit{rec: e.rec, span: len(e.toks)})
 		}
 	}
 	if len(hits) == 0 {

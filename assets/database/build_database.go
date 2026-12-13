@@ -761,6 +761,13 @@ func buildDatabase(licenses []licenceRecord) []embeddedRecord {
 				names = append(names, n)
 			}
 		}
+		// The licence's own title, with its words joined where the
+		// SPDX name holds them apart ("Creative Commons
+		// Attribution-NonCommercial ..."), is not baked in as another
+		// name: a README that names such a licence is as often naming
+		// another thing's licence (a logo's, a dependency's), and the
+		// spelling a licence file writes is read by the glue in
+		// nameStated, which a licence file alone gets.
 		er.Names = dedupeStrings(names)
 		if len(lic.deprecated) > 0 {
 			var dep []string
@@ -930,6 +937,21 @@ func buildNotices(licenses []licenceRecord) {
 			er := bakeHeader(id, hv[0], hv[1], false)
 			if er != nil {
 				lic.headerOut = append(lic.headerOut, *er)
+			}
+		}
+	}
+
+	// The extra notices the data carries beside SPDX's headers: the
+	// human-readable waiver of CC0, a sentence SPDX's CC0-1.0 text does
+	// not hold and that READMEs stating it would otherwise say nothing
+	// to. Baked like a standard header, under the id it is data for.
+	for j := range licenses {
+		lic := &licenses[j]
+		for _, id := range lic.licenseIds {
+			if id == cc0WaiverID {
+				if er := bakeHeader(id, cc0WaiverHeader, cc0WaiverTemplate, false); er != nil {
+					lic.headerOut = append(lic.headerOut, *er)
+				}
 			}
 		}
 	}
