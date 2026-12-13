@@ -370,3 +370,67 @@ func TestGrantOfAnotherLicenceStaysOnly(t *testing.T) {
 		}
 	}
 }
+
+// TestNoticeGrantsLater is the notice side of the same choice: a notice
+// that states the licence in wording the data's header samples do not
+// carry, and offers a later version of it in the file's own words. The
+// rule reads the same three things as the text side does — a "later
+// version" tail, a choice offered before it, and the family and version
+// the grant names — and no licence is named.
+func TestNoticeGrantsLater(t *testing.T) {
+	// The words of a header in the file's own wording, "… the GNU General
+	// Public License v.2, or (at your option) any later version …", with
+	// the notice's span marked over the part that states the licence.
+	own := strings.Fields("copyright 2023 someone this material may be " +
+		"redistributed subject to the terms and conditions of the gnu " +
+		"general public license v 2 or at your option any later version " +
+		"this program is distributed in the hope that it will be useful")
+	span := []int{7, 27}
+	// The same header spelling the version out.
+	spelled := strings.ReplaceAll(strings.Join(own, " "), "v 2 or", "version 2 or")
+	// A grant of another version, of another family, and none at all.
+	otherVersion := strings.Fields(strings.ReplaceAll(strings.Join(own, " "), "v 2 or", "v 3 or"))
+	lesser := strings.Fields(strings.ReplaceAll(strings.Join(own, " "),
+		"the gnu general public license", "the gnu lesser general public license"))
+	none := strings.Fields(strings.ReplaceAll(strings.Join(own, " "),
+		"v 2 or at your option any later version", "v 2"))
+	// A grant stated far from the notice: past grantLook words after it.
+	far := append(strings.Fields("this material may be redistributed under the gnu general public license v 2"),
+		strings.Repeat("x ", 40)+"or at your option any later version")
+
+	tests := []struct {
+		name       string
+		words      []string
+		start, end int
+		id         string
+		want       bool
+	}{
+		{name: "a grant in the notice's own words", words: own, start: span[0], end: span[1],
+			id: "GPL-2.0-only", want: true},
+		{name: "the same grant with the version spelled out", words: strings.Fields(spelled),
+			start: span[0], end: span[1], id: "GPL-2.0-only", want: true},
+		{name: "a grant of another version", words: otherVersion, start: span[0], end: span[1],
+			id: "GPL-2.0-only", want: false},
+		{name: "a grant of another family", words: lesser, start: span[0], end: span[1],
+			id: "GPL-2.0-only", want: false},
+		{name: "the same words under the id of that family", words: lesser,
+			start: span[0], end: span[1], id: "LGPL-2.0-only", want: true},
+		{name: "that family at another version", words: lesser,
+			start: span[0], end: span[1], id: "LGPL-2.1-only", want: false},
+		{name: "no grant at all", words: none, start: span[0], end: span[1],
+			id: "GPL-2.0-only", want: false},
+		{name: "a grant far from the notice", words: far, start: 0, end: 12,
+			id: "GPL-2.0-only", want: false},
+		{name: "an id with no version in it", words: own, start: span[0], end: span[1],
+			id: "GPL-only", want: false},
+		{name: "no words at all", words: nil, start: 0, end: 0,
+			id: "GPL-2.0-only", want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := noticeGrantsLater(tt.words, tt.start, tt.end, tt.id); got != tt.want {
+				t.Errorf("noticeGrantsLater() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}

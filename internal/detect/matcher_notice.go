@@ -961,7 +961,18 @@ func (m *licenceMatcher) guessNotice(words []string, pol noticePolicy, bundle bo
 	ids := slices.Clone(m.recs[top.rec].answer)
 	sort.Strings(ids)
 	if !h.deprecated {
-		ids = []string{m.recs[top.rec].variant.headerID(h.licenseId)}
+		v := m.recs[top.rec].variant
+		id := v.headerID(h.licenseId)
+		// The header samples of an only/or-later pair are the same
+		// words but for the grant, and a file may state the grant in
+		// its own wording, which the samples do not carry: "the GNU
+		// General Public License v.2, or (at your option) any later
+		// version". The file's own words decide, as they do for a
+		// licence text (chooseVersion).
+		if v.onlySet() && noticeGrantsLater(words, top.start, top.end, v.only) {
+			id = v.later
+		}
+		ids = []string{id}
 	}
 	score := clampScore(100 * (1 - (top.missing+top.unexplained)/2))
 	if score > pol.cap {
@@ -1114,4 +1125,68 @@ func firstVersion(words []string) (string, bool) {
 		return n, true
 	}
 	return "", false
+}
+
+// versionWords are the words a file uses to name the version a grant
+// offers: "version 2", and the abbreviation "v.2" a notice may spell it
+// with. Both are cleaned to one word each, so a grant's version is read
+// from either without a licence being named.
+var versionWords = map[string]bool{"version": true, "v": true}
+
+// noticeGrantsLater reports whether the words around a notice offer a
+// version of the licence later than the one the notice names: the tail
+// "later version", with a choice offered before it ("or", "either") and,
+// when the words name a version, that same version as the licence's. The
+// window is the notice's own span and grantLook words either side of it,
+// so a grant stated elsewhere in the file cannot turn this notice into
+// or-later. The family and the version are read from the -only id the
+// data holds (idForm, grantFamily, grantVersion) and a grant lc cannot
+// read leaves the -only answer standing, which claims fewer rights. No
+// licence is named here.
+func noticeGrantsLater(words []string, start, end int, id string) bool {
+	family, version := idForm(id)
+	if family == "" || version == "" || len(words) == 0 {
+		return false
+	}
+	lo := max(0, start-grantLook)
+	hi := min(len(words), end+grantLook)
+	for i := lo; i+1 < hi; i++ {
+		if words[i] != "later" || words[i+1] != "version" {
+			continue
+		}
+		var or, either bool
+		versionAt := -1
+		for j := i - 1; j >= lo; j-- {
+			switch words[j] {
+			case "or":
+				or = true
+			case "either":
+				either = true
+			}
+			if versionAt < 0 && versionWords[words[j]] {
+				// The version nearest the grant, the one the grant
+				// offers the choice about.
+				versionAt = j
+			}
+		}
+		// A choice is offered by "or", or by "either" once a version
+		// has been named for it to choose between.
+		choice := or || (either && versionAt >= 0)
+		if !choice {
+			continue
+		}
+		if grantFamily(words[lo:i+2]) != family {
+			continue
+		}
+		if versionAt < 0 {
+			// No version named near the grant: the licence the
+			// notice named is the one the grant is about.
+			return true
+		}
+		if grantVersion(words, versionAt, i) != version {
+			continue
+		}
+		return true
+	}
+	return false
 }

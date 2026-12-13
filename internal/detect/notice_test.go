@@ -3,6 +3,7 @@
 package detect
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -551,4 +552,62 @@ func TestNamedLicenceFile(t *testing.T) {
 			t.Errorf("a long file naming several licences should answer nothing, got %+v", got.Matches)
 		}
 	})
+}
+
+// gpl2OwnWordsHeader is a real Python header, the one of a Red Hat file
+// in the notice test set, stating the licence in wording the data's
+// header samples do not carry: "the GNU General Public License v.2, or
+// (at your option) any later version" instead of "as published by the
+// Free Software Foundation; either version 2 of the License, or (at your
+// option) any later version".
+const gpl2OwnWordsHeader = `Copyright (C) 2023  Red Hat, Inc.
+
+This copyrighted material is made available to anyone wishing to use,
+modify, copy, or redistribute it subject to the terms and conditions of
+the GNU General Public License v.2, or (at your option) any later version.
+This program is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY expressed or implied, including the implied warranties of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General
+Public License for more details.  You should have received a copy of the
+GNU General Public License along with this program; if not, write to the
+Free Software Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston,
+MA 02110-1301, USA.  Any Red Hat trademarks that are incorporated in the
+source code or documentation are not subject to the GNU General Public
+License and may only be used or replicated with the express permission of
+Red Hat, Inc.
+`
+
+// TestNoticeOwnWordsGrantAnswersOrLater is the TO-FIX case of 2.6: the
+// header above answered GPL-2.0-only, because the sample of the -only id
+// explains a hair more of the file than the sample of the -or-later one
+// does, and the grant in the file's own words was never read on a
+// notice. The file grants a later version of the licence it names, so the
+// answer is the -or-later id; take the grant out and no -or-later id may
+// come of it.
+func TestNoticeOwnWordsGrantAnswersOrLater(t *testing.T) {
+	got := testDetector().Detect("a.py", []byte(prefixedLines("#", gpl2OwnWordsHeader)+"\n\nprint('hi')\n"))
+	if len(got.Matches) != 1 {
+		t.Fatalf("want one match, got %d: %+v", len(got.Matches), got.Matches)
+	}
+	m := got.Matches[0]
+	if len(m.LicenseIDs) != 1 || m.LicenseIDs[0] != "GPL-2.0-or-later" {
+		t.Errorf("LicenseIDs = %v, want [GPL-2.0-or-later]", m.LicenseIDs)
+	}
+	if m.Method != MatchTypeNotice {
+		t.Errorf("Method = %q, want %q", m.Method, MatchTypeNotice)
+	}
+
+	// The same header with the grant taken out: nothing may come of it as
+	// or-later. A miss is allowed here, a -only id or nothing.
+	bare := strings.Replace(gpl2OwnWordsHeader,
+		"v.2, or (at your option) any later version", "v.2.", 1)
+	if bare == gpl2OwnWordsHeader {
+		t.Fatal("the grant was not found in the header, so nothing was checked")
+	}
+	got = testDetector().Detect("b.py", []byte(prefixedLines("#", bare)+"\n\nprint('hi')\n"))
+	for _, m := range got.Matches {
+		if slices.Contains(m.LicenseIDs, "GPL-2.0-or-later") {
+			t.Errorf("a header with no grant gave %v, want no or-later id", m.LicenseIDs)
+		}
+	}
 }
