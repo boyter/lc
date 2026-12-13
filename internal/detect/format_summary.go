@@ -75,12 +75,12 @@ func (f *summaryFormatter) Format(w io.Writer, report Report) error {
 				if m.Method == MatchTypeSpdx {
 					continue
 				}
-				count(firstLicenseID(m))
+				count(matchDisplay(m))
 			}
 			continue
 		}
 		for _, m := range r.Matches {
-			count(firstLicenseID(m))
+			count(matchDisplay(m))
 		}
 		for _, e := range r.Expressions {
 			for _, id := range e.Licenses {

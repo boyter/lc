@@ -13,6 +13,14 @@ type Match struct {
 	// their texts are considered identical, for example "GPL-3.0" and
 	// "GPL-3.0-or-later".
 	LicenseIDs []string
+	// Exceptions holds the SPDX exception ids of a WITH expression found
+	// in the licence's own text: the file holds the licence and the
+	// exception, and the answer is the expression LicenceIDs WITH
+	// Exceptions, the shape the SPDX-line path reports in Expressions.
+	// Empty on every match but a folded deprecated combined record, which
+	// is only ever folded when the base licence's text is also in the
+	// file (matcher_exception.go).
+	Exceptions []string
 	// Score is the confidence of the match in percent, 0 to 100.
 	Score float64
 	// Method is how the match was made, one of the MatchType constants.
@@ -36,7 +44,9 @@ type Detection struct {
 	Matches []Match
 	// Expressions holds the parsed SPDX-License-Identifier expressions
 	// found in the file, one per line, in order. SPDX lines are read in
-	// every file, so this is filled whatever the kind.
+	// every file, so this is filled whatever the kind. A WITH expression
+	// lc found in the licence texts is not an Expression: it is a Match
+	// carrying its exceptions in Match.Exceptions.
 	Expressions []Expression
 }
 
@@ -139,6 +149,7 @@ func (d *Detector) Detect(filename string, content []byte) Detection {
 		default:
 			license = matcher.guessSourceComment(content)
 		}
+		license = matcher.foldCombinedWith(license)
 	}
 
 	if len(license) == 0 {
@@ -151,6 +162,7 @@ func (d *Detector) Detect(filename string, content []byte) Detection {
 			// Clone so a caller editing a result cannot corrupt the shared
 			// licence database for everyone else.
 			LicenseIDs: slices.Clone(x.LicenseIds),
+			Exceptions: slices.Clone(x.Exceptions),
 			Score:      x.ScorePercentage,
 			Method:     x.MatchType,
 			StartLine:  x.StartLine,

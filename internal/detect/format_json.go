@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"math"
+	"slices"
 )
 
 // jsonFormatter writes the report as one JSON array of every file, with
@@ -59,6 +60,10 @@ type jsonSpdxID struct {
 // licence or an inherited match.
 type jsonMatch struct {
 	LicenseIDs []string `json:"license_ids"`
+	// Exceptions holds the SPDX exception ids of a WITH expression found
+	// in the licence's own text, left out when the match carries none, so
+	// the shape of every match without one is exactly what it was.
+	Exceptions []string `json:"exceptions,omitempty"`
 	Score      float64  `json:"score"`
 	Method     string   `json:"method"`
 	StartLine  int      `json:"start_line,omitempty"`
@@ -118,6 +123,7 @@ func newJSONMatches(matches []Match) []jsonMatch {
 		ids = append(ids, m.LicenseIDs...)
 		out = append(out, jsonMatch{
 			LicenseIDs: ids,
+			Exceptions: slices.Clone(m.Exceptions),
 			Score:      math.Round(m.Score*10000) / 10000,
 			Method:     m.Method,
 			StartLine:  m.StartLine,

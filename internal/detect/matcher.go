@@ -212,6 +212,10 @@ type embeddedRecord struct {
 	// stay listed as alternatives but are not the answer while a current
 	// id of the record is available.
 	Deprecated []string `json:"deprecated,omitempty"`
+	// Exception is the SPDX exception id the record's text carries, set
+	// only for a deprecated combined record whose exception the build
+	// recognised by text. See matcher_exception.go.
+	Exception string `json:"exception,omitempty"`
 }
 
 // headerSample is one short notice of one licence, prepared for matching
@@ -304,6 +308,11 @@ type licenceRecord struct {
 	// kind of sample (plan 2.6): a notice a file may hold without the
 	// whole text. Built in newLicenceMatcher, read only after.
 	headers []headerSample
+	// exception is the SPDX exception id the record's text carries, set
+	// only on a deprecated combined record: the record's text is the
+	// licence's text with this exception pasted after it. Empty on every
+	// other record. See matcher_exception.go.
+	exception string
 	// names are the SPDX names of the record's ids.
 	names  []string
 	ngrams []string
@@ -349,6 +358,12 @@ type licenceMatcher struct {
 	// the version glued on ("AGPL-3.0" as the words "agpl v 3"), for
 	// the README pass: files write "GNU AGPLv3", "GPLv3", "LGPLv2.1".
 	idSpellings [][][]string
+	// excByLic maps the id of a deprecated combined record, a licence
+	// and an exception pasted into one, to the SPDX exception id its
+	// text carries, built in newLicenceMatcher and read only after.
+	// Empty for data the build tagged no record with. See
+	// matcher_exception.go.
+	excByLic map[string]string
 	// net holds the record the named safety-net rules fall back on,
 	// prepared by licence_rules.go, which names the licences those
 	// rules look for.
@@ -398,11 +413,13 @@ func newLicenceMatcher() (*licenceMatcher, error) {
 		recs:      make([]licenceRecord, len(embedded)),
 		owners:    make(map[string][]int),
 		idEntries: make(map[string]int),
+		excByLic:  make(map[string]string),
 	}
 	m.ngCount = make([]int, len(embedded))
 	for i, er := range embedded {
 		rec := licenceRecord{ids: er.LicenseIds, ngrams: er.Ngrams}
 		rec.deprecated = er.Deprecated
+		rec.exception = er.Exception
 		rec.answer = answerIDs(er.LicenseIds, er.Deprecated)
 		rec.variant = variantOf(rec.answer)
 		if !rec.variant.onlySet() {
@@ -587,6 +604,17 @@ func newLicenceMatcher() (*licenceMatcher, error) {
 		}
 	}
 	m.twinCache = map[twinKey]bool{}
+
+	// The exception of every deprecated combined record, by each of its
+	// ids, for foldCombinedWith.
+	for i := range m.recs {
+		if m.recs[i].exception == "" {
+			continue
+		}
+		for _, id := range m.recs[i].ids {
+			m.excByLic[id] = m.recs[i].exception
+		}
+	}
 
 	// The records that answer with each id. Collapsed records, texts
 	// nil, never answer and are left out.

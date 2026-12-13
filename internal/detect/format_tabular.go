@@ -170,7 +170,7 @@ func (f *tabularFormatter) collect(report Report) []tableRow {
 				notes = append(notes, mn)
 				shorts = append(shorts, shortNote(mn))
 			}
-			rows = append(rows, tableRow{safePath(r.Path), firstLicenseID(m), confidence(m), joinUnique(notes), joinUnique(shorts)})
+			rows = append(rows, tableRow{safePath(r.Path), matchDisplay(m), confidence(m), joinUnique(notes), joinUnique(shorts)})
 		}
 	}
 	return rows

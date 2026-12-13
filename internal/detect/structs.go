@@ -6,7 +6,12 @@ package detect
 // texts are considered identical, for example "GPL-3.0" and
 // "GPL-3.0-or-later", how confident the match is, and how it was made.
 type License struct {
-	LicenseIds      []string
+	LicenseIds []string
+	// Exceptions holds the SPDX exception ids of a WITH expression found
+	// in the text: the licence of LicenseIds with these exceptions pasted
+	// after it, in the shape SPDX retired the combined ids for. Empty on
+	// every match but a folded combined record (matcher_exception.go).
+	Exceptions      []string
 	ScorePercentage float64 // 0 to 100
 	MatchType       string  // one of the MatchType constants
 	// StartLine and EndLine are the 1-based, inclusive lines of the

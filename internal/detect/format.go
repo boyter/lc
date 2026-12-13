@@ -173,6 +173,23 @@ func firstLicenseID(x Match) string {
 	return "Unknown"
 }
 
+// matchDisplay returns a match as it is shown: the first licence id, and
+// after it, for a match carrying exceptions, " WITH " and each exception
+// in turn — the shape the SPDX-line path gives its WITH expressions. A
+// match with no exceptions shows exactly what it always showed.
+func matchDisplay(x Match) string {
+	if len(x.Exceptions) == 0 {
+		return firstLicenseID(x)
+	}
+	var b strings.Builder
+	b.WriteString(firstLicenseID(x))
+	for _, e := range x.Exceptions {
+		b.WriteString(" WITH ")
+		b.WriteString(e)
+	}
+	return b.String()
+}
+
 // matchNote is the Note cell a match method earns on its own: the short
 // notices of plan 2.6 say how the licence was found, and the table
 // prints them in words.

@@ -61,7 +61,11 @@ func (f *csvFormatter) Format(w io.Writer, report Report) error {
 			if len(m.LicenseIDs) == 0 {
 				licenses = append(licenses, firstLicenseID(m))
 			} else {
-				licenses = append(licenses, strings.Join(m.LicenseIDs, "|"))
+				ids := strings.Join(m.LicenseIDs, "|")
+				for _, e := range m.Exceptions {
+					ids += " WITH " + e
+				}
+				licenses = append(licenses, ids)
 			}
 			confidences = append(confidences, fmt.Sprintf("%.1f", m.Score))
 			startLines = append(startLines, line(m.StartLine))

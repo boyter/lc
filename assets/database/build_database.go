@@ -142,7 +142,13 @@ func run(root string) error {
 	}
 	fmt.Println("load licences:", time.Since(t0))
 
+	exceptions, err := loadExceptions(filepath.Join(dir, "spdx-exceptions"))
+	if err != nil {
+		return err
+	}
+
 	out := buildDatabase(licenses)
+	tagCombinedExceptions(licenses, out, exceptions)
 	data, err := json.Marshal(out)
 	if err != nil {
 		return fmt.Errorf("encoding the database: %w", err)
@@ -153,12 +159,12 @@ func run(root string) error {
 	}
 	fmt.Printf("wrote %s: %d bytes, %d records\n", dbPath, len(data), len(out))
 
-	exceptions, err := loadExceptions(filepath.Join(dir, "spdx-exceptions"))
-	if err != nil {
-		return err
+	excIDs := make([]string, 0, len(exceptions))
+	for _, e := range exceptions {
+		excIDs = append(excIDs, e.LicenseExceptionId)
 	}
 	idsPath := filepath.Join(root, "internal", "detect", "spdx_ids.go")
-	src := idListSource(version, licenses, exceptions)
+	src := idListSource(version, licenses, excIDs)
 	if err := os.WriteFile(idsPath, []byte(src), 0o644); err != nil {
 		return fmt.Errorf("writing %s: %w", idsPath, err)
 	}
@@ -507,22 +513,25 @@ func firstID(licenses []licenceRecord, cleaned []string, t string) string {
 	return ""
 }
 
-// srcException is one SPDX exception JSON file, as far as lc cares: only
-// its id, which goes into the list the detector reads.
+// srcException is one SPDX exception JSON file, as far as lc cares: its
+// id, which goes into the list the detector reads, and its text, which
+// tells a deprecated combined licence record which exception its text
+// carries (combinedExceptions).
 type srcException struct {
-	LicenseExceptionId string `json:"licenseExceptionId"`
+	LicenseExceptionId   string `json:"licenseExceptionId"`
+	LicenseExceptionText string `json:"licenseExceptionText"`
 }
 
 // loadExceptions reads the SPDX exception ids in dir, in order. The
 // detector uses the list to tell an exception from prose, so every id of
 // the release is in it, the deprecated ones too: a file may still name one
 // that has since been retired, and lc reports what it was given.
-func loadExceptions(dir string) ([]string, error) {
+func loadExceptions(dir string) ([]srcException, error) {
 	files, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, fmt.Errorf("reading the SPDX exceptions in %s, run scripts/fetch_spdx.sh first: %w", dir, err)
 	}
-	var ids []string
+	var out []srcException
 	for _, f := range files {
 		if f.IsDir() || !strings.HasSuffix(f.Name(), ".json") {
 			continue
@@ -539,13 +548,112 @@ func loadExceptions(dir string) ([]string, error) {
 		if src.LicenseExceptionId == "" {
 			return nil, fmt.Errorf("%s: no licenseExceptionId", path)
 		}
-		ids = append(ids, src.LicenseExceptionId)
+		out = append(out, src)
 	}
-	if len(ids) == 0 {
+	if len(out) == 0 {
 		return nil, fmt.Errorf("no exceptions found in %s", dir)
 	}
-	sort.Strings(ids)
-	return ids, nil
+	sort.Slice(out, func(a, b int) bool { return out[a].LicenseExceptionId < out[b].LicenseExceptionId })
+	return out, nil
+}
+
+// minExceptionWords is the fewest words an exception text may hold to be
+// recognised as the one a combined record's text carries: a run of a few
+// common words sits, in order, in almost any long text, and only a text
+// long enough to be an exception of its own can be told from one.
+const minExceptionWords = 40
+
+// minExceptionCover is the share of an exception's cleaned words that
+// must appear, in order, in a combined record's cleaned words for the
+// exception to be recognised as the one the record carries. The record
+// holds the exception's text whole, after its own licence's text, so
+// what falls short is wording that differs, not a different exception.
+const minExceptionCover = 0.95
+
+// isCombinedID reports whether id is the id of a record SPDX has
+// deprecated as a licence and an exception pasted into one: a deprecated
+// "-with-...-exception" id. No licence is named here: the shape of the id
+// and the deprecation are all SPDX says about it.
+func isCombinedID(deprecated map[string]bool, id string) bool {
+	l := strings.ToLower(id)
+	return deprecated[id] && strings.Contains(l, "-with-") && strings.HasSuffix(l, "-exception")
+}
+
+// combinedExceptions recognises, for every deprecated combined record,
+// the SPDX exception its text carries, by text: the exception whose
+// cleaned words lie, in order, in the record's cleaned words with the
+// greatest coverage, of the longest text, ties broken by id. The result
+// maps the combined id to the exception id, and holds no entry for a
+// combined record whose exception cannot be recognised: lc then keeps
+// answering the record as it is, and nothing is guessed.
+func combinedExceptions(licenses []licenceRecord, exceptions []srcException) map[string]string {
+	out := map[string]string{}
+	for _, lic := range licenses {
+		var combined []string
+		for _, id := range lic.licenseIds {
+			if isCombinedID(lic.deprecated, id) {
+				combined = append(combined, id)
+			}
+		}
+		if len(combined) == 0 {
+			continue
+		}
+		rec, _, _ := detect.MatchWords(lic.texts[0])
+		for _, id := range combined {
+			if exc := findException(rec, exceptions); exc != "" {
+				out[id] = exc
+			}
+		}
+	}
+	return out
+}
+
+// findException returns the id of the exception of exceptions whose text
+// lies in the record's cleaned words rec, under the rules of
+// combinedExceptions, or "" when none does.
+func findException(rec []string, exceptions []srcException) string {
+	bestID, bestCover, bestWords := "", 0.0, 0
+	for _, e := range exceptions {
+		ew, _, _ := detect.MatchWords(e.LicenseExceptionText)
+		if len(ew) < minExceptionWords {
+			continue
+		}
+		// How much of the exception's words lie in the record's words,
+		// in order: the record holds the exception's text whole.
+		i := 0
+		for _, w := range rec {
+			if i < len(ew) && w == ew[i] {
+				i++
+			}
+		}
+		cover := float64(i) / float64(len(ew))
+		if cover < minExceptionCover {
+			continue
+		}
+		if cover > bestCover || (cover == bestCover && len(ew) > bestWords) ||
+			(cover == bestCover && len(ew) == bestWords && e.LicenseExceptionId < bestID) {
+			bestID, bestCover, bestWords = e.LicenseExceptionId, cover, len(ew)
+		}
+	}
+	return bestID
+}
+
+// tagCombinedExceptions sets the Exception of every output record that
+// carries a recognised combined id, so the detector can answer a file
+// holding the exception beside its licence's text as a WITH expression.
+func tagCombinedExceptions(licenses []licenceRecord, out []embeddedRecord, exceptions []srcException) {
+	exc := combinedExceptions(licenses, exceptions)
+	if len(exc) == 0 {
+		return
+	}
+	for i := range out {
+		for _, id := range out[i].Deprecated {
+			if e, ok := exc[id]; ok {
+				out[i].Exception = e
+				break
+			}
+		}
+	}
 }
 
 // idSet returns every licence id of the records, deprecated ones included,
@@ -595,6 +703,13 @@ type embeddedRecord struct {
 	// kept so the alternatives stay listed, and left out of the answer
 	// while a current id of the same record holds the same text.
 	Deprecated []string `json:"deprecated,omitempty"`
+	// Exception is the SPDX exception id the record's text carries, set
+	// only for a deprecated combined record whose exception has been
+	// recognised by text (combinedExceptions): the record's text is the
+	// licence's text with this exception pasted after it, so a file
+	// matched onto it holds the exception, and with the licence's own
+	// text beside it the two are one WITH expression. Empty otherwise.
+	Exception string `json:"exception,omitempty"`
 }
 
 // buildDatabase turns the loaded records into the embedded form: ngrams
