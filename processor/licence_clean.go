@@ -20,16 +20,29 @@ import (
 // builder calls this for every licence text and the matcher for every
 // file, so the words of the two always line up.
 func MatchWords(content string) (words []string, harm []bool, head []bool) {
+	words, harm, head, _ = matchWordsOffsets(content)
+	return words, harm, head
+}
+
+// matchWordsOffsets is MatchWords with one more result: per word, the
+// byte offset in content of the start of the line the word sits on, so
+// a span of words maps back to the lines it was found in. The offset is
+// the line's, not the word's: cleaning rewrites a line, and a span of
+// words covers whole lines either way.
+func matchWordsOffsets(content string) (words []string, harm []bool, head []bool, offs []int) {
+	pos := 0
 	for _, line := range strings.Split(content, "\n") {
 		// Drop leading comment marks before looking at the text.
 		t := strings.TrimSpace(strings.TrimLeft(line, "/*#>;=-+ \t"))
 		// Only a notice goes, never a line of the licence text that
 		// happens to begin "copyright" or "(c)": see noticeLine.
 		if noticeLine(t) {
+			pos += len(line) + 1
 			continue
 		}
 		clean := LcCleanText(t)
 		if clean == "" {
+			pos += len(line) + 1
 			continue
 		}
 		ws := strings.Fields(clean)
@@ -39,10 +52,59 @@ func MatchWords(content string) (words []string, harm []bool, head []bool) {
 			words = append(words, "")
 			harm = append(harm, h)
 			head = append(head, hd)
+			offs = append(offs, pos)
 		}
 		copy(words[len(words)-len(ws):], ws)
+		pos += len(line) + 1
 	}
-	return words, harm, head
+	return words, harm, head, offs
+}
+
+// wordSpanLines returns the 1-based, inclusive lines the word span
+// [from, to] of matchWordsOffsets covers in content: the line of the
+// first word and the line of the last. It gives 0, 0 for an empty or
+// out-of-range span.
+func wordSpanLines(content string, offs []int, from, to int) (int, int) {
+	if from < 0 || to < from || to >= len(offs) {
+		return 0, 0
+	}
+	return lineOfOffset(content, offs[from]), lineOfOffset(content, offs[to])
+}
+
+// lineOfOffset returns the 1-based line number of a byte offset in
+// content. A line ends at \n; a file with \r line endings alone is one
+// line, as the SPDX lines are read too.
+func lineOfOffset(content string, off int) int {
+	off = max(0, min(off, len(content)))
+	return 1 + strings.Count(content[:off], "\n")
+}
+
+// setLines maps the word spans the matcher recorded on res to the lines
+// of content they sit on, and clears the spans: it runs at the entry
+// point that holds the file content. lineBase is added to every line:
+// 0 for words cleaned from the whole content, and the number of lines
+// before a comment block for words cleaned from a block of it.
+func setLines(res []License, content string, offs []int, lineBase int) {
+	for i := range res {
+		if res[i].wordFrom <= 0 || res[i].wordTo < res[i].wordFrom || res[i].wordTo > len(offs) {
+			continue
+		}
+		res[i].StartLine, res[i].EndLine = wordSpanLines(content, offs, res[i].wordFrom-1, res[i].wordTo-1)
+		res[i].StartLine += lineBase
+		res[i].EndLine += lineBase
+		res[i].wordFrom, res[i].wordTo = 0, 0
+	}
+}
+
+// shiftLines adds delta to the lines of every match that has them, for
+// a line set against a region of the file rather than the whole file.
+func shiftLines(res []License, delta int) {
+	for i := range res {
+		if res[i].StartLine > 0 {
+			res[i].StartLine += delta
+			res[i].EndLine += delta
+		}
+	}
 }
 
 // headingWords: a line of at most this many words whose letters are mostly
@@ -384,10 +446,10 @@ func hasPlaceholder(words []string) bool {
 }
 
 // filterPlaceholders drops the placeholder phrases and words from words,
-// keeping the marks of the words that survive. harm, head and opt may be
-// nil; when one is given it is aligned with words. It returns the words
-// left and the marks of what survived.
-func filterPlaceholders(words []string, harm, head, opt []bool) (fw []string, fh []bool, fhd []bool, fo []bool) {
+// keeping the marks of the words that survive. harm, head, opt and offs
+// may be nil; when one is given it is aligned with words. It returns the
+// words left and the marks of what survived.
+func filterPlaceholders(words []string, harm, head, opt []bool, offs []int) (fw []string, fh []bool, fhd []bool, fo []bool, foffs []int) {
 	for i := 0; i < len(words); {
 		matched := false
 		for _, ph := range placeholderPhrases {
@@ -422,9 +484,12 @@ func filterPlaceholders(words []string, harm, head, opt []bool) (fw []string, fh
 		if opt != nil {
 			fo = append(fo, o)
 		}
+		if offs != nil {
+			foffs = append(foffs, offs[i])
+		}
 		i++
 	}
-	return fw, fh, fhd, fo
+	return fw, fh, fhd, fo, foffs
 }
 
 func equalSlice(a, b []string) bool {

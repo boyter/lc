@@ -552,10 +552,11 @@ func checkDetect(t *testing.T, d *Detector, filename string, content []byte) {
 	}
 
 	checkMatches(t, got.Matches, fmt.Sprintf("Detect(%q)", filename), 0)
+	checkMatchLines(t, filename, string(content), got.Matches)
 	checkSpdxResults(t, string(content), got.Expressions)
 
 	// When a valid expression was read, those ids are the whole answer.
-	ids, valid := spdxMatches(got.Expressions)
+	ids, valid := spdxMatches(got.Expressions, nil)
 	if valid {
 		for _, m := range got.Matches {
 			if m.Method != MatchTypeSpdx || m.Score != 100 {
@@ -578,6 +579,23 @@ func checkDetect(t *testing.T, d *Detector, filename string, content []byte) {
 	again := d.Detect(filename, content)
 	if !reflect.DeepEqual(got, again) {
 		t.Fatalf("Detect(%q) is not deterministic:\n%+v\n%+v", filename, got, again)
+	}
+}
+
+// checkMatchLines checks every match that names lines: both lines are
+// given together, 1-based and in order, and inside the content. A match
+// with no lines says so with 0, 0.
+func checkMatchLines(t *testing.T, filename, content string, matches []Match) {
+	t.Helper()
+	nLines := 1 + strings.Count(content, "\n")
+	for i, m := range matches {
+		if m.StartLine == 0 && m.EndLine == 0 {
+			continue
+		}
+		if m.StartLine < 1 || m.EndLine < m.StartLine || m.EndLine > nLines {
+			t.Fatalf("Detect(%q): match %d has lines %d..%d, want inside 1..%d",
+				filename, i, m.StartLine, m.EndLine, nLines)
+		}
 	}
 }
 

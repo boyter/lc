@@ -22,8 +22,8 @@ func newCSVFormatter(options FormatOptions) Formatter {
 // csvHeader is the one header row, always written, even for an empty
 // report.
 var csvHeader = []string{
-	"path", "licenses", "confidence", "expressions", "license_file",
-	"truncated", "binary", "not_regular",
+	"path", "licenses", "confidence", "start_line", "end_line",
+	"expressions", "license_file", "truncated", "binary", "not_regular",
 	"inherited_licenses", "inherited_from", "error",
 }
 
@@ -31,7 +31,10 @@ var csvHeader = []string{
 // file, including files nothing was found in. Several matches in one
 // file are joined with "; " in both the licenses and confidence columns;
 // the ids of a match with several are joined with "|". Confidence has
-// one decimal place and no percent sign. The expressions column lists
+// one decimal place and no percent sign. The start_line and end_line
+// columns give the 1-based, inclusive lines of the file each match was
+// found in, joined with "; " in the order of the matches; an entry is
+// empty where lc cannot say where the match sits. The expressions column lists
 // the SPDX expression texts, in order, joined with "; ". The
 // inherited_licenses column
 // lists every match of every inherited licence file, ids joined with
@@ -46,6 +49,14 @@ func (f *csvFormatter) Format(w io.Writer, report Report) error {
 	for _, r := range report.Results {
 		licenses := make([]string, 0, len(r.Matches))
 		confidences := make([]string, 0, len(r.Matches))
+		startLines := make([]string, 0, len(r.Matches))
+		endLines := make([]string, 0, len(r.Matches))
+		line := func(n int) string {
+			if n <= 0 {
+				return ""
+			}
+			return strconv.Itoa(n)
+		}
 		for _, m := range r.Matches {
 			if len(m.LicenseIDs) == 0 {
 				licenses = append(licenses, firstLicenseID(m))
@@ -53,6 +64,8 @@ func (f *csvFormatter) Format(w io.Writer, report Report) error {
 				licenses = append(licenses, strings.Join(m.LicenseIDs, "|"))
 			}
 			confidences = append(confidences, fmt.Sprintf("%.1f", m.Score))
+			startLines = append(startLines, line(m.StartLine))
+			endLines = append(endLines, line(m.EndLine))
 		}
 		// One entry per match of the inherited licence files, with the
 		// path repeated for a file with several matches, so the two
@@ -81,6 +94,8 @@ func (f *csvFormatter) Format(w io.Writer, report Report) error {
 			r.Path,
 			strings.Join(licenses, "; "),
 			strings.Join(confidences, "; "),
+			strings.Join(startLines, "; "),
+			strings.Join(endLines, "; "),
 			strings.Join(expressions, "; "),
 			strconv.FormatBool(r.LicenceFile),
 			strconv.FormatBool(r.Truncated),

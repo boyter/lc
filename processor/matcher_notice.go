@@ -76,12 +76,14 @@ func ciContains(b []byte, sub string) bool {
 
 // firstCommentBlock returns the first comment block of content, or nil
 // when the file does not open with one: a blank line, a shebang and an
-// XML declaration or doctype may come before it. The block is one of a
+// XML declaration or doctype may come before it. The second result is
+// the 1-based line of content the block's first line sits on, so a line
+// read from the block maps back to the file. The block is one of a
 // run of line comments all of one style (//, #, --, ; or %), a
 // /* ... */ block, or a <!-- ... --> block. Only the first
 // commentSearchBytes are looked at: a notice belongs to the top of a
 // file.
-func firstCommentBlock(content []byte) []byte {
+func firstCommentBlock(content []byte) ([]byte, int) {
 	if len(content) > commentSearchBytes {
 		content = content[:commentSearchBytes]
 	}
@@ -97,8 +99,9 @@ func firstCommentBlock(content []byte) []byte {
 		break
 	}
 	if i >= len(lines) {
-		return nil
+		return nil, 0
 	}
+	blockLine := i + 1
 	first := strings.TrimSpace(lines[i])
 	rest := func(closer string) []byte {
 		var out []string
@@ -114,9 +117,9 @@ func firstCommentBlock(content []byte) []byte {
 	}
 	switch {
 	case strings.HasPrefix(first, "/*"):
-		return rest("*/")
+		return rest("*/"), blockLine
 	case strings.HasPrefix(first, "<!--"):
-		return rest("-->")
+		return rest("-->"), blockLine
 	}
 	for _, style := range []string{"//", "#", "--", ";", "%"} {
 		if !strings.HasPrefix(first, style) {
@@ -131,11 +134,11 @@ func firstCommentBlock(content []byte) []byte {
 			out = append(out, t)
 		}
 		if len(out) == 0 {
-			return nil
+			return nil, 0
 		}
-		return []byte(strings.Join(out, "\n"))
+		return []byte(strings.Join(out, "\n")), blockLine
 	}
-	return nil
+	return nil, 0
 }
 
 // guessReadme is the answer for a README: the full matcher over the
@@ -417,25 +420,30 @@ func (m *licenceMatcher) guessSourceComment(content []byte) []License {
 	if !noticePrefilter(content) {
 		return nil
 	}
-	block := firstCommentBlock(content)
+	block, blockLine := firstCommentBlock(content)
 	if block == nil {
 		return nil
 	}
-	words, harm, _ := MatchWords(string(block))
-	fw, _, _, _ := filterPlaceholders(words, harm, nil, nil)
+	words, harm, _, offs := matchWordsOffsets(string(block))
+	fw, _, _, _, foffs := filterPlaceholders(words, harm, nil, nil, offs)
 	if len(fw) < minSearch {
 		return nil
 	}
 	pol := noticePolicy{cap: 90, method: MatchTypeNotice}
 	res := m.guessHeaderSamples(fw, pol)
 	if len(res) > 0 {
+		// The notice sits on a span of the block's words: map it to
+		// the block's lines, then on to the file's.
+		setLines(res, string(block), foffs, blockLine-1)
 		return res
 	}
 	// A block big enough to hold a whole licence is also run through
-	// the texts: the files that paste one into a comment.
+	// the texts: the files that paste one into a comment. Their lines
+	// were mapped onto the block already; shift them onto the file.
 	if len(block) >= sourceFullTextBytes {
 		res = m.guessTexts(block)
 		if len(res) > 0 {
+			shiftLines(res, blockLine-1)
 			res = dropMITOrJSON(block, res)
 			res = dropMIT0WithConditions(block, res)
 			return m.drop0BSDButKeepISC(block, res)
@@ -716,7 +724,10 @@ func (m *licenceMatcher) guessNotice(words []string, pol noticePolicy, bundle bo
 	if score > pol.cap {
 		score = pol.cap
 	}
-	return []License{{LicenseIds: ids, ScorePercentage: score, MatchType: pol.method}},
+	// The span the notice was aligned onto, in the words the caller
+	// cleaned, for its setLines to map to lines.
+	return []License{{LicenseIds: ids, ScorePercentage: score, MatchType: pol.method,
+			wordFrom: top.start + 1, wordTo: top.end}},
 		top.start <= headWords, top.start, top.end
 }
 

@@ -33,12 +33,22 @@ type SpdxDetector struct{}
 // content, so a long line holding many markers costs no more than a
 // short one.
 func (l *SpdxDetector) SpdxDetect(content string) []Expression {
+	expressions, _ := l.spdxDetectWithLines(content)
+	return expressions
+}
+
+// spdxDetectWithLines is SpdxDetect with one more result: per
+// expression, the 1-based line of content its marker sits on, counted
+// by \n. A file with \r line endings alone is one line, as the
+// expressions of it end at the \r.
+func (l *SpdxDetector) spdxDetectWithLines(content string) ([]Expression, []int) {
 	// cheap check to see if there might be one in the source code
 	if !strings.Contains(content, fileLicenceIdentifier) {
-		return nil
+		return nil, nil
 	}
 
 	var expressions []Expression
+	var lines []int
 
 	// scanned is how far the quote and backtick counting has reached;
 	// quotes and ticks are the counts for the part of the current line
@@ -52,6 +62,10 @@ func (l *SpdxDetector) SpdxDetect(content string) []Expression {
 	// it: lineEnd is -1 until the first marker, and a marker at or
 	// after it starts a new line.
 	lineEnd := -1
+	// lineNo is the 1-based line of the marker the counting is on: the
+	// scan below passes every byte of content up to each marker exactly
+	// once, so counting the \n on the way counts the lines.
+	lineNo := 1
 	next := 0
 	for next < len(content) {
 		idx := strings.Index(content[next:], fileLicenceIdentifier)
@@ -68,7 +82,10 @@ func (l *SpdxDetector) SpdxDetect(content string) []Expression {
 				quotes++
 			case '`':
 				ticks++
-			case '\n', '\r':
+			case '\n':
+				quotes, ticks = 0, 0
+				lineNo++
+			case '\r':
 				quotes, ticks = 0, 0
 			}
 		}
@@ -97,11 +114,12 @@ func (l *SpdxDetector) SpdxDetect(content string) []Expression {
 		if !mentioned {
 			if expr, ok := parseSpdxMarkerLine(rest[:end]); ok {
 				expressions = append(expressions, expr)
+				lines = append(lines, lineNo)
 			}
 		}
 		next = start + end
 	}
-	return expressions
+	return expressions, lines
 }
 
 // parseSpdxMarkerLine reads the part of one line that follows the

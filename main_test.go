@@ -835,8 +835,8 @@ func TestLCSpdxExpressions(t *testing.T) {
 	if code != 0 || stderr != "" {
 		t.Fatalf("exit code = %d, stderr %q", code, stderr)
 	}
-	if !strings.Contains(stdout, "path,licenses,confidence,expressions,license_file") {
-		t.Errorf("csv header does not have expressions after confidence: %q", stdout)
+	if !strings.Contains(stdout, "path,licenses,confidence,start_line,end_line,expressions,license_file") {
+		t.Errorf("csv header does not hold the expected columns: %q", stdout)
 	}
 	if !strings.Contains(stdout, "MIT OR Apache-2.0") {
 		t.Errorf("csv does not show the expression: %q", stdout)

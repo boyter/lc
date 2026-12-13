@@ -53,11 +53,16 @@ type jsonSpdxID struct {
 	Known bool   `json:"known"`
 }
 
-// jsonMatch is the stable JSON shape of one Match.
+// jsonMatch is the stable JSON shape of one Match. StartLine and
+// EndLine are the 1-based, inclusive lines of the file the match was
+// found in, left out when lc cannot say where it sits, as with a named
+// licence or an inherited match.
 type jsonMatch struct {
 	LicenseIDs []string `json:"license_ids"`
 	Score      float64  `json:"score"`
 	Method     string   `json:"method"`
+	StartLine  int      `json:"start_line,omitempty"`
+	EndLine    int      `json:"end_line,omitempty"`
 }
 
 // Format writes the report as a JSON array holding one entry per file,
@@ -115,6 +120,8 @@ func newJSONMatches(matches []Match) []jsonMatch {
 			LicenseIDs: ids,
 			Score:      math.Round(m.Score*10000) / 10000,
 			Method:     m.Method,
+			StartLine:  m.StartLine,
+			EndLine:    m.EndLine,
 		})
 	}
 	return out

@@ -363,7 +363,7 @@ func newLicenceMatcher() (*licenceMatcher, error) {
 					opt[k] = true
 				}
 			}
-			words, h, hd, o := filterPlaceholders(et.Words, harm, head, opt)
+			words, h, hd, o, _ := filterPlaceholders(et.Words, harm, head, opt, nil)
 			rec.texts = append(rec.texts, licenceText{
 				words: words, harm: h, head: hd, opt: o,
 				plain: et.Words,
@@ -398,7 +398,7 @@ func newLicenceMatcher() (*licenceMatcher, error) {
 					opt[k] = true
 				}
 			}
-			words, h, hd, o := filterPlaceholders(eh.Words, harm, head, opt)
+			words, h, hd, o, _ := filterPlaceholders(eh.Words, harm, head, opt, nil)
 			if len(words) < minSearch {
 				continue
 			}
@@ -941,6 +941,7 @@ type match struct {
 	ti, hi     int
 	start, end int
 	origStart  int // start in the words of the whole file, before spans were removed
+	origEnd    int // last word of the span in the words of the whole file
 
 	// ids are the ids to report, set for a record holding the -only and
 	// -or-later pair of one licence: one licence is one id, and which of
@@ -959,9 +960,16 @@ type match struct {
 // marks, per word left, whether a harmless difference may explain it.
 // Placeholders are taken out in the one pass, so the marks stay aligned.
 func (m *licenceMatcher) fileWords(content []byte) ([]string, []bool) {
-	words, harm, _ := MatchWords(string(content))
-	fw, fh, _, _ := filterPlaceholders(words, harm, nil, nil)
+	fw, fh, _ := m.fileWordsOffsets(content)
 	return fw, fh
+}
+
+// fileWordsOffsets is fileWords with the byte offset of every surviving
+// word's line beside it, for mapping a span of words back to lines.
+func (m *licenceMatcher) fileWordsOffsets(content []byte) ([]string, []bool, []int) {
+	words, harm, _, offs := matchWordsOffsets(string(content))
+	fw, fh, _, _, foffs := filterPlaceholders(words, harm, nil, nil, offs)
+	return fw, fh, foffs
 }
 
 // noticePolicy is how the short notices of plan 2.6 are reported: the
@@ -992,7 +1000,7 @@ func (m *licenceMatcher) guess(content []byte) []License {
 // already confirmed is not added again.
 func (m *licenceMatcher) guessWithPolicy(content []byte, pol noticePolicy) []License {
 	texts, restWords := m.guessTextsRest(content)
-	words, _ := m.fileWords(content)
+	words, _, offs := m.fileWordsOffsets(content)
 	// A file the texts explain answers with the texts alone: a notice
 	// aligned into a licence text is a guess at the text, not a second
 	// licence. Only a bundle, a file the texts left a big part
@@ -1001,6 +1009,9 @@ func (m *licenceMatcher) guessWithPolicy(content []byte, pol noticePolicy) []Lic
 	bundle := len(texts) > 0 && restWords >= minLeft &&
 		float64(restWords) >= bigLeftover*float64(len(words))
 	res, head, nStart, nEnd := m.guessNotice(words, pol, bundle)
+	// The notice sits on a span of the file's words: map it to the
+	// lines of the file before anything else reads it.
+	setLines(res, string(content), offs, 0)
 	if !bundle {
 		if len(texts) > 0 {
 			return texts
@@ -1165,7 +1176,7 @@ func (m *licenceMatcher) guessTexts(content []byte) []License {
 // span explains, so a caller can tell a file the texts explain from one
 // that bundles a licence with much else.
 func (m *licenceMatcher) guessTextsRest(content []byte) ([]License, int) {
-	words, meta := m.fileWords(content)
+	words, meta, offs := m.fileWordsOffsets(content)
 	if len(words) < minSearch {
 		return nil, 0
 	}
@@ -1343,12 +1354,19 @@ func (m *licenceMatcher) guessTextsRest(content []byte) ([]License, int) {
 				}
 			}
 		}
+		// Where the winning span sits in the words of the whole file,
+		// recorded before the rival rule: an answer given there carries
+		// the span too.
+		top.origStart = restIdx[top.start]
+		top.origEnd = restIdx[min(top.end, len(rest))-1]
+
 		if ambiguous {
 			// No candidate is clear. The MIT/JSON and ISC rules are
 			// kept as the safety net they are: when one of them
 			// settles the pair, its answer stands; when nothing
 			// settles it, nothing is reported for this span.
 			only := m.emit([]match{top}, false, noticePolicy{})
+			setLines(only, string(content), offs, 0)
 			netted := m.drop0BSDButKeepISC(content, dropMIT0WithConditions(content, dropMITOrJSON(content, only)))
 			if len(netted) > 0 && !sameLicences(netted, only) {
 				return netted, len(rest)
@@ -1381,7 +1399,6 @@ func (m *licenceMatcher) guessTextsRest(content []byte) ([]License, int) {
 		}
 		if !reported[top.rec] {
 			reported[top.rec] = true
-			top.origStart = restIdx[top.start]
 			accs = append(accs, top)
 		}
 		markCovered(covered, restIdx, top)
@@ -1421,6 +1438,7 @@ func (m *licenceMatcher) guessTextsRest(content []byte) ([]License, int) {
 	m.chooseTwin(accs, words, covered)
 
 	out := m.emit(accs, bigLeft, noticePolicy{})
+	setLines(out, string(content), offs, 0)
 	out = dropMITOrJSON(content, out)
 	out = dropMIT0WithConditions(content, out)
 	return m.drop0BSDButKeepISC(content, out), len(rest)
@@ -2429,10 +2447,18 @@ func (m *licenceMatcher) emit(accs []match, bigLeft bool, pol noticePolicy) []Li
 		if a.tentative || bigLeft {
 			method = MatchTypeAmbiguous
 		}
+		// The span in the words of the whole file, for setLines to map
+		// to lines; unknown when the span is empty.
+		wordFrom, wordTo := 0, 0
+		if a.origEnd >= a.origStart {
+			wordFrom, wordTo = a.origStart+1, a.origEnd+1
+		}
 		matches = append(matches, License{
 			LicenseIds:      ids,
 			ScorePercentage: score,
 			MatchType:       method,
+			wordFrom:        wordFrom,
+			wordTo:          wordTo,
 		})
 	}
 	return matches

@@ -11,8 +11,9 @@ import (
 // Inherited is one licence a file inherits from a licence file in its
 // directory or in the nearest parent directory that holds one. Path is
 // the path of the licence file, as it appears in the results, and
-// Matches is what was found in it: shared with the licence file's own
-// result, never copied and never edited.
+// Matches is what was found in it: a copy of the licence file's own
+// matches with their lines cleared, for the lines were found in the
+// licence file, not in the file inheriting them.
 type Inherited struct {
 	Path    string
 	Matches []Match
@@ -137,9 +138,17 @@ func isReadmeName(path string) bool {
 func identifiedLicences(files []FileResult) []Inherited {
 	var inherited []Inherited
 	for _, f := range files {
-		if len(f.Matches) > 0 {
-			inherited = append(inherited, Inherited{Path: f.Path, Matches: f.Matches})
+		if len(f.Matches) == 0 {
+			continue
 		}
+		// A copy with the lines cleared: they name a place in the
+		// licence file, which says nothing about this file.
+		matches := make([]Match, len(f.Matches))
+		for i, m := range f.Matches {
+			m.StartLine, m.EndLine = 0, 0
+			matches[i] = m
+		}
+		inherited = append(inherited, Inherited{Path: f.Path, Matches: matches})
 	}
 	return inherited
 }

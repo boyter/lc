@@ -17,6 +17,15 @@ type Match struct {
 	Score float64
 	// Method is how the match was made, one of the MatchType constants.
 	Method string
+	// StartLine and EndLine are the 1-based, inclusive lines of the
+	// file the match was found in: an SPDX line is its own line; a
+	// licence text or a notice, the first and last line of the span it
+	// was aligned onto. They are 0 when lc cannot say where the match
+	// sits: a licence named in prose, and inherited matches, which come
+	// from another file. The lines are of the content Detect was given,
+	// which for a file cut by the size limit is the cut part.
+	StartLine int
+	EndLine   int
 }
 
 // Detection is everything detected in a single file.
@@ -89,12 +98,12 @@ func (d *Detector) Err() error {
 // callers such as Scanner decide how much to hand in.
 func (d *Detector) Detect(filename string, content []byte) Detection {
 	kind := KindOf(filename)
-	expressions := (&SpdxDetector{}).SpdxDetect(string(content))
+	expressions, exprLines := (&SpdxDetector{}).spdxDetectWithLines(string(content))
 
 	// The ids of every expression, malformed ones included. These are
 	// the last answer, so a text match in a licence file beats them,
 	// but nothing else does.
-	ids, valid := spdxMatches(expressions)
+	ids, valid := spdxMatches(expressions, exprLines)
 
 	// SPDX lines are the one answer lc can be certain of, so a valid one
 	// beats any text match: report those ids and stop. The ids of the
@@ -145,6 +154,8 @@ func (d *Detector) Detect(filename string, content []byte) Detection {
 			LicenseIDs: slices.Clone(x.LicenseIds),
 			Score:      x.ScorePercentage,
 			Method:     x.MatchType,
+			StartLine:  x.StartLine,
+			EndLine:    x.EndLine,
 		})
 	}
 	return Detection{LicenceFile: kind == KindLicence, Matches: matches, Expressions: expressions}
@@ -184,11 +195,17 @@ func spdxAmbiguousNames(d *Detector, expressions []Expression) bool {
 // beats them, but they are all lc can say about the file otherwise.
 // The second result is true when at least one expression is valid: not
 // malformed and holding a known licence id.
-func spdxMatches(expressions []Expression) ([]Match, bool) {
+func spdxMatches(expressions []Expression, lines []int) ([]Match, bool) {
 	var matches []Match
 	seen := map[string]bool{}
 	valid := false
-	for _, expr := range expressions {
+	for i, expr := range expressions {
+		// The line of the expression the ids come from: the SPDX line
+		// is its own, lines nil leaves them unknown.
+		line := 0
+		if i < len(lines) {
+			line = lines[i]
+		}
 		for _, id := range expr.Licenses {
 			if !id.Known {
 				continue
@@ -206,6 +223,8 @@ func spdxMatches(expressions []Expression) ([]Match, bool) {
 				LicenseIDs: []string{id.ID},
 				Score:      100,
 				Method:     MatchTypeSpdx,
+				StartLine:  line,
+				EndLine:    line,
 			})
 		}
 	}
