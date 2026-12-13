@@ -2,7 +2,10 @@
 
 package processor
 
-import "slices"
+import (
+	"slices"
+	"sync"
+)
 
 // Match is a single licence match found in a file.
 type Match struct {
@@ -29,20 +32,41 @@ type Detection struct {
 	Expressions []Expression
 }
 
-// Detector runs licence detection on file contents. One Detector loads the
-// licence database once and is safe to use from many goroutines at once.
+// Detector runs licence detection on file contents. It is safe to use from
+// many goroutines at once.
+//
+// The licence database is not loaded until a file asks for it (plan 3.1):
+// a scan that finds nothing but SPDX lines, or none at all, never pays for
+// the load. once guards that, so several workers loading together prepare
+// the data exactly once.
 type Detector struct {
+	once    sync.Once
 	matcher *licenceMatcher
+	// loadErr is why the data did not load, nil when it did or when no
+	// file has asked for it yet.
+	loadErr error
 }
 
-// NewDetector loads the licence data once and returns a Detector ready for
-// use.
-func NewDetector() (*Detector, error) {
-	m, err := newLicenceMatcher()
-	if err != nil {
-		return nil, err
-	}
-	return &Detector{matcher: m}, nil
+// NewDetector returns a Detector ready for use. It loads nothing: see
+// Err for the load's outcome, which is only known once a file has needed
+// the licence texts.
+func NewDetector() *Detector {
+	return &Detector{}
+}
+
+// prepare loads the licence data on the first call and does nothing after.
+func (d *Detector) prepare() {
+	d.once.Do(func() {
+		d.matcher, d.loadErr = newLicenceMatcher()
+	})
+}
+
+// Err reports the error from loading the licence data, nil when it loaded
+// or when nothing has asked for it yet. A Detector whose data failed to
+// load answers only SPDX lines, so a caller that prints results should
+// report this too.
+func (d *Detector) Err() error {
+	return d.loadErr
 }
 
 // Detect runs all detection for one file and never touches the disk. It is
@@ -71,14 +95,20 @@ func (d *Detector) Detect(filename string, content []byte) Detection {
 	// licence texts and their short notices; READMEs and other files
 	// get the short notices of plan 2.6: the first comment of a source
 	// file and what a README says by name.
+	// The data is loaded here, on the first file that needs it, and the
+	// nil check covers a load that failed: then only SPDX lines are
+	// answered, and Err says why.
 	var license []License
-	switch kind {
-	case KindLicence:
-		license = d.matcher.guess(content)
-	case KindReadme:
-		license = d.matcher.guessReadme(content)
-	default:
-		license = d.matcher.guessSourceComment(content)
+	d.prepare()
+	if matcher := d.matcher; matcher != nil {
+		switch kind {
+		case KindLicence:
+			license = matcher.guess(content)
+		case KindReadme:
+			license = matcher.guessReadme(content)
+		default:
+			license = matcher.guessSourceComment(content)
+		}
 	}
 
 	if len(license) == 0 {

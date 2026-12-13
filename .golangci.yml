@@ -13,10 +13,8 @@ formatters:
   exclusions:
     paths:
       - vendor
-      - processor/constants.go
 
 linters:
   exclusions:
     paths:
       - vendor
-      - processor/constants.go

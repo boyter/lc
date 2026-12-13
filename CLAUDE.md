@@ -25,7 +25,7 @@ golangci-lint run               # Lint
 ./generate_database.sh          # Build DB, copy JSON, run go generate, test
 ```
 
-This builds `assets/database/`, produces `licence_database.json`, then `go generate` (via `scripts/include.go`) embeds it as base64 in `processor/constants.go`.
+This builds `assets/database/`, produces `licence_database.json` in the repository root, then `go generate` (via `scripts/include.go`) copies it to `processor/licence_database.json`, where `processor/licence_data.go` embeds it with `//go:embed`.
 
 ## Architecture
 
@@ -38,7 +38,7 @@ This builds `assets/database/`, produces `licence_database.json`, then `go gener
 - `guesser_keyword.go` — Keyword-based license detection using Aho-Corasick
 - `guesser_vectorspace.go` — TF-IDF vector space similarity matching
 - `guesser_blended.go` — Combines keyword + vector space scores
-- `constants.go` — Auto-generated; contains base64-encoded license database (do not edit manually)
+- `licence_data.go` — Embeds `licence_database.json` (built by `assets/database`, copied by `go generate`); `licence_database.json` in this directory is a copy, do not edit either by hand
 - `structs.go` — Core data types (`FileResult`, `LicenseMatch`, etc.)
 - `common.go` — Shared utilities and compiled regex patterns for license filename detection
 

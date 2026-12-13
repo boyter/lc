@@ -31,12 +31,11 @@ bad() {
 BUILD_DIR="$(mktemp -d)"
 trap 'rm -rf "$BUILD_DIR"' EXIT
 
-# 1. Formatting. Our own Go files, never vendor or the generated constants.
+# 1. Formatting. Our own Go files, never vendor.
 step "checking formatting"
 mapfile -t unformatted < <(
   find . -name '*.go' \
     -not -path './vendor/*' \
-    -not -path './processor/constants.go' \
     -print0 | xargs -0 gofmt -s -l
 )
 if ((${#unformatted[@]})); then

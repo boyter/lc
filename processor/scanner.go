@@ -113,13 +113,11 @@ type Scanner struct {
 	detectHook func(location string)
 }
 
-// NewScanner checks the options and loads the licence data once.
+// NewScanner checks the options. The licence data is not loaded until the
+// first file that needs it (plan 3.1), so a scan of SPDX lines alone costs
+// almost nothing.
 func NewScanner(options Options) (*Scanner, error) {
-	detector, err := NewDetector()
-	if err != nil {
-		return nil, err
-	}
-	return &Scanner{Options: options, detector: detector}, nil
+	return &Scanner{Options: options, detector: NewDetector()}, nil
 }
 
 // Scan walks the paths in Options.Paths and detects licences in every file
@@ -366,6 +364,15 @@ dispatch:
 	})
 	for _, result := range collected {
 		emit(result)
+	}
+
+	// The licence data is loaded while the scan runs, so a load that
+	// failed is reported here rather than lost: the files were answered
+	// from SPDX lines alone.
+	if s.detector != nil {
+		if err := s.detector.Err(); err != nil {
+			pathErrors = append(pathErrors, err)
+		}
 	}
 
 	// The walking errors are sorted by path for the same reason: the

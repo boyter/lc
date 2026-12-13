@@ -13,7 +13,11 @@ import (
 // is built from the database the other tests already load, so the licence
 // database is loaded once per test binary, not once per test.
 var testDetector = sync.OnceValue(func() *Detector {
-	return &Detector{matcher: sharedMatcher()}
+	d := &Detector{matcher: sharedMatcher()}
+	// The data is already here, so the lazy load must not run: the once
+	// is marked done with nothing to do.
+	d.once.Do(func() {})
+	return d
 })
 
 // mitLicenceText is the MIT licence, used as content of a licence file.

@@ -4,8 +4,9 @@
 files under `licenses/`, the extra MIT and BSD-3-Clause samples in
 `mit_extra.go` and `bsd_extra.go`, and each licence's
 `standardLicenseTemplate`. Run it with `./generate_database.sh` from the
-repository root, which then embeds the result into
-`processor/constants.go`.
+repository root, which then copies the result to
+`processor/licence_database.json`, where `processor/licence_data.go`
+embeds it.
 
 What the matcher needs is all here, cleaned by the same processor code
 detection runs on files, so the two never disagree:

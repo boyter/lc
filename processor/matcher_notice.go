@@ -384,11 +384,11 @@ func (m *licenceMatcher) guessHeaderSamples(words []string, pol noticePolicy) []
 		}
 		for hi := range m.recs[i].headers {
 			h := &m.recs[i].headers[hi]
-			matched := 0
-			for w, c := range h.counts {
+			matched := 0.0
+			for w, c := range h.text.con {
 				if r := fileCount[w]; r > 0 {
-					if r < c {
-						matched += r
+					if float64(r) < c {
+						matched += float64(r)
 					} else {
 						matched += c
 					}

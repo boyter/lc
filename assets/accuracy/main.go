@@ -254,10 +254,9 @@ func run(o options) error {
 		runBySet[b.name] = cases
 	}
 
-	det, err := processor.NewDetector()
-	if err != nil {
-		return err
-	}
+	// The Detector loads the licence data on the first case that needs
+	// it, so a failed load only shows up afterwards.
+	det := processor.NewDetector()
 
 	report := &Report{Sets: map[string]SetResult{}}
 	failures := make([]failure, 0)
@@ -271,6 +270,10 @@ func run(o options) error {
 		report.Sets[name] = s
 		timingsPerSet[name] = t
 		failures = append(failures, f...)
+	}
+
+	if err := det.Err(); err != nil {
+		return fmt.Errorf("licence data did not load: %w", err)
 	}
 
 	printTable(report, timingsPerSet)

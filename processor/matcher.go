@@ -24,7 +24,6 @@ package processor
 // only and per-file state is local.
 
 import (
-	"encoding/base64"
 	"encoding/json"
 	"slices"
 	"sort"
@@ -170,13 +169,13 @@ type embeddedRecord struct {
 
 // headerSample is one short notice of one licence, prepared for matching
 // like a text: the words with the placeholders out and their marks
-// aligned, and the word counts the cheap bound scores against.
+// aligned, and the word counts of those words in text.con, which the
+// cheap bound scores against.
 type headerSample struct {
 	licenseId  string
 	deprecated bool
 	phrase     bool
 	text       licenceText
-	counts     map[string]int
 }
 
 // nameEntry is one SPDX name of one record, cleaned into words.
@@ -253,13 +252,12 @@ type licenceMatcher struct {
 // the placeholder words out of every text with their marks, the records
 // whose texts and templates are identical collapsed into the one with the
 // shortest id, and the texts that are another licence's sample left out.
+//
+// The data is read only and never held on: everything prepared is a copy
+// the matcher owns, so one build may serve several matchers at once.
 func newLicenceMatcher() (*licenceMatcher, error) {
-	raw, err := base64.StdEncoding.DecodeString(licence_database)
-	if err != nil {
-		return nil, err
-	}
 	var embedded []embeddedRecord
-	if err := json.Unmarshal(raw, &embedded); err != nil {
+	if err := json.Unmarshal(licenceDatabase, &embedded); err != nil {
 		return nil, err
 	}
 	m := &licenceMatcher{
@@ -324,10 +322,6 @@ func newLicenceMatcher() (*licenceMatcher, error) {
 			if len(words) < minSearch {
 				continue
 			}
-			counts := make(map[string]int, len(words))
-			for _, w := range words {
-				counts[w]++
-			}
 			sample := headerSample{
 				licenseId:  eh.LicenseId,
 				deprecated: dep[eh.LicenseId],
@@ -337,7 +331,6 @@ func newLicenceMatcher() (*licenceMatcher, error) {
 					plain: eh.Words,
 					con:   BuildConcordance(words),
 				},
-				counts: counts,
 			}
 			if sample.deprecated {
 				old = append(old, sample)
