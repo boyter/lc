@@ -348,6 +348,15 @@ type licenceMatcher struct {
 	recs    []licenceRecord
 	owners  map[string][]int
 	ngCount []int
+	// titleOnly marks, per record, the records whose every unique ngram
+	// lies inside a range their sample template marks optional — the
+	// title lines, an appendix head, the boilerplate notice a file may
+	// leave off — in every text. Those lines are no file's to hold: a
+	// file without them gives the record no hit, and the zero-hit drop
+	// in shortlist must not take such a record out. Alignment then
+	// decides on the words alone. Built once by newLicenceMatcher, read
+	// only after.
+	titleOnly []bool
 	// nameEntries are the cleaned SPDX names of the records, for the
 	// notices a README states by name ("Licensed under the Apache
 	// License, Version 2.0"). Only names of at least nameMinWords words
@@ -426,6 +435,69 @@ type noticeWordRef struct {
 	count  int32
 }
 
+// titleOnlyRecord reports whether every unique ngram of one embedded
+// record lies inside a range its sample template marks optional — the
+// title lines, an appendix head, the boilerplate notice a file may
+// leave off — in every text of the record, and whether the record
+// defines any ngram at all. Such a record's ngrams come from lines no
+// file holds, so a file without them gives no hit; the record must
+// then survive on its words and let alignment decide. A record with no
+// text, no ngram, or a ngram missing from a text, appearing once
+// inside an optional range and once outside, is not marked: only the
+// records the drop would otherwise reach, and only where every sample
+// agrees, are taken out of its reach.
+func titleOnlyRecord(er embeddedRecord) bool {
+	var ngs [][]string
+	for _, ng := range er.Ngrams {
+		f := strings.Fields(ng)
+		if hasPlaceholder(f) {
+			continue
+		}
+		ngs = append(ngs, f)
+	}
+	if len(ngs) == 0 || len(er.Texts) == 0 {
+		return false
+	}
+	for _, et := range er.Texts {
+		opt := make([]bool, len(et.Words))
+		for _, r := range et.Opt {
+			for k := max(0, r[0]); k < min(len(opt), r[1]); k++ {
+				opt[k] = true
+			}
+		}
+		// The positions of every word, so a ngram is found by
+		// its first word rather than by a scan of every window.
+		pos := make(map[string][]int, len(et.Words))
+		for i, w := range et.Words {
+			pos[w] = append(pos[w], i)
+		}
+		for _, ng := range ngs {
+			titles := 0
+			total := 0
+			for _, i := range pos[ng[0]] {
+				if i+len(ng) > len(et.Words) || !equalSlice(et.Words[i:i+len(ng)], ng) {
+					continue
+				}
+				total++
+				inOpt := true
+				for k := range ng {
+					if !opt[i+k] {
+						inOpt = false
+						break
+					}
+				}
+				if inOpt {
+					titles++
+				}
+			}
+			if total == 0 || titles != total {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // newLicenceMatcher decodes the embedded licence data and prepares it:
 // the placeholder words out of every text with their marks, the records
 // whose texts and templates are identical collapsed into the one with the
@@ -446,6 +518,7 @@ func newLicenceMatcher() (*licenceMatcher, error) {
 		excByLic:  make(map[string]string),
 	}
 	m.ngCount = make([]int, len(embedded))
+	m.titleOnly = make([]bool, len(embedded))
 	for i, er := range embedded {
 		rec := licenceRecord{ids: er.LicenseIds, ngrams: er.Ngrams}
 		rec.deprecated = er.Deprecated
@@ -485,6 +558,7 @@ func newLicenceMatcher() (*licenceMatcher, error) {
 			m.owners[ng] = append(m.owners[ng], i)
 			m.ngCount[i]++
 		}
+		m.titleOnly[i] = titleOnlyRecord(er)
 		// The short notices, prepared like texts. The current ids come
 		// first, so when a header of a deprecated id and a header of a
 		// current id are the same words the current one is the answer.
@@ -1514,6 +1588,31 @@ func (m *licenceMatcher) guessTextsRest(content []byte) ([]License, int) {
 		// winner's text, not a second reading of it.
 		ambiguous := false
 		for _, c := range list[1:] {
+			// A record the title-only keep held in — every one of
+			// its unique ngrams on lines no file holds, so a winner
+			// that holds its own lines gives it no hit — is no
+			// second reading of the file when the winner does hold
+			// its own lines: nothing in the file is the rival's.
+			// Such a rival may still win as the top, as a file of
+			// Apache-2.0 under a new title needs, but it does not
+			// veto. A top with no hit of its own keeps every veto:
+			// then the file holds no line that is its own either,
+			// and the rivals' readings still stand against it.
+			if hits[top.rec] > 0 && m.titleOnly[c.rec] && hits[c.rec] == 0 {
+				continue
+			}
+			// And the mirror: a title-only top with no hit of its
+			// own gives way to a rival whose unique lines the file
+			// does hold, when the two would otherwise be told
+			// apart not at all — the file is the rival's reading,
+			// cut or not, and the hits say so. Where the file does
+			// tell them apart, as Apache-2.0 under a new title is
+			// told from SHL-0.5, the rule stands off.
+			if m.titleOnly[top.rec] && hits[top.rec] == 0 && hits[c.rec] > 0 &&
+				m.cannotTellApart(top, c, rest, words) {
+				top = c
+				continue
+			}
 			// The mirror of cannotTellApart, asked of the texts and
 			// not of the spans: a winner whose text is a near copy
 			// of a rival's may only answer when the file holds the
@@ -1613,9 +1712,11 @@ func (m *licenceMatcher) guessTextsRest(content []byte) ([]License, int) {
 		// mostly beyond the end of the span: the span ran over that
 		// text, and the words are still there to be found on. A
 		// candidate covering most of the span is another reading of
-		// the same text and holds nothing back.
+		// the same text and holds nothing back, and neither does a
+		// title-only one with no hit of its own where another
+		// candidate does hold the file's lines (heldBackTail).
 		remEnd := top.end
-		if from, ok := heldBackTail(list, top); ok {
+		if from, ok := m.heldBackTail(list, top, hits); ok {
 			remEnd = from
 		}
 		rest = append(rest[:top.start:top.start], rest[remEnd:]...)
@@ -1668,8 +1769,11 @@ func (m *licenceMatcher) guessTextsRest(content []byte) ([]License, int) {
 //     left off and not as a few words changed on the way, and its own
 //     last words are nowhere in the file, words of the whole file, not
 //     only of what is left, since another licence's span may cover
-//     them. The rival's alignment must
-//     start no later than the winner's, so the head of the file fits
+//     them. Its last words are the ones its template leaves unmarked
+//     optional: an optional appendix or boilerplate no file holds, and
+//     its absence is no cut-off ending (coreTailWords). The rival's
+//     alignment must start no later than the winner's, so the head of
+//     the file fits
 //     the rival too, and it must explain the file about as well as the
 //     winner does, so nothing in the file rules the rival out; or
 //   - the file runs on past the winner's span and the rival's span
@@ -1714,7 +1818,7 @@ func (m *licenceMatcher) cannotTellApart(top, c match, rest, words []string) boo
 	// file fits the rival too: its alignment starts no later than the
 	// winner's.
 	if top.end >= restLen && top.missing > tailFloor && c.start <= top.start &&
-		!holdsRun(words, tailWords(a)) {
+		!holdsRun(words, coreTailWords(a, m.recs[top.rec].texts[top.ti].opt)) {
 		return true
 	}
 	// The file runs past the winner and the rival explains what is left
@@ -1905,6 +2009,23 @@ func runMissing(file []string, run distinctRun) bool {
 	return 2*miss > len(run.words)
 }
 
+// coreTailWords returns the last few words of a text's ending that its
+// template does not mark optional: an optional tail — an appendix, a
+// boilerplate notice a file may leave off — is no file's to hold, so
+// its absence is not evidence the file was cut off before the text's
+// ending. The words that remain are checked with tailWords. A text with
+// no non-optional word gets tailWords of the whole text, as ever.
+func coreTailWords(words []string, opt []bool) []string {
+	end := len(words)
+	for end > 0 && (end > len(opt) || opt[end-1]) {
+		end--
+	}
+	if end == 0 {
+		return tailWords(words)
+	}
+	return tailWords(words[:end])
+}
+
 // tailWords returns the last few words of a text: enough to be a phrase
 // unlikely to sit anywhere else by chance, few enough that one changed
 // word does not break the check.
@@ -1964,8 +2085,10 @@ func (m *licenceMatcher) vectorRanks(words []string) []float64 {
 // comparison's widest slice, then the records with ngram hits, most hits
 // first, then the records whose words the file holds most of. A record
 // that defines many unique ngrams and holds none of them lacks its own
-// distinctive words and is left out, unless it defines too few to tell
-// or the rescue below keeps it in.
+// distinctive words and is left out, unless it defines too few to tell,
+// its ngrams all come from lines its template marks optional (titleOnly,
+// which no file holds and alignment judges on the words alone), or the
+// rescue below keeps it in.
 func (m *licenceMatcher) shortlist(words []string, hits []int) []int {
 	rels := m.vectorRanks(words)
 	idx := make([]int, len(m.recs))
@@ -2095,7 +2218,7 @@ func (m *licenceMatcher) shortlist(words []string, hits []int) []int {
 	kept := short[:0:0]
 	other := 0
 	for _, i := range short {
-		if m.ngCount[i] >= ngMin && hits[i] == 0 {
+		if m.ngCount[i] >= ngMin && hits[i] == 0 && !m.titleOnly[i] {
 			continue
 		}
 		if matched[i] > other {
@@ -2504,17 +2627,33 @@ func presentEnough(overlap, licLen int) bool {
 // earliest start of the candidates confirmed on a span that runs into the
 // accepted one and on beyond its end, and only when that leaves the
 // accepted span no more than tailHold of itself. A candidate lying
-// wholly inside or wholly beyond the accepted span holds nothing back. It
+// wholly inside or wholly beyond the accepted span holds nothing back.
+// A title-only candidate with no ngram hit of its own holds nothing back
+// either while another candidate does hold the file's lines: a record
+// whose unique lines the file lacks may still align, but where another
+// candidate holds the file's own lines, that one speaks for the tail.
+// With no such candidate the hitless one holds the tail back as ever,
+// its text being the only reading of the words beyond the span. It
 // returns false when nothing is held back and the whole span goes.
-func heldBackTail(list []match, top match) (int, bool) {
+func (m *licenceMatcher) heldBackTail(list []match, top match, hits []int) (int, bool) {
 	from := -1
+	hitless := -1
 	for _, c := range list {
 		if c.rec == top.rec || c.end <= top.end || c.start <= top.start || c.start >= top.end {
+			continue
+		}
+		if m.titleOnly[c.rec] && hits[c.rec] == 0 {
+			if hitless < 0 || c.start < hitless {
+				hitless = c.start
+			}
 			continue
 		}
 		if from < 0 || c.start < from {
 			from = c.start
 		}
+	}
+	if from < 0 {
+		from = hitless
 	}
 	if from < 0 {
 		return 0, false

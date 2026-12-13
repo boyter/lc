@@ -152,30 +152,44 @@ func guessIDsOf(t *testing.T, m *licenceMatcher, content []byte) []string {
 // confirmed on where the search can still find them: a candidate lying
 // beyond the end of the accepted span holds that tail back, while one
 // covering most of the span is another reading of the same text and holds
-// nothing back.
+// nothing back, and a title-only one with no ngram hit holds nothing back
+// while another candidate does hold the file's lines.
 func TestHeldBackTail(t *testing.T) {
+	// A matcher of its own: heldBackTail reads only the titleOnly marks,
+	// and the case is about the marks, not the database's.
+	m := &licenceMatcher{titleOnly: []bool{false, false, true, true, false}}
 	top := match{rec: 1, start: 10, end: 110}
+	heldHits := []int{1, 1, 1, 1, 1}
 	cases := []struct {
 		name   string
 		others []match
+		hits   []int
 		want   int
 		wantOK bool
 	}{
-		{"none", nil, 0, false},
-		{"same record", []match{{rec: 1, start: 20, end: 120}}, 0, false},
-		{"inside the span", []match{{rec: 2, start: 20, end: 60}}, 0, false},
-		{"covers the span", []match{{rec: 2, start: 0, end: 200}}, 0, false},
-		{"starts before it", []match{{rec: 2, start: 5, end: 200}}, 0, false},
-		{"wholly beyond it", []match{{rec: 2, start: 110, end: 300}}, 0, false},
-		{"tail beyond, a little", []match{{rec: 2, start: 95, end: 200}}, 95, true},
+		{"none", nil, heldHits, 0, false},
+		{"same record", []match{{rec: 1, start: 20, end: 120}}, heldHits, 0, false},
+		{"inside the span", []match{{rec: 2, start: 20, end: 60}}, heldHits, 0, false},
+		{"covers the span", []match{{rec: 2, start: 0, end: 200}}, heldHits, 0, false},
+		{"starts before it", []match{{rec: 2, start: 5, end: 200}}, heldHits, 0, false},
+		{"wholly beyond it", []match{{rec: 2, start: 110, end: 300}}, heldHits, 0, false},
+		{"tail beyond, a little", []match{{rec: 2, start: 95, end: 200}}, heldHits, 95, true},
 		// top is 100 words, so a quarter of it is 25.
-		{"tail beyond, at the limit", []match{{rec: 2, start: 85, end: 200}}, 85, true},
-		{"tail beyond, one over", []match{{rec: 2, start: 84, end: 200}}, 0, false},
-		{"earliest of two", []match{{rec: 3, start: 90, end: 300}, {rec: 2, start: 98, end: 150}}, 90, true},
+		{"tail beyond, at the limit", []match{{rec: 2, start: 85, end: 200}}, heldHits, 85, true},
+		{"tail beyond, one over", []match{{rec: 2, start: 84, end: 200}}, heldHits, 0, false},
+		{"earliest of two", []match{{rec: 3, start: 90, end: 300}, {rec: 2, start: 98, end: 150}}, heldHits, 90, true},
+		// v1x/corpus/647: a title-only candidate with no hit of its own
+		// (CC-BY-NC-3.0 over GPL-3.0's tail) holds nothing back where
+		// another candidate holds the file's lines (CC-BY-3.0).
+		{"hitless title-only yields to a held candidate", []match{{rec: 2, start: 40, end: 300}, {rec: 4, start: 98, end: 200}}, []int{0, 1, 0, 0, 1}, 98, true},
+		// v1x/corpus/1044: on its own the hitless title-only one is the
+		// only reading of the words beyond the span and holds the tail
+		// back as ever (HPND).
+		{"hitless title-only alone holds the tail", []match{{rec: 2, start: 95, end: 200}}, []int{0, 1, 0}, 95, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, ok := heldBackTail(tc.others, top)
+			got, ok := m.heldBackTail(tc.others, top, tc.hits)
 			if ok != tc.wantOK || (ok && got != tc.want) {
 				t.Fatalf("heldBackTail = %d, %v; want %d, %v", got, ok, tc.want, tc.wantOK)
 			}
