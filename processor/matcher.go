@@ -1721,7 +1721,7 @@ func (m *licenceMatcher) chooseVersion(accs []match, words []string, covered []b
 			continue
 		}
 		texts := m.recs[accs[i].rec].texts
-		accs[i].ids = []string{v.idOf(grantsLater(texts, words, covered))}
+		accs[i].ids = []string{v.idOf(grantsLater(texts, words, covered, v.only))}
 	}
 }
 
@@ -1729,14 +1729,23 @@ func (m *licenceMatcher) chooseVersion(accs []match, words []string, covered []b
 // later than the one matched, in the file's own prose: "either version 2
 // of the License, or (at your option) any later version", or the same
 // without "at your option". The words are the cleaned ones, so the
-// brackets of "(at your option)" are gone. Two things rule an occurrence
+// brackets of "(at your option)" are gone. Three things rule an occurrence
 // out. covered says the words are licence text lc aligned a licence onto.
 // And when the words around the notice are the licence's own wording in
 // order, the notice is the licence's and not the file's: the appendix
 // sample notice says it in every file of that licence, and a file may
-// hold the licence twice. A grant lc cannot read leaves the -only answer
-// standing, which claims fewer rights.
-func grantsLater(texts []licenceText, words []string, covered []bool) bool {
+// hold the licence twice. And the grant must be for the licence found:
+// the same family, named by the words "Lesser", "Affero" or "Free
+// Documentation" or by none of them, and the same version number, so a
+// grant of one version or family cannot turn another licence into
+// -or-later. id is the -only id of the licence from the data, which
+// carries the family and the version; a grant or an id lc cannot read
+// leaves the -only answer standing, which claims fewer rights.
+func grantsLater(texts []licenceText, words []string, covered []bool, id string) bool {
+	licenceFamily, licenceVersion := idForm(id)
+	if licenceFamily == "" || licenceVersion == "" {
+		return false
+	}
 	for i := 2; i+1 < len(words); i++ {
 		// The tail of the grant: "any later version".
 		if words[i] != "later" || words[i+1] != "version" || words[i-1] != "any" {
@@ -1745,7 +1754,8 @@ func grantsLater(texts []licenceText, words []string, covered []bool) bool {
 		if inMask(covered, i-1, i+2) {
 			continue
 		}
-		var or, option, either, version bool
+		var or, option, either bool
+		versionAt := -1
 		lo := max(0, i-grantLook)
 		for j := i - 2; j >= lo; j-- {
 			switch words[j] {
@@ -1758,21 +1768,105 @@ func grantsLater(texts []licenceText, words []string, covered []bool) bool {
 			case "either":
 				either = true
 			case "version":
-				version = true
+				// The version nearest the grant, the one the grant
+				// offers the choice about.
+				if versionAt < 0 {
+					versionAt = j
+				}
 			}
 		}
 		if !or {
 			continue
 		}
-		if !option && (!either || !version) {
+		if !option && (versionAt < 0 || !either) {
 			continue
 		}
 		if textHasRun(texts, words[lo:i+2]) {
 			continue
 		}
+		if grantFamily(words[lo:i+2]) != licenceFamily {
+			continue
+		}
+		if grantVersion(words, versionAt, i) != licenceVersion {
+			continue
+		}
 		return true
 	}
 	return false
+}
+
+// familyOfWord maps the words a licence name carries to the family its id
+// holds, so the family of a grant is read by its words and no licence is
+// named. A grant naming none of them is for the plain General Public
+// License family.
+var familyOfWord = []struct{ word, family string }{
+	{"lesser", "LGPL"},
+	{"affero", "AGPL"},
+	{"free documentation", "GFDL"},
+}
+
+// grantFamily returns the family a grant names by its words: LGPL when it
+// says "Lesser", AGPL when it says "Affero", GFDL when it says "Free
+// Documentation", and the plain family when it says none. A grant naming
+// more than one family names no one grant, so it comes back empty and
+// rules the grant out.
+func grantFamily(words []string) string {
+	found := ""
+	for _, fw := range familyOfWord {
+		hits := strings.Count(strings.Join(words, " "), fw.word)
+		if hits == 0 {
+			continue
+		}
+		if found != "" && found != fw.family {
+			return ""
+		}
+		found = fw.family
+	}
+	if found == "" {
+		return "GPL"
+	}
+	return found
+}
+
+// idForm reads the family and the version an id carries, from the id the
+// data holds and not from a list of licences: the family is the first
+// part of letters ("LGPL" of "LGPL-2.1-only") and the version the first
+// part of digits, with a trailing ".0" off so "2.0" and the "version 2"
+// of a grant are one number. Empty when the id holds neither, which
+// rules a grant out.
+func idForm(id string) (family, version string) {
+	for _, part := range strings.Split(id, "-") {
+		if part == "" {
+			continue
+		}
+		switch c := part[0]; {
+		case c >= '0' && c <= '9':
+			if version == "" {
+				version = strings.TrimSuffix(part, ".0")
+			}
+		case (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'):
+			if family == "" {
+				family = part
+			}
+		}
+	}
+	return family, version
+}
+
+// grantVersion returns the version number a grant names: the run of
+// numbers after the "version" it was read at, joined with dots, so the
+// "version 2" of a cleaned "version 2.1" comes back as "2.1" and a
+// trailing ".0" is off as in idForm. Empty when no number follows, which
+// rules the grant out.
+func grantVersion(words []string, versionAt, tail int) string {
+	if versionAt < 0 {
+		return ""
+	}
+	var nums []string
+	for k := versionAt + 1; k < tail && numericWord(words[k]); k++ {
+		nums = append(nums, words[k])
+	}
+	return strings.TrimSuffix(strings.Join(nums, "."), ".0")
 }
 
 // textHasRun reports whether run, one word after another, appears in one

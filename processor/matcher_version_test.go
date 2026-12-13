@@ -3,6 +3,7 @@
 package processor
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -67,10 +68,21 @@ func TestOwnGrantAnswersOrLater(t *testing.T) {
 	checked := 0
 	for _, i := range recs {
 		text := strings.Join(m.recs[i].texts[0].plain, " ")
+		// The grant must name the licence found: its family by the
+		// words the data's family table holds and its version number
+		// from the id. Both are read from the data, so no licence is
+		// named here.
+		family, version := idForm(m.recs[i].variant.only)
+		licence := "the License"
+		for _, fw := range familyOfWord {
+			if fw.family == family {
+				licence = "the GNU " + strings.ToTitle(fw.word) + " License"
+			}
+		}
 		notice := "Copyright 2026 Some Person. This file is free software: " +
 			"you may redistribute it and/or change it under the terms published " +
-			"by the Free Software Foundation; either version 424242 of the " +
-			"License, or (at your option) any later version. " +
+			"by the Free Software Foundation; either version " + version + " of " +
+			licence + ", or (at your option) any later version. " +
 			"The terms are set out below.\n\n"
 		got := m.guess([]byte(notice + text))
 		if len(got) == 0 {
@@ -114,15 +126,32 @@ func TestGrantsLater(t *testing.T) {
 		"you may redistribute it under the terms as published by the free " +
 			"software foundation either version 2 of the license or at your " +
 			"option any later version this program is distributed in the hope")}}
-	// A file's own notice, in its own words, granting a later version.
+	// A file's own notice, in its own words, granting a later version of
+	// the licence found. The id is the one the data holds for the pair.
 	own := []string{"copyright", "2026", "some", "person", "this", "file",
 		"is", "free", "software", "under", "the", "terms", "published",
-		"by", "the", "foundation", "either", "version", "424242", "of",
+		"by", "the", "foundation", "either", "version", "2", "of",
 		"the", "license", "or", "at", "your", "option", "any", "later", "version"}
+	// The same grant for another version, family and no version at all.
+	otherVersion := []string{"copyright", "2026", "some", "person", "this",
+		"file", "is", "free", "software", "under", "the", "terms",
+		"published", "by", "the", "foundation", "either", "version", "3",
+		"of", "the", "license", "or", "at", "your", "option", "any",
+		"later", "version"}
+	lesserFamily := []string{"copyright", "2026", "some", "person", "this",
+		"file", "is", "free", "software", "under", "the", "gnu", "lesser",
+		"general", "public", "license", "either", "version", "2", "1", "of",
+		"the", "license", "or", "at", "your", "option", "any", "later", "version"}
+	noVersion := []string{"copyright", "2026", "some", "person", "this",
+		"file", "is", "free", "software", "under", "the", "terms",
+		"published", "by", "the", "foundation", "or", "at", "your",
+		"option", "any", "later", "version"}
 
 	tests := []struct {
 		name  string
 		words []string
+		// id is the -only id of the licence found, as the data holds it.
+		id string
 		// inside marks the words that are licence text.
 		inside []bool
 		want   bool
@@ -130,11 +159,13 @@ func TestGrantsLater(t *testing.T) {
 		{
 			name:  "a grant in the file's own words",
 			words: own,
+			id:    "GPL-2.0-only",
 			want:  true,
 		},
 		{
 			name:  "the same words inside licence text",
 			words: own,
+			id:    "GPL-2.0-only",
 			// Everything is licence text lc aligned a licence onto.
 			inside: allTrue(len(own)),
 			want:   false,
@@ -142,22 +173,61 @@ func TestGrantsLater(t *testing.T) {
 		{
 			name:  "the licence's own notice is not the file's",
 			words: strings.Fields("preamble " + strings.Join(text[0].words, " ")),
+			id:    "GPL-2.0-only",
 			want:  false,
 		},
 		{
 			name:  "no grant at all",
 			words: []string{"this", "program", "is", "under", "version", "2", "of", "the", "license"},
+			id:    "GPL-2.0-only",
 			want:  false,
 		},
 		{
 			name:  "a later version with no choice offered",
 			words: []string{"see", "the", "any", "later", "version", "of", "the", "license", "for", "more"},
+			id:    "GPL-2.0-only",
+			want:  false,
+		},
+		{
+			name:  "a grant of another version",
+			words: otherVersion,
+			id:    "GPL-2.0-only",
+			want:  false,
+		},
+		{
+			name:  "a grant of another version, the id at .0",
+			words: own,
+			id:    "GPL-3.0-only",
+			want:  false,
+		},
+		{
+			name:  "a grant naming another family",
+			words: lesserFamily,
+			id:    "GPL-2.0-only",
+			want:  false,
+		},
+		{
+			name:  "a grant of the same family and version",
+			words: lesserFamily,
+			id:    "LGPL-2.1-only",
+			want:  true,
+		},
+		{
+			name:  "a grant with no version number in it",
+			words: noVersion,
+			id:    "GPL-2.0-only",
+			want:  false,
+		},
+		{
+			name:  "an id with no version in it",
+			words: own,
+			id:    "GPL-only",
 			want:  false,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := grantsLater(text, tt.words, tt.inside); got != tt.want {
+			if got := grantsLater(text, tt.words, tt.inside, tt.id); got != tt.want {
 				t.Errorf("grantsLater() = %v, want %v", got, tt.want)
 			}
 		})
@@ -235,4 +305,68 @@ func allTrue(n int) []bool {
 		out[i] = true
 	}
 	return out
+}
+
+// TestIDForm checks the family and version read out of an id, from the id
+// the data holds and no list of licences.
+func TestIDForm(t *testing.T) {
+	tests := []struct {
+		id          string
+		wantFamily  string
+		wantVersion string
+	}{
+		{id: "GPL-2.0-only", wantFamily: "GPL", wantVersion: "2"},
+		{id: "GPL-3.0-or-later", wantFamily: "GPL", wantVersion: "3"},
+		{id: "LGPL-2.1-only", wantFamily: "LGPL", wantVersion: "2.1"},
+		{id: "AGPL-3.0-only", wantFamily: "AGPL", wantVersion: "3"},
+		{id: "GFDL-1.3-only", wantFamily: "GFDL", wantVersion: "1.3"},
+		{id: "X-only", wantFamily: "X", wantVersion: ""},
+		{id: "", wantFamily: "", wantVersion: ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.id, func(t *testing.T) {
+			family, version := idForm(tt.id)
+			if family != tt.wantFamily || version != tt.wantVersion {
+				t.Errorf("idForm(%q) = %q, %q, want %q, %q",
+					tt.id, family, version, tt.wantFamily, tt.wantVersion)
+			}
+		})
+	}
+}
+
+// TestGrantOfAnotherLicenceStaysOnly checks the fault the grant is read
+// against the licence found: a file holding one licence's text and a
+// grant of another licence's family or version keeps the -only id. The
+// licence and the grant are both named here because the fault is about
+// two particular licences; the ids lc answers come from the data.
+func TestGrantOfAnotherLicenceStaysOnly(t *testing.T) {
+	m := sharedMatcher()
+	// The record of a licence the data names "Lesser" in its id family
+	// and "2.1" in its version, read from the ids and not hardcoded.
+	rec := -1
+	for _, i := range variantRecords(m) {
+		family, version := idForm(m.recs[i].variant.only)
+		if grantFamily(strings.Fields("lesser")) == family && version == "2.1" {
+			rec = i
+			break
+		}
+	}
+	if rec < 0 {
+		t.Fatal("the data holds no record with the family and version named")
+	}
+	text := strings.Join(m.recs[rec].texts[0].plain, " ")
+	// A file that grants a later version of another licence: "GPL version
+	// 3 or any later version" over a licence of another family and
+	// version.
+	grant := "This library is free software; you can redistribute it and/or " +
+		"modify it under the terms of the GNU General Public License as " +
+		"published by the Free Software Foundation; either version 3 of the " +
+		"License, or (at your option) any later version.\n\n"
+	got := m.guess([]byte(grant + text))
+	for _, g := range got {
+		if slices.Contains(g.LicenseIds, m.recs[rec].variant.later) {
+			t.Errorf("%v: a grant of another licence turned it into %v, want the text to keep %s",
+				m.recs[rec].ids, g.LicenseIds, m.recs[rec].variant.only)
+		}
+	}
 }
