@@ -39,6 +39,18 @@ const (
 	// rivalMargin: how much better the winner must be than a rival on
 	// the same span, share.
 	rivalMargin = 0.015
+	// rankW: how much the share of what is left a span explains weighs
+	// into the candidate ranking, against the span's share. Measured
+	// on the v1 cross-check corpus and the held sets (2026-12-13):
+	// 0.02 is the least that lets a whole licence outrank a small
+	// false fit on its shared words, and the most that adds no new
+	// wrong answer on any set.
+	rankW = 0.02
+	// rivalCover: a rival must explain at least this share of the
+	// winner's span to be able to veto it. A small span inside a
+	// larger licence is a false fit on the words the two share, not
+	// a rival; spans of comparable size still rule each other out.
+	rivalCover = 0.9
 	// minLeft: words under which the repeat on the rest stops.
 	minLeft = 50
 	// runLimit and missLimit: the longest run of consecutive unexplained
@@ -926,7 +938,19 @@ func (m *licenceMatcher) guessTexts(content []byte) []License {
 		for _, c := range best {
 			list = append(list, c)
 		}
+		// Ranked by share with the span's size weighed in: a span that
+		// explains most of what is left is not outranked by a small
+		// span that happens to fit it a shade tighter, so a whole
+		// licence in a file is not beaten by a false MIT-shaped fit
+		// on the warranty words it shares with every licence.
+		key := func(c match) float64 {
+			return c.share - rankW*float64(c.end-c.start)/float64(len(rest))
+		}
 		sort.Slice(list, func(a, b int) bool {
+			ka, kb := key(list[a]), key(list[b])
+			if ka != kb {
+				return ka < kb
+			}
 			if list[a].share != list[b].share {
 				return list[a].share < list[b].share
 			}
@@ -941,13 +965,16 @@ func (m *licenceMatcher) guessTexts(content []byte) []License {
 		// winner is clearly the best of them. Two spans are rivals when
 		// half of the smaller one lies inside the other, so licences
 		// side by side in one file are not rivals and twins over the
-		// same words are.
+		// same words are. A rival that explains far less of the file
+		// than the winner cannot veto it: it is a false fit inside the
+		// winner's text, not a second reading of it.
 		ambiguous := false
 		for _, c := range list[1:] {
 			lo, hi := max(c.start, top.start), min(c.end, top.end)
 			if hi > lo {
 				smaller := min(c.end-c.start, top.end-top.start)
-				if float64(hi-lo) >= 0.5*float64(smaller) && c.share-top.share < rivalMargin {
+				if float64(hi-lo) >= 0.5*float64(smaller) && c.share-top.share < rivalMargin &&
+					float64(c.end-c.start) >= rivalCover*float64(top.end-top.start) {
 					if m.twinAt(top.rec, top.ti, top.hi, c.rec, c.ti, c.hi) {
 						// Records of nearly the same text are one
 						// licence under two ids: the best is as good
