@@ -924,6 +924,53 @@ func (m *licenceMatcher) guessNotice(words []string, pol noticePolicy, bundle bo
 			return nil, false, 0, 0
 		}
 	}
+	// crowdOnSpan counts the candidates that read the winner's span as
+	// another licence: a different record, not a twin of the winner,
+	// whose span overlaps the winner's by at least half of the smaller,
+	// the rival rule's own measure of one text read twice. It also
+	// returns how close the best of them is to the winner, the same
+	// missing-plus-unexplained difference the rival rule reads.
+	crowdOnSpan := func() (int, float64) {
+		seen := map[int]bool{}
+		gap := -1.0
+		for _, c := range cands {
+			if c.rec == top.rec || seen[c.rec] {
+				continue
+			}
+			lo, hi := max(c.start, top.start), min(c.end, top.end)
+			if hi <= lo {
+				continue
+			}
+			smaller := min(c.end-c.start, top.end-top.start)
+			if float64(hi-lo) < 0.5*float64(smaller) {
+				continue
+			}
+			if m.twinAt(top.rec, -1, top.hi, c.rec, -1, c.hi) {
+				continue
+			}
+			seen[c.rec] = true
+			if d := c.missing + c.unexplained - top.missing - top.unexplained; gap < 0 || d < gap {
+				gap = d
+			}
+		}
+		return len(seen), gap
+	}
+	// A notice whose span never names its own licence is a coin toss
+	// when the boilerplate of many records lands on one span and none
+	// of them is clearly ahead: a doc quoting a grant clause fits the
+	// shared words of every licence of the family a word at a time,
+	// and the winner is then whichever sample happens to align best,
+	// not a licence the file states. When crowdMin such records
+	// compete on the span within crowdGap of the winner, the span must
+	// carry a word of the winner's own names or ids, as a notice
+	// merged beside confirmed texts must. A file holding one licence's
+	// notice cut short leaves a crowd too, but its own record stands
+	// well ahead of them, so the rule does not touch it.
+	if !m.nameEndorsed(top.rec, words[top.start:top.end]) {
+		if n, gap := crowdOnSpan(); n >= crowdMin && gap < crowdGap {
+			return nil, false, 0, 0
+		}
+	}
 	// The leftover rule, as in the full matcher: the words the notice
 	// does not cover are looked at next. When they are the whole text
 	// of a licence, the file is a licence text with a notice in it, not
@@ -984,6 +1031,21 @@ func (m *licenceMatcher) guessNotice(words []string, pol noticePolicy, bundle bo
 			wordFrom: top.start + 1, wordTo: top.end}},
 		top.start <= headWords, top.start, top.end
 }
+
+// crowdMin and crowdGap are the two halves of the coin-toss test:
+// crowdMin is how many records that are not twins of the winner, each
+// aligned on a span overlapping the winner's by half of the smaller,
+// make one span many readings, and crowdGap is how close the best of
+// them may be before the winner is only the boilerplate that happened
+// to align best. Measured on the sets (2026-12-14): a doc quoting BSD
+// boilerplate puts 38 records on one span with the best 0.029 behind,
+// while a licence's own notice cut short leaves its record 0.099 or
+// more ahead of the crowd. The cut-offs sit between the two, and a
+// span that names the winner's own licence passes whatever the crowd.
+const (
+	crowdMin = 5
+	crowdGap = 0.05
+)
 
 // nameEndorsed reports whether the span carries the notice's own name:
 // a word of the record's SPDX names or ids that few names hold, "apache"
