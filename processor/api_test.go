@@ -213,15 +213,18 @@ func TestChainLicenceReadmeAndSkipped(t *testing.T) {
 	}
 
 	// A file the tree never saw: no link for the file itself, the
-	// chain starts at its folder, and it is still under the nearest
-	// identified licence on the way up.
+	// chain starts at its folder, and Links still shows everything.
+	// But vendor/foo holds an unseen file and no identified licence of
+	// its own: the unseen file might have been vendor/foo/LICENSE, so
+	// the answer stops at that gap and is unknown, not vendor/LICENSE
+	// further up (Effective's gap rule).
 	missing := tree.Under("vendor/foo/never/added.go")
 	links := missing.Links()
 	if len(links) == 0 || links[0].Path != "vendor/foo" || links[0].Kind != processor.LinkGap {
 		t.Errorf("chain of the missing file = %+v, want it to start at the gap in vendor/foo", links)
 	}
-	if eff := missing.Effective(); len(eff) != 1 || !slices.Equal(eff[0].LicenseIDs, []string{"GPL-2.0-only"}) {
-		t.Errorf("effective of the missing file = %+v, want vendor/LICENSE's GPL-2.0-only", eff)
+	if eff := missing.Effective(); len(eff) != 0 {
+		t.Errorf("effective of the missing file = %+v, want empty (unknown): the unseen vendor/foo/big.min.js might be a closer licence", eff)
 	}
 
 	// A tree with nothing in it: empty means unknown, never

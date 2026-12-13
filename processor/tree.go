@@ -4,6 +4,7 @@ package processor
 
 import (
 	"fmt"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -21,8 +22,8 @@ const (
 	LinkFile LinkKind = iota
 	// LinkLicence is a licence file in a folder on the way up.
 	LinkLicence
-	// LinkReadme is a README stating a licence, in a folder that
-	// holds no licence file.
+	// LinkReadme is a README in a folder that holds no licence file,
+	// whether it states a licence or not.
 	LinkReadme
 	// LinkGap is a place the chain is unknown: a file or folder the
 	// caller marked unseen with Tree.MarkUnseen, which might hold a
@@ -49,13 +50,16 @@ func (k LinkKind) String() string {
 // was found in it and where.
 type Link struct {
 	// Path is the path of the link: the file itself, a licence file,
-	// a README, or, for a gap, the folder or file marked unseen.
+	// a README, or, for a gap, the folder the chain climbs through
+	// (a folder or a file in it was marked unseen) or, at the head of
+	// the chain, the file itself when it was marked unseen.
 	Path string
 	// Kind says what the link is.
 	Kind LinkKind
 	// Matches holds what was found in the file, nearest first. Empty
-	// means nothing was identified here: an unidentified licence file
-	// or a gap. Empty is unknown, never "unlicensed".
+	// means nothing was identified here: an unidentified licence file,
+	// a README that states no licence, or a gap. Empty is unknown,
+	// never "unlicensed".
 	Matches []Match
 }
 
@@ -71,11 +75,13 @@ type Chain struct {
 }
 
 // Links returns the whole chain, nearest first: the file itself, then
-// each folder up to the root, and in each folder its licence files (or,
-// when it holds no licence file, a README stating a licence). A folder
-// with an unidentified licence file is a Link with no Matches, and a
-// file or folder the caller marked unseen is a LinkGap: the chain is
-// visibly broken there, never silently skipped.
+// each folder up to the root, and in each folder its licence files or,
+// when it holds no licence file, its READMEs. A folder with an
+// unidentified licence file is a Link with no Matches, and a README
+// stating no licence is a Link with no Matches too, so a folder lc
+// looked into and found nothing is visible as well as skipped: only a
+// file or folder the caller marked unseen is a LinkGap, and there the
+// chain is visibly broken, never silently skipped.
 //
 // The returned slice belongs to the caller.
 func (c Chain) Links() []Link {
@@ -86,11 +92,17 @@ func (c Chain) Links() []Link {
 // when it states a licence, else the identified licences of the nearest
 // folder holding a licence file, or of the nearest README in a folder
 // with no licence file. It is the rule the command line's inheritance
-// gives, over everything the Tree was told.
+// gives, over everything the Tree was told, with one addition: the
+// answer stops at a gap. A folder between the file and the answer that
+// holds something unseen and no identified licence of its own makes the
+// answer empty (unknown), because the unseen thing there might be a
+// licence closer than anything further up. A gap in the folder that
+// gives the answer does not: the answer sits beside it. Links shows
+// every gap either way.
 //
-// Empty means UNKNOWN: nothing identified was found, and a caller must
-// render that as unknown, never as unlicensed. The returned slice
-// belongs to the caller.
+// Empty means UNKNOWN: nothing identified was found, or a gap stands in
+// the way, and a caller must render that as unknown, never as
+// unlicensed. The returned slice belongs to the caller.
 func (c Chain) Effective() []Match {
 	return c.effective
 }
@@ -101,6 +113,13 @@ func (c Chain) Effective() []Match {
 // walk: they read each file, call Detector.Detect on it and Tree.Add
 // for it, in any order and from any goroutines, then Freeze and ask
 // Under.
+//
+// Paths are slash-separated and relative to the repository root. Add,
+// MarkUnseen and Under normalise a path the same way — the OS separator
+// becomes a slash (backslashes on Windows), path.Clean removes "." and
+// ".." elements and a trailing slash — so one file is one entry
+// whatever spelling the walk used, and a Link's Path is the normalised
+// path.
 //
 // The answer for a path never depends on the order files were Added:
 // links are sorted by path and the inheritance rule is recomputed from
@@ -118,16 +137,20 @@ type Tree struct {
 // whatever order the files were Added in.
 type treeIndex struct {
 	// licence and readme list, per directory, the paths of the licence
-	// files and of the READMEs stating a licence there.
+	// files and of the READMEs there, stating a licence or not.
 	licence map[string][]string
 	readme  map[string][]string
-	// unseenIn lists, per directory, the paths marked unseen inside it.
-	unseenIn map[string][]string
+	// unseenIn lists, per directory, the paths of the files marked
+	// unseen inside it; unseenFolders holds the directories marked
+	// unseen whole.
+	unseenIn      map[string][]string
+	unseenFolders map[string]bool
 	// dirs lists every directory the Tree knows about, sorted: the
 	// directories of added files, of unseen files and of the root.
 	dirs []string
-	// inheritBase holds the licence files and READMEs as results, for
-	// the inheritance rule, so Effective does not rescan per query.
+	// inheritBase holds the licence files and the READMEs stating a
+	// licence as results, for the inheritance rule, so Effective does
+	// not rescan per query.
 	inheritBase []FileResult
 }
 
@@ -139,30 +162,45 @@ func NewTree() *Tree {
 	}
 }
 
+// normPath normalises a path the way the Tree stores and looks it up:
+// the OS separator becomes a slash and the path is cleaned, which
+// removes leading and embedded "." elements, resolves ".." and drops a
+// trailing slash. See Tree for the rule.
+func normPath(p string) string {
+	return path.Clean(filepath.ToSlash(p))
+}
+
 // Add records what Detect found in one file, at path. The caller runs
 // Detect and hands the result in: the Tree never reads the disk and
 // never detects, so the caller keeps one Detector, its size limits and
 // its own view of which files to check. A path Added twice replaces the
-// earlier detection.
+// earlier detection. A path that was marked unseen and is now Added
+// loses its unseen mark: the detection wins, whatever the order of the
+// two calls.
 //
-// Add is safe from many goroutines at once and the answers never depend
-// on the order of the Adds. Add after Freeze panics: the Tree is
-// finished, not modified under a query.
+// The path is normalised (see Tree); one file is one entry whatever
+// spelling the walk used. Add is safe from many goroutines at once and
+// the answers never depend on the order of the Adds. Add after Freeze
+// panics: the Tree is finished, not modified under a query.
 func (t *Tree) Add(path string, d Detection) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.frozen {
 		panic("processor: Tree.Add after Freeze")
 	}
-	t.files[path] = d
+	t.files[normPath(path)] = d
 }
 
 // MarkUnseen records that the caller skipped a file: too big, minified,
 // binary, or simply not read. A chain through a folder holding an
 // unseen file shows a gap there, so a skipped file that might have been
-// a licence file breaks the chain visibly instead of hiding it. A
-// directory path may be marked unseen too: every chain climbing through
-// it then shows a gap.
+// a licence file breaks the chain visibly instead of hiding it.
+//
+// An unseen path marks a folder when the Tree knows files inside it —
+// files Added or other files marked unseen under it — and marks a file
+// otherwise: the chain then shows the gap in the folder that holds it.
+// A path marked unseen and later Added loses its unseen mark, like the
+// reverse order (see Add). The path is normalised (see Tree).
 //
 // MarkUnseen is safe from many goroutines at once and panics after
 // Freeze, like Add.
@@ -172,7 +210,7 @@ func (t *Tree) MarkUnseen(path string) {
 	if t.frozen {
 		panic("processor: Tree.MarkUnseen after Freeze")
 	}
-	t.unseen[path] = true
+	t.unseen[normPath(path)] = true
 }
 
 // Freeze finishes the Tree: it may not be Added to or marked again, and
@@ -192,8 +230,10 @@ func (t *Tree) Freeze() {
 // Under walks back from path and returns the Chain of every licence
 // that can apply to it, nearest first. The file's own statement comes
 // first, then each folder up to the root: its licence files, or its
-// README when it holds no licence file, and a gap wherever the caller
-// marked something unseen.
+// READMEs when it holds no licence file, and a gap wherever the caller
+// marked something unseen. The path is normalised the way Add and
+// MarkUnseen normalise (see Tree), so a path finds what was Added under
+// any equivalent spelling.
 //
 // A path that was never Added and never marked unseen starts its chain
 // at its folder: lc says nothing about the file itself.
@@ -201,7 +241,9 @@ func (t *Tree) Freeze() {
 // Under is safe from many goroutines at once, before and after Freeze.
 // After Freeze it only reads the derived view.
 func (t *Tree) Under(path string) Chain {
+	path = normPath(path)
 	t.mu.RLock()
+	defer t.mu.RUnlock()
 	index := t.index
 	if index == nil {
 		index = t.buildIndex()
@@ -228,12 +270,13 @@ func (t *Tree) Under(path string) Chain {
 	return Chain{links: links, effective: t.effective(index, path)}
 }
 
-// folderLinks returns the links of one directory: a gap when files were
-// marked unseen inside it, then its licence files, or its READMEs
-// stating a licence when it holds no licence file.
+// folderLinks returns the links of one directory: a gap when the
+// directory or files were marked unseen inside it, then its licence
+// files, or its READMEs when it holds no licence file, identified or
+// not.
 func (t *Tree) folderLinks(index *treeIndex, dir string) []Link {
 	var links []Link
-	if len(index.unseenIn[dir]) > 0 {
+	if index.unseenFolders[dir] || len(index.unseenIn[dir]) > 0 {
 		links = append(links, Link{Path: dir, Kind: LinkGap})
 	}
 	if files := index.licence[dir]; len(files) > 0 {
@@ -251,7 +294,10 @@ func (t *Tree) folderLinks(index *treeIndex, dir string) []Link {
 // effective is the nearest answer for path, by the inheritance rule of
 // inherit.go: the file's own matches when it states a licence, else the
 // identified licences of the nearest folder holding a licence file, or
-// of the nearest README there. Empty means unknown.
+// of the nearest README there. A gap in a folder between the file and
+// the folder that decided stops the answer, because the unseen thing
+// there might be a closer licence: a gap in the deciding folder itself
+// does not, the answer sits beside it. Empty means unknown.
 func (t *Tree) effective(index *treeIndex, path string) []Match {
 	own := FileResult{Path: path}
 	if d, ok := t.files[path]; ok {
@@ -264,20 +310,56 @@ func (t *Tree) effective(index *treeIndex, path string) []Match {
 	if len(own.Matches) > 0 {
 		return cloneMatches(own.Matches)
 	}
+	inherited := results[0].Inherited
+	if len(inherited) == 0 {
+		return nil
+	}
+	// The folder that decided: every entry of the answer comes from
+	// the one directory the climb stopped at, so its first entry names
+	// it. Climb from the file's folder to it and stop the answer at the
+	// first gap on the way: the unseen thing in a folder without an
+	// identified answer of its own might be a licence closer than the
+	// one found.
+	decided := filepath.Dir(inherited[0].Path)
+	for dir := filepath.Dir(path); dir != decided; {
+		if index.unseenFolders[dir] || len(index.unseenIn[dir]) > 0 {
+			return nil
+		}
+		parent, ok := detect.ParentDir(dir)
+		if !ok {
+			break
+		}
+		dir = parent
+	}
 	var eff []Match
-	for _, inh := range results[0].Inherited {
+	for _, inh := range inherited {
 		eff = append(eff, inh.Matches...)
 	}
 	return eff
 }
 
-// buildIndex derives the sorted view of the Tree. The caller holds the
-// write lock: it reads files and unseen and writes index.
+// buildIndex derives the sorted view of the Tree. The caller must hold
+// at least the read lock: buildIndex only reads files and unseen and
+// returns a new index, it changes nothing of the Tree's. Freeze holds
+// the write lock and stores the result; Under only reads the read lock
+// and keeps what it builds for itself, so before Freeze every Under
+// may build its own view.
 func (t *Tree) buildIndex() *treeIndex {
 	index := &treeIndex{
-		licence:  map[string][]string{},
-		readme:   map[string][]string{},
-		unseenIn: map[string][]string{},
+		licence:       map[string][]string{},
+		readme:        map[string][]string{},
+		unseenIn:      map[string][]string{},
+		unseenFolders: map[string]bool{},
+	}
+	// known holds every directory the Tree has files or unseen marks
+	// inside, so a path marked unseen can be told apart as a folder
+	// mark (files are known inside it) or a file mark.
+	known := map[string]bool{".": true}
+	for p := range t.files {
+		known[filepath.Dir(p)] = true
+	}
+	for p := range t.unseen {
+		known[filepath.Dir(p)] = true
 	}
 	seen := map[string]bool{".": true}
 	add := func(p string) {
@@ -295,12 +377,21 @@ func (t *Tree) buildIndex() *treeIndex {
 		switch {
 		case d.LicenceFile:
 			index.licence[dir] = append(index.licence[dir], p)
-		case detect.IsReadmeName(p) && len(d.Matches) > 0:
+		case detect.IsReadmeName(p):
 			index.readme[dir] = append(index.readme[dir], p)
 		}
 	}
 	for p := range t.unseen {
+		if _, added := t.files[p]; added {
+			// A path that was Added wins over the unseen mark, in
+			// either order: the detection is in hand, the skip is not.
+			continue
+		}
 		add(p)
+		if known[p] {
+			index.unseenFolders[p] = true
+			continue
+		}
 		index.unseenIn[filepath.Dir(p)] = append(index.unseenIn[filepath.Dir(p)], p)
 	}
 	byPath := func(a, b string) int { return strings.Compare(a, b) }
@@ -311,12 +402,15 @@ func (t *Tree) buildIndex() *treeIndex {
 	}
 	slices.SortFunc(index.dirs, byPath)
 
-	// The inheritance base: every licence file and every README, as
-	// results, sorted by path. READMEs with no matches are left out:
-	// the rule never uses them, and neither does a link.
+	// The inheritance base: every licence file and every README that
+	// states a licence, as results, sorted by path. READMEs with no
+	// matches are left out: the rule never uses them.
 	for _, m := range []map[string][]string{index.licence, index.readme} {
 		for _, files := range m {
 			for _, p := range files {
+				if !t.files[p].LicenceFile && len(t.files[p].Matches) == 0 {
+					continue
+				}
 				index.inheritBase = append(index.inheritBase, FileResult{Path: p, Detection: t.files[p]})
 			}
 		}
