@@ -1103,8 +1103,11 @@ func (m *licenceMatcher) leftoverIsLicenceText(rest []string, noticeWords int) b
 // a licence version, and name different ones: a "version 1" header read
 // against a span that says "version 2". The numbers are the words the
 // headers carry anyway, so this needs no data of its own. Only the
-// first number after each "version" is read: the first one the header
-// and the file lead with is the one they are under.
+// first number after each version word is read: the first one the header
+// and the file lead with is the one they are under. The version word is
+// "version" or its abbreviation "v", as noticeGrantsLater reads them, so
+// a span that spells the version "v.3" (cleaned to "v 3") conflicts with
+// a "version 2" header of another licence, and that header is refused.
 func versionConflict(sample, span []string) bool {
 	sv, ok1 := firstVersion(sample)
 	fv, ok2 := firstVersion(span)
@@ -1112,10 +1115,11 @@ func versionConflict(sample, span []string) bool {
 }
 
 // firstVersion returns the licence number a word run states after its
-// first "version", with the punctuation MatchWords leaves out.
+// first version word, "version" or the abbreviation "v" (versionWords),
+// with the punctuation MatchWords leaves out.
 func firstVersion(words []string) (string, bool) {
 	for i, w := range words {
-		if w != "version" || i+1 >= len(words) {
+		if !versionWords[w] || i+1 >= len(words) {
 			continue
 		}
 		n := words[i+1]

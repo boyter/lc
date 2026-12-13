@@ -611,3 +611,112 @@ func TestNoticeOwnWordsGrantAnswersOrLater(t *testing.T) {
 		}
 	}
 }
+
+// gpl3OwnWordsHeader is the Red Hat header of the notice test set with
+// its version changed to 3: "the GNU General Public License v.3, or (at
+// your option) any later version". The GPL-2 header samples fit it a
+// word at a time, and the version the file states, "v.3", must refuse
+// them: the TO-FIX case answered GPL-2.0-only at 78.4%.
+const gpl3OwnWordsHeader = `Copyright (C) 2023  Red Hat, Inc.
+
+This copyrighted material is made available to anyone wishing to use,
+modify, copy, or redistribute it subject to the terms and conditions of
+the GNU General Public License v.3, or (at your option) any later version.
+This program is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY expressed or implied, including the implied warranties of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General
+Public License for more details.  You should have received a copy of the
+GNU General Public License along with this program; if not, write to the
+Free Software Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston,
+MA 02110-1301, USA.  Any Red Hat trademarks that are incorporated in the
+source code or documentation are not subject to the GNU General Public
+License and may only be used or replicated with the express permission of
+Red Hat, Inc.
+`
+
+// TestNoticeVersionRefusesAnotherVersion is the TO-FIX case: a header
+// stating v.3 in the file's own words was answered GPL-2.0-only, because
+// the "v.3" of the file never read as a version against the "version 2"
+// of the GPL-2 header samples. The version the file states refuses the
+// notice of another version: the answer is the -or-later id of version 3,
+// and no GPL-2 id may come of it. A miss is allowed; a GPL-2 id is not.
+func TestNoticeVersionRefusesAnotherVersion(t *testing.T) {
+	got := testDetector().Detect("a.py", []byte(prefixedLines("#", gpl3OwnWordsHeader)+"\n\nprint('hi')\n"))
+	for _, m := range got.Matches {
+		for _, id := range m.LicenseIDs {
+			if strings.HasPrefix(id, "GPL-2") || strings.HasPrefix(id, "LGPL") {
+				t.Errorf("a header stating v.3 reported %v; want version 3 or nothing", m.LicenseIDs)
+			}
+		}
+	}
+	if len(got.Matches) != 1 {
+		t.Fatalf("want one match, got %d: %+v", len(got.Matches), got.Matches)
+	}
+	m := got.Matches[0]
+	if len(m.LicenseIDs) != 1 || m.LicenseIDs[0] != "GPL-3.0-or-later" {
+		t.Errorf("LicenseIDs = %v, want [GPL-3.0-or-later]", m.LicenseIDs)
+	}
+	if m.Method != MatchTypeNotice {
+		t.Errorf("Method = %q, want %q", m.Method, MatchTypeNotice)
+	}
+}
+
+// TestFirstVersionReadsTheAbbreviation checks the version word read: the
+// "version" of a spelled-out version and the "v" of the abbreviation
+// "v.3", which MatchWords cleans to "v 3". A run naming neither, or a
+// digitless word after the version word, states no version.
+func TestFirstVersionReadsTheAbbreviation(t *testing.T) {
+	tests := []struct {
+		name  string
+		words []string
+		want  string
+		ok    bool
+	}{
+		{name: "spelled out", words: strings.Fields("either version 2 of the license"),
+			want: "2", ok: true},
+		{name: "the abbreviation v.3", words: strings.Fields("the gnu general public license v 3 or at your option"),
+			want: "3", ok: true},
+		{name: "the abbreviation comes first", words: strings.Fields("license v 3 later version 2"),
+			want: "3", ok: true},
+		{name: "no version word", words: strings.Fields("general public license 3"),
+			want: "", ok: false},
+		{name: "no number after the word", words: strings.Fields("version of the license"),
+			want: "", ok: false},
+		{name: "empty", words: nil, want: "", ok: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, ok := firstVersion(tt.words)
+			if got != tt.want || ok != tt.ok {
+				t.Errorf("firstVersion(%q) = %q, %v, want %q, %v", tt.words, got, ok, tt.want, tt.ok)
+			}
+		})
+	}
+}
+
+// TestVersionConflictReadsTheAbbreviation checks the refusal itself: a
+// "version 2" header sample against a span stating "v 3" conflicts, the
+// same version does not, and a span stating no version conflicts with
+// nothing.
+func TestVersionConflictReadsTheAbbreviation(t *testing.T) {
+	sample := strings.Fields("either version 2 of the license or any later version")
+	tests := []struct {
+		name string
+		span []string
+		want bool
+	}{
+		{name: "a span stating v 3", span: strings.Fields("the gnu general public license v 3 or any later version"),
+			want: true},
+		{name: "a span stating version 2", span: strings.Fields("either version 2 of the license"),
+			want: false},
+		{name: "a span stating no version", span: strings.Fields("the gnu general public license or any later version"),
+			want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := versionConflict(sample, tt.span); got != tt.want {
+				t.Errorf("versionConflict() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
