@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -105,4 +106,105 @@ func idsOfAll(licenses []licenceRecord) []string {
 		out = append(out, lic.licenseIds...)
 	}
 	return out
+}
+
+// TestDerivedPhraseSharedByTwoRecordsBelongsToNeither is the TO-FIX item:
+// the drop rule of buildNotices had no test. A derived notice is the head
+// of a licence's own text; when another record's text holds every 3-word
+// sequence of that head, the head is a notice one record shares with the
+// other and belongs to neither, so both records are left without a
+// derived notice rather than one of them answering with a phrase that is
+// not its own. Here the two texts are the same for their whole head and
+// part again, and diverge only after the notice would end.
+func TestDerivedPhraseSharedByTwoRecordsBelongsToNeither(t *testing.T) {
+	// The head runs past the 60 words a derived notice takes, so the two
+	// notices are the same words and the texts diverge after them.
+	const head = "Permission is granted to use copy modify and distribute this " +
+		"software and its documentation for any purpose without fee, provided that " +
+		"the notice above appears in all copies and in supporting documentation, " +
+		"and that the name of the author or of any contributor not be used in " +
+		"advertising or publicity pertaining to distribution of the work without " +
+		"specific written prior permission from the author named above."
+	const tailA = "Licence alpha goes on to say a great deal more about the " +
+		"warranty of the merchantable quality and the fitness for a particular " +
+		"purpose of the work it covers, at some length indeed."
+	const tailB = "Licence beta goes on to say a great deal more about the " +
+		"liability of the author for any claim damages or other liability arising " +
+		"from the use of the work it covers, at some length indeed."
+
+	dir := t.TempDir()
+	writeLicence(t, dir, srcLicence{LicenseId: "Alpha-1.0", LicenseText: head + "\n\n" + tailA})
+	writeLicence(t, dir, srcLicence{LicenseId: "Beta-1.0", LicenseText: head + "\n\n" + tailB})
+
+	t.Chdir(dir)
+	licenses := loadLicenses()
+	if len(licenses) != 2 {
+		t.Fatalf("want two records, got %d: %+v", len(licenses), idsOfAll(licenses))
+	}
+	buildNotices(licenses)
+	for _, lic := range licenses {
+		for _, h := range lic.headerOut {
+			t.Errorf("record %v kept the derived notice %q that both records share",
+				lic.licenseIds, strings.Join(h.Words[:min(8, len(h.Words))], " "))
+		}
+	}
+}
+
+// TestDerivedPhraseNearTwinsBelongToNeither is the other half of the drop
+// rule: two notices of the data that are the same notice, sharing all but
+// a word or two of their 3-word sequences, belong to neither record. Here
+// the two texts differ in their first word, so neither text holds every
+// sequence of the other's notice, and the notices meet on the pairwise
+// share instead.
+func TestDerivedPhraseNearTwinsBelongToNeither(t *testing.T) {
+	const body = " hereby grants to any person obtaining a copy of this software " +
+		"and associated documentation files the rights to use copy modify and " +
+		"merge the work without fee and to permit persons the work is furnished " +
+		"to to do the same in the terms set out below in this licence text."
+
+	dir := t.TempDir()
+	writeLicence(t, dir, srcLicence{LicenseId: "Alpha-1.0", LicenseText: "Alpha " + body})
+	writeLicence(t, dir, srcLicence{LicenseId: "Beta-1.0", LicenseText: "Beta " + body})
+
+	t.Chdir(dir)
+	licenses := loadLicenses()
+	if len(licenses) != 2 {
+		t.Fatalf("want two records, got %d: %+v", len(licenses), idsOfAll(licenses))
+	}
+	buildNotices(licenses)
+	for _, lic := range licenses {
+		for _, h := range lic.headerOut {
+			t.Errorf("record %v kept the derived notice %q that is the other record's notice too",
+				lic.licenseIds, strings.Join(h.Words[:min(8, len(h.Words))], " "))
+		}
+	}
+}
+
+// TestDerivedPhraseOfOneRecordAloneIsKept is the other half of the rule:
+// a record whose head no other record holds keeps its derived notice, so
+// the drop rule does not drop everything.
+func TestDerivedPhraseOfOneRecordAloneIsKept(t *testing.T) {
+	const head = "Permission is granted to use copy modify and distribute this " +
+		"software and its documentation for any purpose without fee."
+	const tailA = "Licence alpha continues with its own terms about the warranty " +
+		"of the merchantable quality and the fitness for a particular purpose of the work."
+	const other = "A completely different licence speaks of the redistribution " +
+		"and the conditions under which the source and the binary forms may be shared."
+
+	dir := t.TempDir()
+	writeLicence(t, dir, srcLicence{LicenseId: "Alpha-1.0", LicenseText: head + "\n\n" + tailA})
+	writeLicence(t, dir, srcLicence{LicenseId: "Other-1.0", LicenseText: other})
+
+	t.Chdir(dir)
+	licenses := loadLicenses()
+	buildNotices(licenses)
+	var kept bool
+	for _, lic := range licenses {
+		if lic.licenseIds[0] == "Alpha-1.0" && len(lic.headerOut) > 0 {
+			kept = true
+		}
+	}
+	if !kept {
+		t.Errorf("the record whose head no other record holds lost its derived notice")
+	}
 }

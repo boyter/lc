@@ -19,10 +19,6 @@ import (
 // a file without any of these words holds no notice worth aligning.
 var noticePrefilterWords = []string{"licen", "copyright", "permission", "redistribut"}
 
-// noticeScanBytes is how much of a README is looked at: the first 4 KB,
-// as the plan says, where a notice belongs.
-const noticeScanBytes = 4096
-
 // commentSearchBytes is how far into a source file the first comment
 // block is looked for.
 const commentSearchBytes = 4096
@@ -142,17 +138,16 @@ func firstCommentBlock(content []byte) []byte {
 	return nil
 }
 
-// guessReadme is the answer for a README: the full matcher over its
-// first 4 KB, headers first and texts beside them, and when that finds
-// nothing, what the README says by name. Notices a README states score
-// at most 60 and bare names at most 40, because a claim in prose is
-// weaker than a text.
+// guessReadme is the answer for a README: the full matcher over the
+// whole file, headers first and texts beside them, and when that finds
+// nothing, what the README says by name. The whole file, not its head:
+// the "License" section a README keeps at the end is where a notice
+// belongs as much as anywhere, and a notice read only from the first few
+// kilobytes is missed. Notices a README states score at most 60 and bare
+// names at most 40, because a claim in prose is weaker than a text.
 func (m *licenceMatcher) guessReadme(content []byte) []License {
 	if !noticePrefilter(content) {
 		return nil
-	}
-	if len(content) > noticeScanBytes {
-		content = content[:noticeScanBytes]
 	}
 	pol := noticePolicy{cap: readmeNoticeScore, method: MatchTypeReadmeNotice}
 	res := m.guessWithPolicy(content, pol)
@@ -206,11 +201,20 @@ func (m *licenceMatcher) nameLicense(rec int, score float64, method string) Lice
 	return License{LicenseIds: ids, ScorePercentage: score, MatchType: method}
 }
 
+// nameGapWords are the words a name mention may skip between the words
+// of a name: licensing-generic ones a README may put in without naming
+// another licence ("Apache License Version 2.0" for "Apache License
+// 2.0"). A word that is part of a name of its own is no gap: "ShareAlike"
+// read as a gap let a name of one licence match a file stating another's.
+var nameGapWords = map[string]bool{
+	"version": true, "v": true, "the": true, "of": true,
+}
+
 // nameMentioned reports whether toks hold a name's words in order, with
-// a short gap for a word between them ("Apache License Version 2.0" for
-// "Apache License 2.0") and a licensing word not far before: a name
-// spoken of in passing, far from any word of licensing, is the false
-// positive the plan warns of.
+// a short gap of a licensing-generic word between them ("Apache License
+// Version 2.0" for "Apache License 2.0") and a licensing word not far
+// before: a name spoken of in passing, far from any word of licensing,
+// is the false positive the plan warns of.
 func nameMentioned(toks, name []string) bool {
 	for start := 0; start < len(toks); start++ {
 		if toks[start] != name[0] {
@@ -228,6 +232,9 @@ func nameMentioned(toks, name []string) bool {
 					i += k + 1
 					skips += k
 					matched = true
+					break
+				}
+				if !nameGapWords[toks[i+k]] {
 					break
 				}
 			}
@@ -382,8 +389,24 @@ func (m *licenceMatcher) guessHeaderSamples(words []string, pol noticePolicy) []
 			// Collapsed into another record: it never answers.
 			continue
 		}
+		// A header of a deprecated id cannot say which of the
+		// record's current ids the notice is: its answer would be
+		// every one of them at once, which is wrong when the notice
+		// names one. While the record has a current header, the
+		// deprecated ones do not compete; a record whose every id is
+		// deprecated still answers through its own headers.
+		hasCurrent := false
+		for _, h := range m.recs[i].headers {
+			if !h.deprecated {
+				hasCurrent = true
+				break
+			}
+		}
 		for hi := range m.recs[i].headers {
 			h := &m.recs[i].headers[hi]
+			if h.deprecated && hasCurrent {
+				continue
+			}
 			matched := 0.0
 			for w, c := range h.text.con {
 				if r := fileCount[w]; r > 0 {

@@ -655,11 +655,16 @@ func bakeHeader(id, text, tmpl string, phrase bool) *embeddedHeader {
 	if text == "" {
 		return nil
 	}
-	// The variable slots of a header, such as the "one line to give the
-	// program's name" of the GPL headers or the copyright line of the
-	// Apache one, are whatever the file writes there: they are not
-	// terms of the notice, and a sample holding them would miss them
-	// in every file that writes its own. Out they go.
+	// The variable slots of a header that take any text, such as the
+	// "one line to give the program's name" of the GPL headers or the
+	// copyright line of the Apache one, are whatever the file writes
+	// there and not terms of the notice: out of the sample they go. A
+	// slot whose own match pattern lists its original among the texts
+	// it takes, like the "no Invariant Sections" of the GFDL header,
+	// is a term of the notice when a file writes it, and stays, marked
+	// optional. Taking every slot's words out left a notice short of
+	// words real files carry, and a notice of one licence then read
+	// worse than a rival that holds them.
 	text = stripHeaderVars(text, tmpl)
 	var words []string
 	var marks strings.Builder
@@ -691,7 +696,7 @@ func bakeHeader(id, text, tmpl string, phrase bool) *embeddedHeader {
 	}
 	er := &embeddedHeader{LicenseId: id, Words: words, Harm: marks.String(), Phrase: phrase}
 	if !phrase {
-		if ranges := processor.MatchOptionalRanges(text, tmpl); len(ranges) > 0 {
+		if ranges := processor.MatchOptionalRangesWithVars(text, tmpl); len(ranges) > 0 {
 			er.Opt = ranges
 		}
 	}
@@ -789,12 +794,17 @@ func trigramShare(a, b map[string]int) float64 {
 	return float64(inter) / float64(union)
 }
 
-// headerVarAttr pulls the original text out of a <<var>> tag.
-var headerVarAttr = regexp.MustCompile(`name="([^"]*)"(?:;original="([^"]*)")?`)
+// headerVarAttr pulls the name, original text and match pattern out of a
+// <<var>> tag.
+var headerVarAttr = regexp.MustCompile(`name="([^"]*)"(?:;original="([^"]*)")?(?:;match="([^"]*)")?`)
 
-// stripHeaderVars removes from a header the text of every <<var>> slot
-// of its template: a slot is free text the file fills in, so it is not
-// part of the notice a sample should carry.
+// stripHeaderVars removes from a header the text of the <<var>> slots of
+// its template that take any text: a slot whose match pattern takes
+// anything, such as a copyright line, is whatever the file writes there,
+// and a sample holding it would miss it in every file that writes its
+// own. A slot whose match pattern lists its own original among the texts
+// it takes is a term of the notice when a file writes the original, and
+// the words stay in the sample.
 func stripHeaderVars(header, tmpl string) string {
 	for {
 		i := strings.Index(tmpl, "<<var")
@@ -811,6 +821,24 @@ func stripHeaderVars(header, tmpl string) string {
 		if m == nil || m[2] == "" {
 			continue
 		}
+		if slotTakesOriginal(m[2], m[3]) {
+			continue
+		}
 		header = strings.ReplaceAll(header, m[2], "")
 	}
+}
+
+// slotTakesOriginal reports whether a slot's match pattern lists its
+// original text among the texts the slot takes: the pattern's
+// alternatives, compared one by one, exact.
+func slotTakesOriginal(original, match string) bool {
+	if match == "" {
+		return false
+	}
+	for _, alt := range strings.Split(match, "|") {
+		if strings.TrimSpace(alt) == original {
+			return true
+		}
+	}
+	return false
 }

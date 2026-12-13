@@ -446,10 +446,27 @@ func equalSlice(a, b []string) bool {
 // come from MatchWords of the licence text, so the ranges are indexes into
 // those words. template may be empty, which gives no ranges.
 func MatchOptionalRanges(licenceText, template string) [][2]int {
+	return matchOptionalRanges(licenceText, template, false)
+}
+
+// MatchOptionalRangesWithVars is MatchOptionalRanges for a short notice
+// baked from a licence's standard license header: like it, but the
+// original text of every <<var>> slot is marked optional as well. The
+// sample keeps the slot's words: a file that fills the slot with text of
+// its own does not hold them and they are optional, so they rule nothing
+// out, and a file that writes the original does hold them and they are
+// explained. Stripping them out instead left the sample short of words
+// real files carry, and a notice of one licence then read worse than a
+// rival that holds them.
+func MatchOptionalRangesWithVars(licenceText, template string) [][2]int {
+	return matchOptionalRanges(licenceText, template, true)
+}
+
+func matchOptionalRanges(licenceText, template string, varsOptional bool) [][2]int {
 	if template == "" {
 		return nil
 	}
-	tw, to := templateWords(template)
+	tw, to := templateWords(template, varsOptional)
 	if len(tw) == 0 {
 		return nil
 	}
@@ -462,28 +479,30 @@ var varAttr = regexp.MustCompile(`(?s)name="([^"]*)"(?:;original="([^"]*)")?`)
 
 // templateWords returns the words of the template with the optional state
 // they sit in. Literal text and the original of a var tag both give words.
-func templateWords(tmpl string) ([]string, []bool) {
+// When varsOptional is set, the original of a var tag is optional whatever
+// state the walk is in: a slot a file may fill with its own text.
+func templateWords(tmpl string, varsOptional bool) ([]string, []bool) {
 	var words []string
 	var opt []bool
 	in := false
-	flush := func(s string) {
+	flush := func(s string, forceOpt bool) {
 		if s == "" {
 			return
 		}
 		ws, _, _ := MatchWords(s)
 		for _, w := range ws {
 			words = append(words, w)
-			opt = append(opt, in)
+			opt = append(opt, in || forceOpt)
 		}
 	}
 	rest := tmpl
 	for {
 		i := strings.Index(rest, "<<")
 		if i < 0 {
-			flush(rest)
+			flush(rest, false)
 			break
 		}
-		flush(rest[:i])
+		flush(rest[:i], false)
 		j := strings.Index(rest[i:], ">>")
 		if j < 0 {
 			break
@@ -497,7 +516,7 @@ func templateWords(tmpl string) ([]string, []bool) {
 			in = false
 		case strings.HasPrefix(tag, "<<var"):
 			if m := varAttr.FindStringSubmatch(tag); m != nil {
-				flush(m[2])
+				flush(m[2], varsOptional)
 			}
 		}
 	}

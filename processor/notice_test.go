@@ -252,3 +252,133 @@ func TestFullTextUnchanged(t *testing.T) {
 		t.Errorf("Score = %v, want the text's own score", m.Score)
 	}
 }
+
+// The TO-FIX fixes of 2026-12-13, the README notices.
+
+// gfdlOrLaterHeader is the standard header of the GFDL "or any later
+// version" licence: it says "or any later version" and holds both the
+// Free Software Foundation clause and the Invariant Sections clause.
+const gfdlOrLaterHeader = `Copyright (c) 2023 Someone. Permission is granted to copy, distribute and/or modify this document under the terms of the GNU Free Documentation License, Version 1.3 or any later version published by the Free Software Foundation; with no Invariant Sections, no Front-Cover Texts, and no Back-Cover Texts. A copy of the license is included in the section entitled GNU Free Documentation License.`
+
+// TestNoticeReadmeGfdlOrLater is the TO-FIX case: a README stating the
+// "or any later version" notice reported both the -only and the -or-later
+// id of the record, because the notice of the retired bare id explained
+// the whole notice and its answer lists every current id. It must answer
+// the one id the notice says: GFDL-1.3-or-later.
+func TestNoticeReadmeGfdlOrLater(t *testing.T) {
+	body := "# Docs\n\n" + gfdlOrLaterHeader + "\n"
+	got := testDetector().Detect("README.md", []byte(body))
+	if len(got.Matches) != 1 {
+		t.Fatalf("want one match, got %d: %+v", len(got.Matches), got.Matches)
+	}
+	m := got.Matches[0]
+	if len(m.LicenseIDs) != 1 || m.LicenseIDs[0] != "GFDL-1.3-or-later" {
+		t.Errorf("LicenseIDs = %v, want [GFDL-1.3-or-later]", m.LicenseIDs)
+	}
+	if m.Method != MatchTypeReadmeNotice {
+		t.Errorf("Method = %q, want %q", m.Method, MatchTypeReadmeNotice)
+	}
+}
+
+// TestNoticeReadmeGfdlOnly is the other side of the same record: a
+// README stating the -only notice (no "or any later version") answers
+// GFDL-1.3-only alone.
+func TestNoticeReadmeGfdlOnly(t *testing.T) {
+	body := "# Docs\n\nCopyright (c) 2023 Someone. Permission is granted to copy, distribute and/or modify this document under the terms of the GNU Free Documentation License, Version 1.3 with no Invariant Sections, no Front-Cover Texts, and no Back-Cover Texts. A copy of the license is included in the section entitled GNU Free Documentation License.\n"
+	got := testDetector().Detect("README.md", []byte(body))
+	if len(got.Matches) != 1 {
+		t.Fatalf("want one match, got %d: %+v", len(got.Matches), got.Matches)
+	}
+	m := got.Matches[0]
+	if len(m.LicenseIDs) != 1 || m.LicenseIDs[0] != "GFDL-1.3-only" {
+		t.Errorf("LicenseIDs = %v, want [GFDL-1.3-only]", m.LicenseIDs)
+	}
+}
+
+// TestNoticeReadmeGplLgplAgpl checks the same for the GPL, LGPL and AGPL
+// notices a README states, in a licence file and in a source comment:
+// one id, the one the notice names, never both of a record's ids.
+func TestNoticeReadmeGplLgplAgpl(t *testing.T) {
+	cases := []struct {
+		name, file, want, header string
+	}{
+		{"GPL 2 or later in README", "README.md", "GPL-2.0-or-later", gpl2OrLaterHeader},
+		{"GPL 2 only in README", "README.md", "GPL-2.0-only", gpl2OnlyHeader},
+		{"AGPL 3 in README", "README.md", "AGPL-3.0-or-later", "Copyright (C) 2023 Someone\n\n" +
+			"This program is free software: you can redistribute it and/or modify it under " +
+			"the terms of the GNU Affero General Public License as published by the Free " +
+			"Software Foundation, either version 3 of the License, or (at your option) any " +
+			"later version.\n\nThis program is distributed in the hope that it will be useful, " +
+			"but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or " +
+			"FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for " +
+			"more details.\n\nYou should have received a copy of the GNU Affero General Public " +
+			"License along with this program. If not, see <https://www.gnu.org/licenses/>."},
+		{"GPL 2 or later in a licence file", "LICENSE", "GPL-2.0-or-later", gpl2OrLaterHeader},
+		{"GPL 2 or later in a source comment", "a.c", "GPL-2.0-or-later", gpl2OrLaterHeader},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			var body string
+			switch c.file {
+			case "LICENSE":
+				body = "Copyright (C) 2023 Someone\n\n" + c.header + "\n"
+			case "a.c":
+				body = "/*\n" + prefixedLines(" *", c.header) + "\n */\n\nint main(void){return 0;}\n"
+			default:
+				body = "# Project\n\n" + c.header + "\n"
+			}
+			got := testDetector().Detect(c.file, []byte(body))
+			if len(got.Matches) != 1 {
+				t.Fatalf("want one match, got %d: %+v", len(got.Matches), got.Matches)
+			}
+			m := got.Matches[0]
+			for _, id := range m.LicenseIDs {
+				if id != c.want {
+					t.Errorf("LicenseIDs = %v, want [%s]", m.LicenseIDs, c.want)
+					return
+				}
+			}
+		})
+	}
+}
+
+// TestNoticeReadmeCcBySaNotBy is the TO-FIX case: a README stating the
+// CC-BY-SA notice was reported CC-BY-3.0, because the name match let the
+// word "ShareAlike" be skipped as a gap and the shorter name matched.
+// The answer must be CC-BY-SA-3.0 or nothing, never CC-BY-3.0.
+func TestNoticeReadmeCcBySaNotBy(t *testing.T) {
+	body := "# Spec\n\nThis spec is licensed under the Creative Commons Attribution-ShareAlike 3.0 Unported License.\n"
+	got := testDetector().Detect("README.md", []byte(body))
+	for _, m := range got.Matches {
+		for _, id := range m.LicenseIDs {
+			if id == "CC-BY-3.0" {
+				t.Errorf("the ShareAlike notice reported %v; want CC-BY-SA-3.0 or nothing", m.LicenseIDs)
+			}
+		}
+	}
+}
+
+// TestNoticeReadmeLateNotice is the TO-FIX case beside it: a README whose
+// Apache notice sits late in the file, past the first 4 KB, was missed
+// because only the first 4 KB of a README was looked at. A notice later
+// in the file is still the file's.
+func TestNoticeReadmeLateNotice(t *testing.T) {
+	prose := "This is a paragraph of specification prose that goes on and on " +
+		"about the details of the format being specified here for implementers to read. "
+	body := "# Spec\n\nThis spec is licensed under the Creative Commons " +
+		"Attribution-ShareAlike 3.0 Unported License.\n\n## Background\n\n" +
+		strings.Repeat(prose, 60) + "\n\n## Code\n\n" + apacheHeader + "\n"
+	if len(body) < 8192 {
+		t.Fatalf("the test README must be past the old 4 KB limit, is %d bytes", len(body))
+	}
+	got := testDetector().Detect("README.md", []byte(body))
+	var found bool
+	for _, m := range got.Matches {
+		if len(m.LicenseIDs) == 1 && m.LicenseIDs[0] == "Apache-2.0" {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("the Apache notice later in the README was missed: %+v", got.Matches)
+	}
+}
