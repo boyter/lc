@@ -153,15 +153,7 @@ func checked(r FileResult) bool {
 // not. A file stating only an unknown id states something: the id is
 // the file's own answer, even when lc cannot name the licence.
 func states(r FileResult) bool {
-	if len(r.Matches) > 0 {
-		return true
-	}
-	for _, e := range r.Expressions {
-		if len(e.Licenses) > 0 {
-			return true
-		}
-	}
-	return false
+	return States(r.Detection)
 }
 
 // firstLicenseID returns the first id of a match, "Unknown" when there is

@@ -20,3 +20,22 @@ func ComputeInherited(results []FileResult) {
 func IsReadmeName(path string) bool {
 	return isReadmeName(path)
 }
+
+// States is states: whether a file states a licence, the rule the
+// inheritance uses to decide what a file inherits nothing from. A file
+// states a licence when it has a match from any method, or any SPDX
+// expression holding a licence id, known or not: an unknown id is the
+// file's own answer, even when lc cannot name the licence. Tree.Effective
+// uses it so the library and the command line cannot drift apart (Codex
+// review finding 7).
+func States(d Detection) bool {
+	if len(d.Matches) > 0 {
+		return true
+	}
+	for _, e := range d.Expressions {
+		if len(e.Licenses) > 0 {
+			return true
+		}
+	}
+	return false
+}

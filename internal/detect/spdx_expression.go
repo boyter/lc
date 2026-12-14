@@ -3,6 +3,7 @@
 package detect
 
 import (
+	"regexp"
 	"strings"
 	"sync"
 )
@@ -65,15 +66,22 @@ func buildSpdxIdMap(ids []string) map[string]string {
 	return m
 }
 
-// isKnownSpdxLicenseRef reports whether id is an SPDX reference id,
-// which is known whatever it points at: LicenseRef-x or
-// DocumentRef-x:LicenseRef-y. The comparison ignores case.
+// The SPDX 2.3 idstring grammar of a reference id: "LicenseRef-" and
+// then one or more letters, digits, full stops and dashes. A DocumentRef
+// reference is "DocumentRef-" an id, a colon, and a LicenseRef reference.
+// The grammar is case-sensitive.
+var (
+	spdxLicenseRefRe  = regexp.MustCompile(`^LicenseRef-[A-Za-z0-9.\-]+$`)
+	spdxDocumentRefRe = regexp.MustCompile(`^DocumentRef-[A-Za-z0-9.\-]+:LicenseRef-[A-Za-z0-9.\-]+$`)
+)
+
+// isKnownSpdxLicenseRef reports whether id is an SPDX reference id that
+// satisfies that grammar: LicenseRef-x, or DocumentRef-x:LicenseRef-y.
+// Such an id is known whatever it points at. An id that fails the grammar
+// is not a reference at all: callers treat it as unknown, and it is never
+// emitted verbatim (Codex review finding 9).
 func isKnownSpdxLicenseRef(id string) bool {
-	lower := strings.ToLower(id)
-	if strings.HasPrefix(lower, "licenseref-") {
-		return true
-	}
-	return strings.HasPrefix(lower, "documentref-") && strings.Contains(lower, "licenseref-")
+	return spdxLicenseRefRe.MatchString(id) || spdxDocumentRefRe.MatchString(id)
 }
 
 // spdxTokenKind is the kind of one token of an SPDX expression.
@@ -212,7 +220,9 @@ type spdxNode struct {
 	kind spdxNodeKind
 	// id is the licence of an atom or of a WITH clause's licence.
 	id ExpressionID
-	// text is how an atom is written out, the id plus any "+".
+	// text is how an atom is written out, the id plus any "+", or, of a
+	// WITH node, the whole clause: the atom's text, " WITH " and the
+	// exception id.
 	text string
 	// exc is the exception of a WITH clause.
 	exc ExpressionID
@@ -230,7 +240,9 @@ func (n *spdxNode) render() string {
 	case spdxNodeAtom:
 		return n.text
 	case spdxNodeWith:
-		return n.id.ID + " WITH " + n.exc.ID
+		// The atom's own text, not the bare id: "MIT+" keeps its "+"
+		// before the WITH (Codex review finding 6).
+		return n.text
 	default:
 		sep := " AND "
 		if n.kind == spdxNodeOr {
@@ -273,10 +285,17 @@ func parseSpdxExpression(text string) Expression {
 	// malformed result again gives the same result however the white
 	// space happened to be arranged.
 	full := collapseSpdxWhitespace(text)
-	parsed := full
-	if len(parsed) > spdxMaxLineBytes {
-		parsed = parsed[:spdxMaxLineBytes]
+	if len(full) > spdxMaxLineBytes {
+		// Over the limit: malformed, full stop. The cut prefix is
+		// never parsed as if it were the expression: the line may well
+		// end in another licence the prefix hides (Codex review
+		// finding 5). The ids readable in the part looked at are
+		// still listed, as for any malformed expression.
+		expr := Expression{Text: full, Malformed: true}
+		expr.Licenses = spdxKnownIdsFromTokens(spdxTokenize(full[:spdxMaxLineBytes]))
+		return expr
 	}
+	parsed := full
 
 	// A character that cannot be in an expression at all marks the whole
 	// expression malformed, even when what is left tokenises into a
@@ -515,10 +534,12 @@ func (p *spdxParser) parseWith(depth int) *spdxNode {
 		return nil
 	}
 	p.pos++
+	exc := lookupSpdxException(excTok)
 	return &spdxNode{
 		kind: spdxNodeWith,
 		id:   node.id,
-		exc:  lookupSpdxException(excTok),
+		text: node.text + " WITH " + exc.ID,
+		exc:  exc,
 	}
 }
 
@@ -557,10 +578,13 @@ func (p *spdxParser) parsePrimary(depth int) *spdxNode {
 		p.pos++
 		id := lookupSpdxLicense(tok)
 		text := id.ID
-		if tok.plus && id.Known && id.ID == tok.text {
+		if tok.plus && id.Known && !strings.Contains(id.ID, "+") {
 			// The base id is known but the table holds no "X+" entry:
 			// keep the "+" in the text. The table's "X+" entries and
-			// unknown ids already carry their "+" in ID.
+			// unknown ids already carry their "+" in ID. The comparison
+			// is on the resolved id, not on how the id was written:
+			// "mit+" resolves to "MIT" and keeps its "+", as writing
+			// "MIT+" always did (Codex review finding 6).
 			text = id.ID + "+"
 		}
 		return &spdxNode{kind: spdxNodeAtom, id: id, text: text}

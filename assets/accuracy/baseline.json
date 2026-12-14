@@ -3,28 +3,28 @@
     "changed": {
       "counts": {
         "cases": 1110,
-        "right": 1086,
-        "extra": 1,
-        "wrong": 9,
+        "right": 1092,
+        "extra": 0,
+        "wrong": 4,
         "missed": 14,
-        "top": 1087
+        "top": 1092
       },
       "subs": {
         "block": {
           "cases": 185,
-          "right": 184,
+          "right": 185,
           "extra": 0,
-          "wrong": 1,
+          "wrong": 0,
           "missed": 0,
-          "top": 184
+          "top": 185
         },
         "copyright": {
           "cases": 185,
-          "right": 184,
+          "right": 185,
           "extra": 0,
-          "wrong": 1,
+          "wrong": 0,
           "missed": 0,
-          "top": 184
+          "top": 185
         },
         "cut": {
           "cases": 185,
@@ -36,27 +36,27 @@
         },
         "rewrap": {
           "cases": 185,
-          "right": 183,
-          "extra": 1,
-          "wrong": 1,
+          "right": 185,
+          "extra": 0,
+          "wrong": 0,
           "missed": 0,
-          "top": 184
+          "top": 185
         },
         "slashes": {
           "cases": 185,
-          "right": 184,
+          "right": 185,
           "extra": 0,
-          "wrong": 1,
+          "wrong": 0,
           "missed": 0,
-          "top": 184
+          "top": 185
         },
         "surrounded": {
           "cases": 185,
-          "right": 183,
+          "right": 184,
           "extra": 0,
-          "wrong": 1,
+          "wrong": 0,
           "missed": 1,
-          "top": 183
+          "top": 184
         }
       }
     },
@@ -73,11 +73,11 @@
     "spdx": {
       "counts": {
         "cases": 740,
-        "right": 739,
+        "right": 740,
         "extra": 0,
-        "wrong": 1,
+        "wrong": 0,
         "missed": 0,
-        "top": 739
+        "top": 740
       }
     }
   }

@@ -204,7 +204,10 @@ two columns of the same names in CSV.
   they come from, not in the file inheriting them.
 
 The lines are of the content lc read: for a file cut by `--max-size`, the
-cut part. SPDX 2.3 has no per-file line range, so the `spdx` and
+cut part. An `SPDX-License-Identifier:` line that runs into the cut, the
+last line read with no line ending after it, is a fragment and is ignored
+rather than answered; expressions on complete lines before the cut still
+count. SPDX 2.3 has no per-file line range, so the `spdx` and
 `spdx-json` output carries none of these.
 
 ## The table

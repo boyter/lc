@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // Very specific cleaner which is designed to clean to the format lc uses to match things
@@ -131,5 +133,23 @@ func ContainsString(ids []string, lst []string) bool {
 		}
 	}
 
+	return false
+}
+
+// holdsLetterOrDigit reports whether content holds a letter in any
+// script or an ASCII digit: the "does this file hold anything" test for
+// a licence-named file (Detect). It is not LcCleanText: that keeps only
+// ASCII letters and digits, which read a licence file written in another
+// script as empty, and an empty one must not be a licence file while a
+// Chinese one must (Codex review finding 1). Bytes that are not valid
+// UTF-8 hold no letter.
+func holdsLetterOrDigit(content string) bool {
+	for i := 0; i < len(content); {
+		r, size := utf8.DecodeRuneInString(content[i:])
+		if unicode.IsLetter(r) || (r >= '0' && r <= '9') {
+			return true
+		}
+		i += size
+	}
 	return false
 }

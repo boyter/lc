@@ -24,16 +24,19 @@ type SpdxDetector struct{}
 // id from a later line.
 //
 // A marker mentioned rather than stated is ignored: when the part of the
-// line before it holds an odd number of double quotes or an odd number
-// of backticks, the marker sits inside a string or a span of code and
-// says what the marker looks like, not what a file is licensed under.
-// A missed licence beats a wrong one.
+// line before it holds an odd number of double quotes, an odd number of
+// single quotes or an odd number of backticks, the marker sits inside a
+// string or a span of code and says what the marker looks like, not what
+// a file is licensed under. Single quotes count like the others: the
+// suffix strip removes them, so without the count a single-quoted string
+// declared a licence (Codex review finding 3). A missed licence beats a
+// wrong one.
 //
 // Each marker's line and each marker's prefix are found in one pass over
 // content, so a long line holding many markers costs no more than a
 // short one.
 func (l *SpdxDetector) SpdxDetect(content string) []Expression {
-	expressions, _ := l.spdxDetectWithLines(content)
+	expressions, _ := l.spdxDetectWithLines(content, false)
 	return expressions
 }
 
@@ -41,7 +44,12 @@ func (l *SpdxDetector) SpdxDetect(content string) []Expression {
 // expression, the 1-based line of content its marker sits on, counted
 // by \n. A file with \r line endings alone is one line, as the
 // expressions of it end at the \r.
-func (l *SpdxDetector) spdxDetectWithLines(content string) ([]Expression, []int) {
+//
+// cutLastLine says the content ends mid-line: the caller cut the file
+// short (--max-size) and no line ending follows the last byte. A marker
+// on that final, incomplete line is a fragment of a longer line, so its
+// expression is not reported at all (Codex review finding 2).
+func (l *SpdxDetector) spdxDetectWithLines(content string, cutLastLine bool) ([]Expression, []int) {
 	// cheap check to see if there might be one in the source code
 	if !strings.Contains(content, fileLicenceIdentifier) {
 		return nil, nil
@@ -54,7 +62,7 @@ func (l *SpdxDetector) spdxDetectWithLines(content string) ([]Expression, []int)
 	// quotes and ticks are the counts for the part of the current line
 	// before it. Both only ever move forward, so one long line holding
 	// many markers costs no more than the same bytes in short lines.
-	scanned, quotes, ticks := 0, 0, 0
+	scanned, quotes, ticks, singles := 0, 0, 0, 0
 	// lineEnd is the offset just past the end of the line the last
 	// marker sat on. A marker on the same line reuses it instead of
 	// scanning to the end of the line again, so a long line of markers
@@ -74,22 +82,25 @@ func (l *SpdxDetector) spdxDetectWithLines(content string) ([]Expression, []int)
 		}
 		marker := next + idx
 
-		// Count the double quotes and backticks of the line before this
-		// marker, from the start of the line to the start of the marker.
+		// Count the double quotes, single quotes and backticks of the
+		// line before this marker, from the start of the line to the
+		// start of the marker.
 		for j := scanned; j < marker; j++ {
 			switch content[j] {
 			case '"':
 				quotes++
+			case '\'':
+				singles++
 			case '`':
 				ticks++
 			case '\n':
-				quotes, ticks = 0, 0
+				quotes, ticks, singles = 0, 0, 0
 				lineNo++
 			case '\r':
-				quotes, ticks = 0, 0
+				quotes, ticks, singles = 0, 0, 0
 			}
 		}
-		mentioned := quotes%2 == 1 || ticks%2 == 1
+		mentioned := quotes%2 == 1 || singles%2 == 1 || ticks%2 == 1
 		scanned = marker
 
 		// The expression ends at the end of the line or at the next
@@ -111,7 +122,12 @@ func (l *SpdxDetector) spdxDetectWithLines(content string) ([]Expression, []int)
 		if cut := strings.Index(rest, fileLicenceIdentifier); cut >= 0 && start+cut < lineEnd {
 			end = cut
 		}
-		if !mentioned {
+		// The marker's line reaches the end of the content with no
+		// line ending after it and the caller cut the file there: the
+		// line is a fragment, and a fragment states nothing.
+		cut := cutLastLine && lineEnd == len(content) &&
+			!strings.ContainsAny(content[marker:], "\n\r")
+		if !mentioned && !cut {
 			if expr, ok := parseSpdxMarkerLine(rest[:end]); ok {
 				expressions = append(expressions, expr)
 				lines = append(lines, lineNo)

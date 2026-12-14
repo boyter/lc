@@ -351,7 +351,11 @@ func (t *Tree) folderLinks(index *treeIndex, dir string) []Link {
 // any inheritance work, and a path in a directory nobody was placed in
 // falls back to ComputeInherited.
 func (t *Tree) effective(index *treeIndex, path string) []Match {
-	if d, ok := t.files[path]; ok && len(d.Matches) > 0 {
+	// The states rule the inheritance uses, shared with the command
+	// line: a file whose own detection states a licence — a match, or
+	// an SPDX expression holding a licence id even an unknown one —
+	// inherits nothing (Codex review finding 7).
+	if d, ok := t.files[path]; ok && detect.States(d) {
 		return cloneMatches(d.Matches)
 	}
 	dir := slashDir(path)
@@ -391,7 +395,7 @@ func (t *Tree) effectiveFallback(index *treeIndex, path string) []Match {
 	results = append(results, own)
 	results = append(results, index.inheritBase...)
 	detect.ComputeInherited(results)
-	if len(own.Matches) > 0 {
+	if detect.States(own.Detection) {
 		return cloneMatches(own.Matches)
 	}
 	inherited := results[0].Inherited
@@ -527,7 +531,7 @@ func (t *Tree) buildIndex() *treeIndex {
 				di.decided = d
 				for _, p := range files {
 					if m := t.files[p].Matches; len(m) > 0 {
-						di.matches = append(di.matches, m...)
+						di.matches = append(di.matches, inheritedMatches(m)...)
 					}
 				}
 				break
@@ -535,7 +539,7 @@ func (t *Tree) buildIndex() *treeIndex {
 			if files := index.readmeStating[d]; len(files) > 0 {
 				di.decided = d
 				for _, p := range files {
-					di.matches = append(di.matches, t.files[p].Matches...)
+					di.matches = append(di.matches, inheritedMatches(t.files[p].Matches)...)
 				}
 				break
 			}
@@ -548,6 +552,20 @@ func (t *Tree) buildIndex() *treeIndex {
 		index.inheritAnswers[dir] = di
 	}
 	return index
+}
+
+// inheritedMatches copies matches for an inheritance answer, with the
+// lines cleared: the lines were found in the licence file, which says
+// nothing about the file inheriting them, and Match documents inherited
+// matches as carrying none, as detect's own inheritance already gives
+// (Codex review finding 8).
+func inheritedMatches(matches []Match) []Match {
+	out := make([]Match, len(matches))
+	for i, m := range matches {
+		m.StartLine, m.EndLine = 0, 0
+		out[i] = m
+	}
+	return out
 }
 
 // cloneMatches copies matches, and the id and exception slices inside

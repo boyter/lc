@@ -21,7 +21,11 @@ func spdxDetectOld(content string) []Expression {
 
 	var expressions []Expression
 
-	scanned, quotes, ticks := 0, 0, 0
+	// Single quotes count too, as in the linear scan: the "mentioned"
+	// rule was widened for the Codex review finding 3, and this copy of
+	// the old quadratic algorithm mirrors the current rule so the test
+	// still checks the linear scan against an independent one.
+	scanned, quotes, ticks, singles := 0, 0, 0, 0
 	next := 0
 	for next < len(content) {
 		idx := strings.Index(content[next:], fileLicenceIdentifier)
@@ -34,13 +38,15 @@ func spdxDetectOld(content string) []Expression {
 			switch content[j] {
 			case '"':
 				quotes++
+			case '\'':
+				singles++
 			case '`':
 				ticks++
 			case '\n', '\r':
-				quotes, ticks = 0, 0
+				quotes, ticks, singles = 0, 0, 0
 			}
 		}
-		mentioned := quotes%2 == 1 || ticks%2 == 1
+		mentioned := quotes%2 == 1 || singles%2 == 1 || ticks%2 == 1
 		scanned = marker
 
 		start := marker + len(fileLicenceIdentifier)

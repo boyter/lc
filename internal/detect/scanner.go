@@ -126,9 +126,6 @@ type Scanner struct {
 	// tests use it to cancel the context from inside the scan, at a known
 	// point, instead of sleeping and hoping.
 	detectHook func(location string)
-	// internalPanics counts the files whose detection panicked during the
-	// current Scan, written by workers and read once the scan ends.
-	internalPanics atomic.Int64
 }
 
 // NewScanner checks the options. The licence data is not loaded until the
@@ -166,7 +163,12 @@ func NewScanner(options Options) (*Scanner, error) {
 // file panicked, so a caller that only checks the returned error sees
 // the failure (REVIEW finding 3).
 func (s *Scanner) Scan(ctx context.Context, emit func(FileResult)) error {
-	s.internalPanics.Store(0)
+	// The panic counter belongs to this Scan, not to the Scanner: two
+	// Scans running at once on one Scanner must not share it, or one
+	// resetting it would swallow the other's panics (Codex review
+	// finding 11). Workers write it, this goroutine reads it once the
+	// scan ends.
+	var internalPanics atomic.Int64
 	paths := s.Options.Paths
 	if len(paths) == 0 {
 		paths = []string{"."}
@@ -275,7 +277,7 @@ func (s *Scanner) Scan(ctx context.Context, emit func(FileResult)) error {
 				// of the scan: detectJob recovers it, the worker carries
 				// on, and the scan still finishes instead of waiting for
 				// a result that will never come.
-				results <- s.detectJob(job)
+				results <- s.detectJob(job, &internalPanics)
 			}
 		}()
 	}
@@ -404,7 +406,7 @@ dispatch:
 	// emit, but a caller that only checks the returned error must still
 	// see that lc failed (REVIEW finding 3). One joined error says how
 	// many files panicked; the stacks stay in the per-file errors.
-	if n := s.internalPanics.Load(); n > 0 {
+	if n := internalPanics.Load(); n > 0 {
 		pathErrors = append(pathErrors, fmt.Errorf("%w: panic while checking %d file(s)", ErrInternal, n))
 	}
 
@@ -455,10 +457,10 @@ type scanJob struct {
 // the panic value and the stack, so the failure is unmistakable (it says
 // "internal error" and errors.Is(err, ErrInternal) matches) and the worker
 // carries on.
-func (s *Scanner) detectJob(job scanJob) (result FileResult) {
+func (s *Scanner) detectJob(job scanJob, internalPanics *atomic.Int64) (result FileResult) {
 	defer func() {
 		if p := recover(); p != nil {
-			s.internalPanics.Add(1)
+			internalPanics.Add(1)
 			result = FileResult{
 				Path: job.location,
 				Err: &InternalPanicError{
@@ -609,7 +611,10 @@ func (s *Scanner) scanFile(ctx context.Context, location string, filename string
 		return result
 	}
 
-	result.Detection = s.detector.Detect(filename, data)
+	// The cut is handed in: an SPDX line on the final, incomplete line
+	// of a cut file is a fragment and is not answered (Codex review
+	// finding 2).
+	result.Detection = s.detector.DetectCut(filename, data, result.Truncated)
 	return result
 }
 

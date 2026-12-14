@@ -218,9 +218,16 @@ func TestDetectLicenceSourceSpdx(t *testing.T) {
 	}
 }
 
-// TestDetectLicenceFileSpdxBeatsText checks that a valid SPDX line in a
-// licence file wins: only the SPDX match is reported, no text matching.
-func TestDetectLicenceFileSpdxBeatsText(t *testing.T) {
+// TestDetectLicenceFileSpdxLineInsideMatchedText checks the rule the
+// finding 4 fix added: an SPDX line inside a whole licence text the
+// matcher confirms is an example the text quotes, not a declaration, so
+// the text answers and the line answers nothing. The file still answers
+// MIT, once, from the text, and the expression is kept. (Before the fix
+// the line answered on its own at 100; a line outside every matched text
+// — a header above the text, or a file that is only an SPDX line — still
+// answers from the line: see
+// TestCodexReview4QuotedSpdxLinesInLicenceText.)
+func TestDetectLicenceFileSpdxLineInsideMatchedText(t *testing.T) {
 	content := []byte(mitLicenceText + "\n// SPDX-License-Identifier: MIT\n")
 	got := testDetector().Detect("LICENSE", content)
 
@@ -228,11 +235,11 @@ func TestDetectLicenceFileSpdxBeatsText(t *testing.T) {
 		t.Errorf("LICENSE should be seen as a licence file")
 	}
 	if len(got.Matches) != 1 {
-		t.Fatalf("expected only the SPDX match, got %d: %+v", len(got.Matches), got.Matches)
+		t.Fatalf("expected only the text match, got %d: %+v", len(got.Matches), got.Matches)
 	}
 	m := got.Matches[0]
-	if len(m.LicenseIDs) != 1 || m.LicenseIDs[0] != "MIT" || m.Score != 100 || m.Method != MatchTypeSpdx {
-		t.Errorf("match = %+v, want the SPDX MIT match only", m)
+	if len(m.LicenseIDs) != 1 || m.LicenseIDs[0] != "MIT" || m.Method != MatchTypeText {
+		t.Errorf("match = %+v, want the MIT text match only", m)
 	}
 	if len(got.Expressions) != 1 {
 		t.Errorf("Expressions = %+v, want 1 expression kept", got.Expressions)
@@ -359,6 +366,10 @@ func TestDetectLicenceFileMalformedSpdxIdsAreLast(t *testing.T) {
 // malformed line naming MIT does not keep a later valid MIT line from
 // setting valid: the seen map was checked before valid was set, so the
 // valid line was skipped and the text match won instead.
+//
+// Since the Codex review finding 4 the valid line is the only answer:
+// the malformed "MIT/Apache-2.0" line is noted in Expressions but its
+// Apache-2.0 id is no longer matched alongside the valid line's MIT.
 func TestDetectLicenceFileValidSpdxAfterMalformedSameID(t *testing.T) {
 	content := []byte(`Copyright (c) 2024, Example Corp. All rights reserved.
 
@@ -390,9 +401,25 @@ THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND 
 			seen[id] = true
 		}
 	}
-	for _, want := range []string{"MIT", "Apache-2.0"} {
-		if !seen[want] {
-			t.Errorf("matches %+v, want the id %q", got.Matches, want)
+	if !seen["MIT"] {
+		t.Errorf("matches %+v, want the id %q from the valid line", got.Matches, "MIT")
+	}
+	if seen["Apache-2.0"] {
+		t.Errorf("matches %+v hold Apache-2.0: a malformed line beside a valid one answers nothing (Codex review finding 4)", got.Matches)
+	}
+	// The malformed line is still noted: its ids are readable in
+	// Expressions even though they are not answered.
+	var noted bool
+	for _, e := range got.Expressions {
+		if e.Malformed {
+			for _, id := range e.Licenses {
+				if id.ID == "Apache-2.0" {
+					noted = true
+				}
+			}
 		}
+	}
+	if !noted {
+		t.Errorf("expressions %+v do not note the malformed Apache-2.0 id", got.Expressions)
 	}
 }

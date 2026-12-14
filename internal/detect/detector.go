@@ -115,26 +115,40 @@ func (d *Detector) Err() error {
 // safe to call from many goroutines at once. It does not truncate content:
 // callers such as Scanner decide how much to hand in.
 func (d *Detector) Detect(filename string, content []byte) Detection {
+	return d.DetectCut(filename, content, false)
+}
+
+// DetectCut is Detect for content a caller cut short: truncated reports
+// that the file went on past what was handed in. Then a final line with
+// no line ending after it is a fragment of the file, not the line, so an
+// SPDX-License-Identifier expression on that line is ignored rather than
+// answered (Codex review finding 2): the line may run past the cut into
+// something else entirely, and a licence answered from a fragment can be
+// wrong. Expressions on complete lines before the cut still count.
+func (d *Detector) DetectCut(filename string, content []byte, truncated bool) Detection {
 	kind := KindOf(filename)
 	// A licence-named file with no licence content in it is not a
 	// licence file: one that is empty, holds only whitespace, or holds
-	// nothing the cleaner leaves as a word. scc ships a 0-byte test
-	// fixture named "license" that made every file in its folder inherit
-	// nothing: such a file can state no licence and hide none, so it is
-	// not "unidentified", is listed like any other file with nothing
-	// found, and does not stop inheritance. A file with licence text
-	// that matches nothing stays an unidentified licence file and still
-	// blocks inheritance. The check needs the content, so it sits here,
-	// where the name and the content meet, not in KindOf, which only
-	// sees the name.
-	if kind == KindLicence && LcCleanText(string(content)) == "" {
+	// no letter and no digit. scc ships a 0-byte test fixture named
+	// "license" that made every file in its folder inherit nothing:
+	// such a file can state no licence and hide none, so it is not
+	// "unidentified", is listed like any other file with nothing found,
+	// and does not stop inheritance. A file with licence text that
+	// matches nothing stays an unidentified licence file and still
+	// blocks inheritance. The letters are counted in any script, not by
+	// LcCleanText, which keeps only ASCII letters and digits and made a
+	// licence file in Chinese look empty (Codex review finding 1). The
+	// check needs the content, so it sits here, where the name and the
+	// content meet, not in KindOf, which only sees the name.
+	if kind == KindLicence && !holdsLetterOrDigit(string(content)) {
 		kind = KindOther
 	}
-	expressions, exprLines := (&SpdxDetector{}).spdxDetectWithLines(string(content))
+	expressions, exprLines := (&SpdxDetector{}).spdxDetectWithLines(string(content), truncated)
 
-	// The ids of every expression, malformed ones included. These are
-	// the last answer, so a text match in a licence file beats them,
-	// but nothing else does.
+	// The ids lc can answer from the SPDX lines: the valid ones, or,
+	// when no line is valid, the ids a malformed one holds too (the
+	// documented last resort below). These are the last answer, so a
+	// text match in a licence file beats them, but nothing else does.
 	ids, valid := spdxMatches(expressions, exprLines)
 
 	// SPDX lines are the one answer lc can be certain of, so a valid one
@@ -148,7 +162,8 @@ func (d *Detector) Detect(filename string, content []byte) Detection {
 	// stand in Expressions either way. Ids of different records are a
 	// file holding several licences, every line is reported, and the
 	// data never loads.
-	if valid && !spdxAmbiguousNames(expressions) {
+	certain := valid && !spdxAmbiguousNames(expressions)
+	if certain && kind != KindLicence {
 		return Detection{
 			LicenceFile: kind == KindLicence,
 			Matches:     ids,
@@ -156,7 +171,9 @@ func (d *Detector) Detect(filename string, content []byte) Detection {
 		}
 	}
 
-	// Nothing certain was found. Licence files are matched against the
+	// Nothing certain was found, or a licence file states its SPDX
+	// lines and only the texts can say whether they are declarations or
+	// examples the licence quotes. Licence files are matched against the
 	// licence texts and their short notices; READMEs and other files
 	// get the short notices of plan 2.6: the first comment of a source
 	// file and what a README says by name.
@@ -194,7 +211,54 @@ func (d *Detector) Detect(filename string, content []byte) Detection {
 			EndLine:    x.EndLine,
 		})
 	}
+
+	// A licence file whose certain SPDX lines all sit inside a whole
+	// licence text: those lines are examples the licence text quotes,
+	// not declarations, so the text answers and the lines answer
+	// nothing (finding 4's fix). A line outside every whole text, such
+	// as a header above the text or a file that is only an SPDX line,
+	// still answers as before.
+	if certain {
+		rest := spdxOutsideText(ids, matches)
+		if len(rest) == 0 {
+			return Detection{LicenceFile: kind == KindLicence, Matches: matches, Expressions: expressions}
+		}
+		return Detection{LicenceFile: kind == KindLicence, Matches: rest, Expressions: expressions}
+	}
 	return Detection{LicenceFile: kind == KindLicence, Matches: matches, Expressions: expressions}
+}
+
+// spdxOutsideText returns the SPDX matches whose line sits outside every
+// whole licence text in the answer. A whole text is a match the matcher
+// made on a licence's own text (Method MatchTypeText, the full-text
+// alignment of plan 2.5): a short notice (MatchTypeNotice) or a licence
+// named in prose (MatchTypeNamed) does not quote example SPDX lines, so
+// it covers nothing. A match with no lines covers nothing either: where
+// the text sits is unknown, so no line is known to be inside it.
+//
+// A line on the very first line of a matched span counts as outside it:
+// the SPDX header a licence file states at its top is a declaration, not
+// an example the text quotes, and the alignment can start its span on
+// the header's own words. Examples are quoted inside the text, on lines
+// after the first.
+func spdxOutsideText(ids []Match, matches []Match) []Match {
+	var rest []Match
+	for _, id := range ids {
+		covered := false
+		for _, m := range matches {
+			if m.Method != MatchTypeText || m.StartLine <= 0 || m.EndLine <= 0 {
+				continue
+			}
+			if m.StartLine < id.StartLine && id.EndLine <= m.EndLine {
+				covered = true
+				break
+			}
+		}
+		if !covered {
+			rest = append(rest, id)
+		}
+	}
+	return rest
 }
 
 // spdxAmbiguousNames reports whether the valid expressions of a file
@@ -251,16 +315,36 @@ func oneRecordText(ids map[string]bool) bool {
 
 // spdxMatches turns SPDX expressions into matches, one match per known
 // licence id, once each, in order. Unknown ids are shown in Expressions
-// only. Malformed expressions are included too: their ids may be prose,
-// so a valid expression beats them and a text match in a licence file
-// beats them, but they are all lc can say about the file otherwise.
+// only. A valid expression is the certain answer (docs/how-it-works.md,
+// step 1), so when one is present its ids are the only matches: a
+// malformed expression beside it stays noted in Expressions and answers
+// nothing (Codex review finding 4). Malformed expressions are included
+// only when no line is valid at all: their ids may be prose, so a valid
+// expression beats them and a text match in a licence file beats them,
+// but they are all lc can say about the file otherwise.
 // The second result is true when at least one expression is valid: not
 // malformed and holding a known licence id.
 func spdxMatches(expressions []Expression, lines []int) ([]Match, bool) {
+	// valid first, over every expression, so a valid line later in the
+	// file also rules the ids of an earlier malformed one out.
+	valid := false
+	for _, expr := range expressions {
+		if expr.Malformed {
+			continue
+		}
+		for _, id := range expr.Licenses {
+			if id.Known {
+				valid = true
+			}
+		}
+	}
+
 	var matches []Match
 	seen := map[string]bool{}
-	valid := false
 	for i, expr := range expressions {
+		if valid && expr.Malformed {
+			continue
+		}
 		// The line of the expression the ids come from: the SPDX line
 		// is its own, lines nil leaves them unknown.
 		line := 0
@@ -270,11 +354,6 @@ func spdxMatches(expressions []Expression, lines []int) ([]Match, bool) {
 		for _, id := range expr.Licenses {
 			if !id.Known {
 				continue
-			}
-			// valid is set before the seen check: an id first seen in a
-			// malformed expression must not hide a later valid one.
-			if !expr.Malformed {
-				valid = true
 			}
 			if seen[id.ID] {
 				continue

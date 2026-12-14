@@ -548,6 +548,26 @@ func newSpdxLicenseRefMapper(files []FileResult) *spdxLicenseRefMapper {
 		bases[spdxLicenseRefBase(raw)]++
 	}
 	taken := map[string]string{}
+	// Reserve the reference ids the files stated themselves, so a
+	// reference generated for another id can never land on one and make
+	// the document share a single extracted record between two licences
+	// (Codex review finding 10).
+	for _, r := range files {
+		for _, e := range r.Expressions {
+			for _, id := range e.Licenses {
+				if isKnownSpdxLicenseRef(id.ID) {
+					taken[id.ID] = id.ID
+				}
+			}
+		}
+		for i := range r.Matches {
+			if len(r.Matches[i].LicenseIDs) > 0 {
+				if id := r.Matches[i].LicenseIDs[0]; isKnownSpdxLicenseRef(id) {
+					taken[id] = id
+				}
+			}
+		}
+	}
 	for _, raw := range unknowns {
 		base := spdxLicenseRefBase(raw)
 		ref := base

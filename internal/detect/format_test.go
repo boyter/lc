@@ -187,7 +187,7 @@ func spdxExpressionResults() []FileResult {
 // a file that is not a licence file: the parsed expressions, and one
 // SPDX match per known id across them, once each.
 func spdxLineResult(path, content string) FileResult {
-	exprs, lines := (&SpdxDetector{}).spdxDetectWithLines(content)
+	exprs, lines := (&SpdxDetector{}).spdxDetectWithLines(content, false)
 	matches, _ := spdxMatches(exprs, lines)
 	return FileResult{Path: path, Detection: Detection{Matches: matches, Expressions: exprs}}
 }
