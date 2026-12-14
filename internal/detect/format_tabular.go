@@ -386,10 +386,11 @@ func truncateEnd(s string, w int) string {
 }
 
 // displayWidth returns s in terminal display columns: the sum of the
-// width of each grapheme cluster, the width of a cluster being the
-// width of the first rune in it that has one. Runes are not enough:
-// zero-width joiners carry no width but join, and a CJK rune is two
-// columns where it is one rune.
+// width of each grapheme cluster, the width of a cluster being what
+// graphemeWidth gives it. Runes are not enough: zero-width joiners
+// carry no width but join, a CJK rune is two columns where it is one
+// rune, and a flag is two columns wide where each of its two regional
+// indicator runes has a width of one.
 func displayWidth(s string) int {
 	width := 0
 	for g := graphemes.FromString(s); g.Next(); {
@@ -398,10 +399,25 @@ func displayWidth(s string) int {
 	return width
 }
 
-// graphemeWidth is the width of one grapheme cluster, which runewidth
-// takes to be the width of the first rune in it that has one.
+// regionalIndicator is the width a cluster holding a regional
+// indicator takes: two columns. A pair of regional indicators
+// (U+1F1E6..U+1F1FF) is one grapheme cluster, a flag, and modern
+// terminals draw it two columns wide, while runewidth gives a regional
+// indicator a width of one and so left flag rows a column short of
+// their cell. A lone indicator is drawn wide by the same terminals, so
+// it is two as well.
+const regionalIndicator = 2
+
+// graphemeWidth is the width of one grapheme cluster in terminal
+// columns. A cluster whose first rune that has a width is a regional
+// indicator is two columns wide, however runewidth sees the rune. Any
+// other cluster is the width runewidth gives the first rune in it that
+// has one, so zero-width joiners and combining marks add nothing.
 func graphemeWidth(cluster string) int {
 	for _, r := range cluster {
+		if r >= 0x1F1E6 && r <= 0x1F1FF {
+			return regionalIndicator
+		}
 		if w := runewidth.RuneWidth(r); w > 0 {
 			return w
 		}
@@ -409,19 +425,30 @@ func graphemeWidth(cluster string) int {
 	return 0
 }
 
-// padRight pads s with spaces to w display columns. runewidth's
-// FillRight measures display width; the %-ws of printf count runes and
-// left CJK and emoji cells ragged, so the table pads by hand. A string
-// that is already at least w columns wide is returned unchanged, as
-// FillRight does.
+// padRight pads s with spaces to w display columns, measured by
+// displayWidth and not by runewidth, so the padding agrees with the
+// measurement of the rest of the table and a flag is two columns. The
+// %-ws of printf count runes and left CJK and emoji cells ragged, so
+// the table pads by hand. A string that is already at least w columns
+// wide is returned unchanged.
 func padRight(s string, w int) string {
-	return runewidth.FillRight(s, w)
+	n := w - displayWidth(s)
+	if n <= 0 {
+		return s
+	}
+	return s + strings.Repeat(" ", n)
 }
 
 // padLeft pads s with spaces to w display columns on the left,
-// display-width counted, as padRight is.
+// display-width counted by displayWidth as padRight is, so the padding
+// agrees with the measurement of the rest of the table. A string that
+// is already at least w columns wide is returned unchanged.
 func padLeft(s string, w int) string {
-	return runewidth.FillLeft(s, w)
+	n := w - displayWidth(s)
+	if n <= 0 {
+		return s
+	}
+	return strings.Repeat(" ", n) + s
 }
 
 // expressionCells returns the Licence and the note cells for one SPDX

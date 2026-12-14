@@ -27,14 +27,28 @@ import (
 
 // tableLineWidth returns line in terminal display columns, measured
 // here from scratch: the sum over the grapheme clusters of the width of
-// the first rune of the cluster that has one. Counting runes would call
-// the family emoji below one column wide where it shows two, and
-// counting graphemes without runewidth would count a CJK rune as one
-// where it shows two.
+// the cluster. Counting runes would call the family emoji below one
+// column wide where it shows two, and counting graphemes without
+// runewidth would count a CJK rune as one where it shows two. A
+// cluster holding a regional indicator is a flag, which these terminals
+// draw two columns wide even though runewidth gives a regional
+// indicator a width of one, so it counts two here too.
 func tableLineWidth(line string) int {
 	width := 0
 	for g := graphemes.FromString(line); g.Next(); {
-		for _, r := range g.Value() {
+		cluster := g.Value()
+		flag := false
+		for _, r := range cluster {
+			if r >= 0x1F1E6 && r <= 0x1F1FF {
+				flag = true
+				break
+			}
+		}
+		if flag {
+			width += 2
+			continue
+		}
+		for _, r := range cluster {
 			if w := runewidth.RuneWidth(r); w > 0 {
 				width += w
 				break
