@@ -19,6 +19,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/clipperhouse/uax29/v2/graphemes"
@@ -707,32 +708,51 @@ func pathMatches(cell, p string) bool {
 
 // safePathLike is the quoting the table puts on a path before printing
 // it, as detect.safePath does: strconv.Quote when the name is not valid
-// UTF-8 or holds a rune a terminal could act on, and the name itself
-// otherwise.
+// UTF-8 or holds a rune that fails strconv.IsPrint and is not an
+// allowed format character (any rune in unicode.Cf that is not in
+// unicode.Bidi_Control), and the name itself otherwise.
 func safePathLike(p string) string {
 	if !utf8.ValidString(p) {
 		return strconv.Quote(p)
 	}
 	for _, r := range p {
-		if !strconv.IsPrint(r) {
+		if !strconv.IsPrint(r) && !allowedFormatRune(r) {
 			return strconv.Quote(p)
 		}
 	}
 	return p
 }
 
+// allowedFormatRune reports whether r is a format character that is
+// safe to print: one in unicode.Cf that is not a bidi control.
+func allowedFormatRune(r rune) bool {
+	return unicode.In(r, unicode.Cf) && !unicode.In(r, unicode.Bidi_Control)
+}
+
+// clusterWidth is the width of one grapheme cluster in terminal
+// columns, the rule the table measures by: a cluster holding a regional
+// indicator (U+1F1E6..U+1F1FF) is a flag and is two columns wide,
+// however runewidth sees the rune, and any other cluster is the width
+// runewidth gives the first rune in it that has one.
+func clusterWidth(cluster string) int {
+	for _, r := range cluster {
+		if r >= 0x1F1E6 && r <= 0x1F1FF {
+			return 2
+		}
+		if w := runewidth.RuneWidth(r); w > 0 {
+			return w
+		}
+	}
+	return 0
+}
+
 // displayWidth returns s in terminal display columns, the width of
-// each grapheme cluster being the width of the first rune in it that
-// has one, as the table measures.
+// each grapheme cluster being what clusterWidth gives it, as the table
+// measures.
 func displayWidth(s string) int {
 	width := 0
 	for g := graphemes.FromString(s); g.Next(); {
-		for _, r := range g.Value() {
-			if w := runewidth.RuneWidth(r); w > 0 {
-				width += w
-				break
-			}
-		}
+		width += clusterWidth(g.Value())
 	}
 	return width
 }
@@ -743,13 +763,7 @@ func takeClusters(s string, n int) (string, string) {
 	used, offset := 0, 0
 	for g := graphemes.FromString(s); g.Next(); {
 		cluster := g.Value()
-		cw := 0
-		for _, r := range cluster {
-			if w := runewidth.RuneWidth(r); w > 0 {
-				cw = w
-				break
-			}
-		}
+		cw := clusterWidth(cluster)
 		if used+cw > n {
 			break
 		}

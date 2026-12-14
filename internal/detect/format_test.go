@@ -122,12 +122,31 @@ func (failWriter) Write(p []byte) (int, error) { return 0, errors.New("write fai
 // TestSafePath checks a path is only quoted when a terminal could act on
 // it or it is not valid UTF-8.
 func TestSafePath(t *testing.T) {
-	for _, p := range []string{"plain.txt", "a,b.txt", "dir/file.txt"} {
+	for _, p := range []string{
+		"plain.txt",
+		"a,b.txt",
+		"dir/file.txt",
+		"\U0001F468\u200D\U0001F469\u200D\U0001F467\u200D\U0001F466family.md",
+		"\U0001F1EF\U0001F1F5flag.md",
+		"caf\u0065\u0301.md",
+		"zw\u200Cnj.txt",
+		"\U0001F3F4\U000E0067\U000E0062\U000E0073\U000E0063\U000E0074\U000E007Ftag.md",
+	} {
 		if got := safePath(p); got != p {
 			t.Errorf("safePath(%q) = %q, want unchanged", p, got)
 		}
 	}
-	for _, p := range []string{"esc\x1b.txt", "bell\a.txt", "new\nline", "\x9b", "bad\xed\xff.txt", "ctl\x80byte"} {
+	for _, p := range []string{
+		"esc\x1b.txt",
+		"bell\a.txt",
+		"new\nline",
+		"\x9b",
+		"bad\xed\xff.txt",
+		"ctl\x80byte",
+		"rlo\u202Eevil.txt",
+		"iso\u2068late.txt",
+		"line\u2028sep.txt",
+	} {
 		got := safePath(p)
 		if got == p {
 			t.Errorf("safePath(%q) returned the path unchanged, want it quoted", p)

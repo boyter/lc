@@ -11,6 +11,7 @@ import (
 	"strings"
 	"text/tabwriter"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -225,18 +226,28 @@ func confidence(m Match) string {
 }
 
 // safePath returns p for printing, quoted with strconv.Quote when it
-// holds anything a terminal could act on or is not valid UTF-8, so a
-// hostile file name cannot send escape codes to the screen.
+// holds a rune that fails strconv.IsPrint and is not an allowed format
+// character, or is not valid UTF-8, so a hostile file name cannot send
+// escape codes to the screen. Allowed format characters are any rune
+// in unicode.Cf that is not in unicode.Bidi_Control, so ZWJ, ZWNJ,
+// U+FEFF and emoji tag characters leave the name alone while bidi
+// overrides still force quoting.
 func safePath(p string) string {
 	if !utf8.ValidString(p) {
 		return strconv.Quote(p)
 	}
 	for _, r := range p {
-		if !strconv.IsPrint(r) {
+		if !strconv.IsPrint(r) && !allowedFormatRune(r) {
 			return strconv.Quote(p)
 		}
 	}
 	return p
+}
+
+// allowedFormatRune reports whether r is a format character that is
+// safe to print: one in unicode.Cf that is not a bidi control.
+func allowedFormatRune(r rune) bool {
+	return unicode.In(r, unicode.Cf) && !unicode.In(r, unicode.Bidi_Control)
 }
 
 // summaryCounts counts one scan\'s results for the counts line of the
