@@ -28,7 +28,7 @@ go install github.com/boyter/lc/v2@latest
 ```
 $ lc --help
 Check directory/file for licenses and list what license(s) a file is under.
-Version 2.0.0-rc.1 (commit <commit>, SPDX data 3.29.0)
+Version 2.0.0 (beta) (commit <commit>, SPDX data 3.29.0)
 Ben Boyter <ben@boyter.org>
 
 Usage:

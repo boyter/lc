@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-`lc` (licensechecker) is a CLI tool that recursively scans directories and files to identify software licences. It matches files against the SPDX licence list using: SPDX expression parsing (`SPDX-License-Identifier:` lines), span matching of full licence texts, and short notices and headers in comments and READMEs. Written in Go, currently at 2.0.0-rc.1. Licence detection is fuzzy and is not legal advice. See `docs/how-it-works.md` for the detection rules.
+`lc` (licensechecker) is a CLI tool that recursively scans directories and files to identify software licences. It matches files against the SPDX licence list using: SPDX expression parsing (`SPDX-License-Identifier:` lines), span matching of full licence texts, and short notices and headers in comments and READMEs. Written in Go, currently at 2.0.0 (beta). Licence detection is fuzzy and is not legal advice. See `docs/how-it-works.md` for the detection rules.
 
 ## Build & Development Commands
 

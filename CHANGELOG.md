@@ -4,7 +4,7 @@ There was no changelog before 2.0.0. Versions up to and including 1.3.1
 (2018) were dual-licensed under MIT or the UNLICENSE; 2.0.0 is the first
 release of the rewrite that began in 2023.
 
-## 2.0.0-rc.1
+## 2.0.0 (beta)
 
 The whole project, including any code you import from it, is now under the
 GNU Affero General Public License v3.0 only. The Go module is
