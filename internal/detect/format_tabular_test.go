@@ -296,7 +296,7 @@ a.go                                             MIT
 a.go                                             Apache-2.0                    
 spdx.go                                          MIT                     100.0%
 ───────────────────────────────────────────────────────────────────────────────
-4 files checked: 3 with a licence, 0 with none, 1 inherits one
+4 files checked: 3 with a licence, 0 with none, 1 inherited
 ` + narrowRuleLine + `
 `
 	if buf.String() != want {
@@ -465,7 +465,7 @@ LICENSE                                          JSON                     94.4%
 a.go                                             MIT                           
 a.go                                             JSON                          
 ───────────────────────────────────────────────────────────────────────────────
-2 files checked: 1 with a licence, 0 with none, 1 inherits one
+2 files checked: 1 with a licence, 0 with none, 1 inherited
 ` + narrowRuleLine + `
 `
 	if buf.String() != want {
@@ -498,7 +498,7 @@ Path                                 Licence                      Note          
 ~very/deep/licenses/MIT-LICENSE      MIT                                                                96.7%
 vendor/very/deep/licenses/a.go       MIT                          ~very/deep/licenses/MIT-LICENSE            
 ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
-2 files checked: 1 with a licence, 0 with none, 1 inherits one
+2 files checked: 1 with a licence, 0 with none, 1 inherited
 ` + wideRuleLine + `
 `
 	if buf.String() != want {
@@ -848,14 +848,14 @@ func TestSummaryLineClauses(t *testing.T) {
 		inheritPlain("a.go"),
 		inheritPlain("b.go"),
 	})
-	if got, want := summaryLine(inherited.Results, true), "3 files checked: 1 with a licence, 0 with none, 2 inherit one"; got != want {
+	if got, want := summaryLine(inherited.Results, true), "3 files checked: 1 with a licence, 0 with none, 2 inherited"; got != want {
 		t.Errorf("inherit clause = %q, want %q", got, want)
 	}
 	if got, want := summaryLine(inherited.Results, false), "3 files checked: 1 with a licence, 2 with none"; got != want {
 		t.Errorf("inherit option off = %q, want %q", got, want)
 	}
 	one := NewReport([]FileResult{inheritLicence("LICENSE", "MIT"), inheritPlain("a.go")})
-	if got, want := summaryLine(one.Results, true), "2 files checked: 1 with a licence, 0 with none, 1 inherits one"; got != want {
+	if got, want := summaryLine(one.Results, true), "2 files checked: 1 with a licence, 0 with none, 1 inherited"; got != want {
 		t.Errorf("singular inherit clause = %q, want %q", got, want)
 	}
 }
@@ -865,7 +865,7 @@ func TestSummaryLineClauses(t *testing.T) {
 // files with a licence, with none, the licence files not identified and
 // the files that only inherit add up to the files checked.
 func TestSummaryLineSumRule(t *testing.T) {
-	re := regexp.MustCompile(`(\d+) files? checked: (\d+) with a licence, (\d+) with none(?:, (\d+) licence files? not identified)?(?:, (\d+) inherits? one)?`)
+	re := regexp.MustCompile(`(\d+) files? checked: (\d+) with a licence, (\d+) with none(?:, (\d+) licence files? not identified)?(?:, (\d+) inherited)?`)
 	sets := [][]FileResult{
 		sampleResults(),
 		spdxExpressionResults(),
@@ -968,6 +968,17 @@ func TestTruncateEnd(t *testing.T) {
 	}
 	if got := truncateEnd("abcdef", 0); got != "" {
 		t.Errorf("truncateEnd(\"abcdef\", 0) = %q, want empty", got)
+	}
+	// A cut that would fall just past a space trims the kept part,
+	// so the "~" never sits behind a trailing space.
+	if got := truncateEnd("GPL-3.0-or-later is fine", 18); got != "GPL-3.0-or-later~" {
+		t.Errorf("truncateEnd(\"GPL-3.0-or-later is fine\", 18) = %q, want \"GPL-3.0-or-later~\"", got)
+	}
+	if got := truncateEnd("MIT OR Apache-2.0 with", 19); got != "MIT OR Apache-2.0~" {
+		t.Errorf("truncateEnd(\"MIT OR Apache-2.0 with\", 19) = %q, want \"MIT OR Apache-2.0~\"", got)
+	}
+	if got := truncateEnd("a  b", 3); got != "a~" {
+		t.Errorf("truncateEnd(\"a  b\", 3) = %q, want \"a~\"", got)
 	}
 }
 

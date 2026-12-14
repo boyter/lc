@@ -4,6 +4,19 @@ This document explains what `lc` checks and how it decides. It replaces the
 old `NOTES.md` (detection rules, still current) and `what-we-look-at.md`
 (described 1.3; kept below as history).
 
+## Which files are read
+
+Directories are walked with `.git`, `.hg` and `.svn` always skipped, and
+`.gitignore` and `.ignore` rules obeyed unless `--no-gitignore` or
+`--no-ignore` says otherwise. Anything not named on the command line is
+reached by the walk; a path named directly is always scanned.
+
+A symlink to a file inside the tree is followed and read like the file it
+points at. Broken links, links in a loop, and links `lc` cannot follow —
+such as a link to a directory found inside a walk — are never opened:
+they are listed as not regular files, counted in the counts line and left
+out of every format's rows.
+
 ## Which file gets which detection
 
 The file name alone is not enough: it catches source code (`bsd_socket.c`,
@@ -166,7 +179,9 @@ licence further up could give a wrong answer. A licence-named file with no
 words in it is not a licence file and never blocks. Dual licensing is
 reported only where it is stated, never inferred from nesting. Stated and
 inherited licences are always kept apart; the table shows inheritance only
-with `--inherit`, JSON and CSV always carry it.
+with `--inherit`, JSON and CSV always carry it. The `spdx` and `spdx-json`
+output does not change with `--inherit`: an SPDX document records only
+what each file itself shows.
 
 ## The lines of a match
 
@@ -223,7 +238,7 @@ gets one row per distinct expression text. Unreadable, binary and
 not-regular files were not checked and get no row. The line at the end says how many files
 were checked and what became of them: how many have a licence and how
 many have none, with a clause for the licence files nothing was
-identified in, the files that only inherit one (`--inherit`), the files
+identified in, the files that only inherited one (`--inherit`), the files
 cut short, the binary files skipped, the unreadable files and the not
 regular files. The line is wrapped at ", " boundaries inside the rules
 when it is wider than the table.

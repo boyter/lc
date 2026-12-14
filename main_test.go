@@ -476,7 +476,8 @@ func TestLCUnreadableFile(t *testing.T) {
 }
 
 // TestLCUnknownFlag checks an unknown flag is bad usage: exit 2 with
-// cobra's own error text.
+// cobra's own "Error: ..." line and the pointer to the help, and never
+// the usage text. -h still prints the whole help (TestLCHelp).
 func TestLCUnknownFlag(t *testing.T) {
 	root := newTestTree(t)
 
@@ -484,11 +485,205 @@ func TestLCUnknownFlag(t *testing.T) {
 	if code != 2 {
 		t.Errorf("exit code = %d, want 2 for an unknown flag", code)
 	}
-	if !strings.Contains(stderr, "unknown flag") {
-		t.Errorf("stderr %q does not carry cobra's unknown flag text", stderr)
+	if !strings.HasPrefix(stderr, "Error: ") || !strings.Contains(stderr, "unknown flag") {
+		t.Errorf("stderr %q does not carry the \"Error: \" unknown flag text", stderr)
+	}
+	if !strings.Contains(stderr, "Run 'lc -h' for help.") {
+		t.Errorf("stderr %q does not point at the help", stderr)
+	}
+	if strings.Contains(stderr, "Usage:") {
+		t.Errorf("stderr %q carries the usage text, want only the error and the help pointer", stderr)
 	}
 	if stdout != "" {
 		t.Errorf("stdout %q is not empty", stdout)
+	}
+}
+
+// TestLCUsageErrorsCarryErrorPrefix checks the usage errors lc reports
+// itself, a bad -f value among them, print "Error: ..." and the help
+// pointer, never the usage text, and still exit 2.
+func TestLCUsageErrorsCarryErrorPrefix(t *testing.T) {
+	root := newTestTree(t)
+
+	stdout, stderr, code := runLC(t, root, "-f", "nonsense")
+	if code != 2 {
+		t.Errorf("exit code = %d, want 2 for a bad -f value", code)
+	}
+	if !strings.HasPrefix(stderr, "Error: ") {
+		t.Errorf("stderr %q does not start with \"Error: \"", stderr)
+	}
+	if !strings.Contains(stderr, "Run 'lc -h' for help.") {
+		t.Errorf("stderr %q does not point at the help", stderr)
+	}
+	if strings.Contains(stderr, "Usage:") {
+		t.Errorf("stderr %q carries the usage text", stderr)
+	}
+	if stdout != "" {
+		t.Errorf("stdout %q is not empty", stdout)
+	}
+}
+
+// TestLCHelpFlagText checks the help lines of --wide and -f carry the
+// wording they settled on: the Note column, and the case-insensitivity
+// of -f.
+func TestLCHelpFlagText(t *testing.T) {
+	stdout, stderr, code := runLC(t, t.TempDir(), "-h")
+	if code != 0 || stderr != "" {
+		t.Fatalf("exit code = %d, stderr %q", code, stderr)
+	}
+	for _, want := range []string{
+		"print the 109-column table with a Note column, instead of the 79-column one",
+		"(case-insensitive)",
+	} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("help does not contain %q", want)
+		}
+	}
+}
+
+// TestLCSpdxDocumentSettingsWarn checks --document-name,
+// --document-namespace and --package-name given with a non-SPDX format
+// print one "no effect" line each on stderr and leave the exit code
+// alone; with spdx or spdx-json they print nothing.
+func TestLCSpdxDocumentSettingsWarn(t *testing.T) {
+	root := newTestTree(t)
+
+	stdout, stderr, code := runLC(t, root, "-f", "tabular",
+		"--document-name", "doc", "--package-name", "pkg")
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr %q)", code, stderr)
+	}
+	want := "lc: --document-name has no effect with -f tabular (only spdx, spdx-json)\n" +
+		"lc: --package-name has no effect with -f tabular (only spdx, spdx-json)\n"
+	if stderr != want {
+		t.Errorf("stderr = %q, want %q", stderr, want)
+	}
+	if !strings.Contains(stdout, "MIT") {
+		t.Errorf("stdout %q does not report the scan", stdout)
+	}
+
+	_, stderr, code = runLC(t, root, "-f", "csv", "--document-namespace", "https://example.com/x")
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0", code)
+	}
+	if want := "lc: --document-namespace has no effect with -f csv (only spdx, spdx-json)\n"; stderr != want {
+		t.Errorf("stderr = %q, want %q", stderr, want)
+	}
+
+	for _, format := range []string{"spdx", "spdx-json", "SPDX-JSON"} {
+		_, stderr, code = runLC(t, root, "-f", format,
+			"--document-name", "doc", "--package-name", "pkg", "--document-namespace", "https://example.com/x")
+		if code != 0 {
+			t.Fatalf("-f %s: exit code = %d", format, code)
+		}
+		if stderr != "" {
+			t.Errorf("-f %s: stderr = %q, want empty", format, stderr)
+		}
+	}
+}
+
+// TestLCDocumentNamespace checks --document-namespace must be an
+// absolute URI: anything else is exit 2 before anything is scanned, a
+// valid one is used as the namespace, and empty keeps the random
+// default (pinned by TestLCSPDXTwoRuns).
+func TestLCDocumentNamespace(t *testing.T) {
+	root := newTestTree(t)
+
+	for _, bad := range []string{"not a uri", "example.com/no-scheme", "https://ex ample", "ftp"} {
+		stdout, stderr, code := runLC(t, root, "-f", "spdx", "--document-namespace", bad)
+		if code != 2 {
+			t.Errorf("--document-namespace %q exited %d, want 2", bad, code)
+		}
+		if !strings.Contains(stderr, "--document-namespace") {
+			t.Errorf("stderr %q does not name the flag", stderr)
+		}
+		if stdout != "" {
+			t.Errorf("stdout %q is not empty for the bad namespace %q", stdout, bad)
+		}
+	}
+
+	stdout, stderr, code := runLC(t, root, "-f", "spdx", "--document-namespace", "https://example.com/lc/test")
+	if code != 0 || stderr != "" {
+		t.Fatalf("exit code = %d, stderr %q", code, stderr)
+	}
+	if !strings.Contains(stdout, "DocumentNamespace: https://example.com/lc/test\n") {
+		t.Errorf("output does not use the given namespace:\n%s", stdout)
+	}
+}
+
+// TestLCSymlinks checks a symlink to a file inside the tree is
+// followed and scanned, and that broken links and loops are listed as
+// not regular files and never read: no row for them, a count for them,
+// and no error, so the exit code stays 0.
+func TestLCSymlinks(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks need privileges on Windows")
+	}
+	root := newTestTree(t)
+	if err := os.Symlink(filepath.Join(root, "a.go"), filepath.Join(root, "link.go")); err != nil {
+		t.Skipf("symlinks are not supported here: %v", err)
+	}
+	if err := os.Symlink(filepath.Join(root, "nowhere"), filepath.Join(root, "broken.go")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(root, "loopb"), filepath.Join(root, "loopa")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(root, "loopa"), filepath.Join(root, "loopb")); err != nil {
+		t.Fatal(err)
+	}
+
+	// The table lists the followed link with the licence it resolves
+	// to, never the broken link or the two loops, and counts the three
+	// as not regular files.
+	stdout, stderr, code := runLC(t, root)
+	if code != 0 || stderr != "" {
+		t.Fatalf("exit code = %d, stderr %q, want a clean run", code, stderr)
+	}
+	checkPathLine(t, stdout, "link.go")
+	for _, line := range strings.Split(stdout, "\n") {
+		if fields := strings.Fields(line); len(fields) > 0 {
+			switch fields[0] {
+			case "broken.go", "loopa", "loopb":
+				t.Errorf("table has a row for the link %q: %q", fields[0], line)
+			}
+		}
+	}
+	if !strings.Contains(stdout, "3 not regular files") {
+		t.Errorf("counts line %q does not count the three links as not regular", stdout)
+	}
+
+	// The csv confirms it per file: the link is a checked file with
+	// the MIT licence, the other three are not regular and carry no
+	// error.
+	csvColumns := []string{"path", "licenses", "confidence", "start_line", "end_line",
+		"expressions", "license_file", "truncated", "binary", "not_regular",
+		"inherited_licenses", "inherited_from", "error"}
+	stdout, stderr, code = runLC(t, root, "-f", "csv")
+	if code != 0 || stderr != "" {
+		t.Fatalf("exit code = %d, stderr %q", code, stderr)
+	}
+	rows := map[string][]string{}
+	for _, fields := range strings.Split(stdout, "\n") {
+		if row := strings.Split(fields, ","); len(row) == len(csvColumns) {
+			rows[row[0]] = row
+		}
+	}
+	link, ok := rows["link.go"]
+	if !ok {
+		t.Fatalf("csv has no row for link.go:\n%s", stdout)
+	}
+	if !strings.Contains(link[1], "MIT") || link[9] != "false" {
+		t.Errorf("link.go row = %v, want the MIT licence and not_regular false", link)
+	}
+	for _, name := range []string{"broken.go", "loopa", "loopb"} {
+		row, ok := rows[name]
+		if !ok {
+			t.Fatalf("csv has no row for %s:\n%s", name, stdout)
+		}
+		if row[9] != "true" || row[12] != "" {
+			t.Errorf("%s row = %v, want not_regular true and no error", name, row)
+		}
 	}
 }
 
@@ -650,14 +845,14 @@ func TestLCOutputNamingAnArgument(t *testing.T) {
 }
 
 // TestLCOutputMissingFolder checks -o into a folder that does not exist
-// is bad usage: exit 2 before anything is scanned.
+// is an output failure: exit 1 before anything is scanned.
 func TestLCOutputMissingFolder(t *testing.T) {
 	root := newTestTree(t)
 	out := filepath.Join(root, "no-such-folder", "out.json")
 
 	stdout, stderr, code := runLC(t, root, "-o", out)
-	if code != 2 {
-		t.Errorf("exit code = %d, want 2 for -o into a missing folder", code)
+	if code != 1 {
+		t.Errorf("exit code = %d, want 1 for -o into a missing folder", code)
 	}
 	if !strings.Contains(stderr, "does not exist") {
 		t.Errorf("stderr %q does not explain the problem", stderr)
@@ -667,14 +862,42 @@ func TestLCOutputMissingFolder(t *testing.T) {
 	}
 }
 
-// TestLCOutputDirectory checks -o naming a directory is bad usage:
-// exit 2.
+// TestLCOutputUnwritableFolder checks -o into a folder that cannot be
+// written to is an output failure: exit 1, with the reason on stderr.
+func TestLCOutputUnwritableFolder(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("running as root, chmod cannot make a folder unwritable")
+	}
+	if runtime.GOOS == "windows" {
+		t.Skip("folder permissions do not work this way on Windows")
+	}
+	root := newTestTree(t)
+	locked := filepath.Join(root, "locked")
+	if err := os.Mkdir(locked, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
+
+	stdout, stderr, code := runLC(t, root, "-o", filepath.Join(locked, "out.json"))
+	if code != 1 {
+		t.Errorf("exit code = %d, want 1 for -o into an unwritable folder (stderr %q)", code, stderr)
+	}
+	if stderr == "" {
+		t.Errorf("stderr is empty, want the write failure named")
+	}
+	if stdout != "" {
+		t.Errorf("stdout %q is not empty", stdout)
+	}
+}
+
+// TestLCOutputDirectory checks -o naming a directory is an output
+// failure: exit 1.
 func TestLCOutputDirectory(t *testing.T) {
 	root := newTestTree(t)
 
 	stdout, stderr, code := runLC(t, root, "-o", filepath.Join(root, "sub"))
-	if code != 2 {
-		t.Errorf("exit code = %d, want 2 for -o naming a directory", code)
+	if code != 1 {
+		t.Errorf("exit code = %d, want 1 for -o naming a directory", code)
 	}
 	if !strings.Contains(stderr, "is a directory") {
 		t.Errorf("stderr %q does not explain the problem", stderr)

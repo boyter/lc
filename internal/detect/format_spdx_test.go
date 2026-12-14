@@ -98,6 +98,7 @@ DocumentNamespace: https://spdx.org/spdxdocs/sample-fixed
 LicenseListVersion: %s
 Creator: %s
 Created: 2026-12-11T10:30:00Z
+DocumentComment: <text>lc could not read: ./gone.go</text>
 
 PackageName: sample
 SPDXID: SPDXRef-Package
@@ -174,6 +175,7 @@ func TestSPDXJSONExactOutput(t *testing.T) {
     ],
     "licenseListVersion": "%s"
   },
+  "comment": "lc could not read: ./gone.go",
   "packages": [
     {
       "name": "sample",
@@ -888,6 +890,12 @@ func TestSPDXLeavesOutUnreadable(t *testing.T) {
 	if !strings.Contains(pkg.Comment, "2 file(s)") {
 		t.Errorf("package comment = %q, want it to count the 2 unreadable files", pkg.Comment)
 	}
+	// The document comment names the files lc could not read, with
+	// the file name the entries would give, sorted; the not-regular
+	// file is not one of them.
+	if doc.Comment != "lc could not read: ./bad.txt, ./worse.txt" {
+		t.Errorf("document comment = %q, want the two unreadable file names", doc.Comment)
+	}
 
 	// A file with no SHA-1 cannot be in the document either: it is
 	// left out and counted with the unreadable ones.
@@ -901,6 +909,9 @@ func TestSPDXLeavesOutUnreadable(t *testing.T) {
 	}
 	if !strings.Contains(noSHA1.Packages[0].Comment, "2 file(s)") {
 		t.Errorf("package comment = %q, want it to count the unreadable and hashless files", noSHA1.Packages[0].Comment)
+	}
+	if noSHA1.Comment != "lc could not read: ./bad.txt, ./partial.txt" {
+		t.Errorf("document comment = %q, want it to name the hashless file too", noSHA1.Comment)
 	}
 }
 

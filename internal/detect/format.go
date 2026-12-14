@@ -262,7 +262,7 @@ type summaryCounts struct {
 
 // countSummary counts results for the counts line. inherit says
 // whether the --inherit option is on: only with it are files with no
-// licence of their own that inherit one counted as inheriting one,
+// licence of their own that inherited one counted as inherited,
 // instead of with none. A file with a match by any method, or stating
 // an SPDX expression with a licence id, known or not, has a licence;
 // a malformed line with no licence id does not.
@@ -299,7 +299,7 @@ func countSummary(results []FileResult, inherit bool) summaryCounts {
 // summaryLine returns the counts line of the tabular and summary
 // formats: "N files checked: A with a licence, B with none", then one
 // clause per count that is not zero, in this order: the licence files
-// nothing was identified in, the files that only inherit one (the
+// nothing was identified in, the files that inherited one (the
 // --inherit option only), the files cut short, the binary files
 // skipped, the unreadable files and the not regular files. The
 // clauses are the counts taken out of "with none", so A + B + C + D
@@ -312,11 +312,7 @@ func summaryLine(results []FileResult, inherit bool) string {
 		line += fmt.Sprintf(", %s not identified", plural(c.unidentified, "licence file", "licence files"))
 	}
 	if c.inherited > 0 {
-		if c.inherited == 1 {
-			line += ", 1 inherits one"
-		} else {
-			line += fmt.Sprintf(", %d inherit one", c.inherited)
-		}
+		line += fmt.Sprintf(", %d inherited", c.inherited)
 	}
 	if c.truncated > 0 {
 		line += fmt.Sprintf(", %d cut short", c.truncated)

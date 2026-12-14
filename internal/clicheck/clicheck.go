@@ -625,7 +625,7 @@ var (
 	reWith          = regexp.MustCompile(`(\d+) with a licence`)
 	reNone          = regexp.MustCompile(`(\d+) with none`)
 	reNotIdentified = regexp.MustCompile(`(\d+) licence files? not identified`)
-	reInherit       = regexp.MustCompile(`(\d+) inherits? one`)
+	reInherit       = regexp.MustCompile(`(\d+) inherited`)
 	reCutShort      = regexp.MustCompile(`(\d+) cut short`)
 	reBinary        = regexp.MustCompile(`(\d+) skipped \(binary\)`)
 	reUnreadable    = regexp.MustCompile(`(\d+) unreadable`)

@@ -110,6 +110,11 @@ GNU Affero General Public License v3.0 only. The Go module is
   `Apache-2.0 WITH LLVM-exception` no longer counts as plain Apache-2.0.
   A match lc found in text is recorded in the SPDX documents'
   `LicenseComments` with the conclusion left `NOASSERTION`.
+- An SPDX document names every file `lc` could not read: such files get
+  no entry (no checksum is possible) and the document-level comment
+  (`DocumentComment` in tag-value, `comment` in JSON) lists their paths,
+  sorted. `--inherit` changes no SPDX document: SPDX records only what
+  each file itself shows.
 - `check.sh` validates both SPDX formats with the official SPDX tools
   (`scripts/spdxcheck.sh`) when docker is present.
 - A match says how it was made: `Text`, `SPDX`, `Notice`, `notice in
@@ -134,7 +139,18 @@ GNU Affero General Public License v3.0 only. The Go module is
   (`-c`, `-dg`, `-fs`, `-lf`, `-pbl`, `-xbl`, `-dn`, `-pn`, `-dns`).
 - `--ci`, `--hidden`, `--inherit`, `--wide` are new.
 - Exit codes: 0 finished, 1 something could not be read or written or the
-  scan was interrupted, 2 bad usage (plan 1.4).
+  scan was interrupted, 2 bad usage (plan 1.4). Every output failure
+  exits 1: a missing `-o` folder, an `-o` naming a directory or an
+  unwritable one; only `-o` naming a path being checked stays a usage
+  conflict, exit 2.
+- `--document-namespace` must be an absolute URI (a scheme and a host or
+  an opaque part, no spaces); anything else exits 2.
+- Bad usage prints `Error: ...` and `Run 'lc -h' for help.` and nothing
+  else; the usage text is only printed by `-h`. `-f` is case-insensitive,
+  as the flag help says.
+- `--document-name`, `--document-namespace` or `--package-name` given
+  with a non-SPDX format prints one line per flag on stderr saying it
+  has no effect; the exit code is unchanged.
 - Ctrl-C or SIGTERM stops the scan cleanly and exits 1 with "interrupted";
   a second Ctrl-C kills it at once.
 - `--version` prints the commit and the licence list version.

@@ -86,7 +86,7 @@ Flags:
       --document-name string        name of the SPDX document [default: the package name]
       --document-namespace string   namespace of the SPDX document [default: a random one]
       --exclude-dir strings         directory names to skip [comma separated list: e.g. vendor,node_modules]
-  -f, --format string               set output format [tabular, json, csv, summary, spdx, spdx-json] (default "tabular")
+  -f, --format string               set output format [tabular, json, csv, summary, spdx, spdx-json] (case-insensitive) (default "tabular")
   -h, --help                        help for lc
       --hidden                      include hidden files
   -i, --include-ext strings         limit to file extensions [comma separated list: e.g. go,java,js,c,cpp]
@@ -97,12 +97,15 @@ Flags:
   -o, --output string               write results to a file
       --package-name string         name of the SPDX package [default: the base name of the package root]
   -v, --version                     version for lc
-      --wide                        print the 109-column table with notes in full, instead of the 79-column one
+      --wide                        print the 109-column table with a Note column, instead of the 79-column one
 ```
 
 With no arguments `lc` scans the current directory. `.git`, `.hg` and `.svn`
 are always skipped; `.gitignore` and `.ignore` rules are obeyed unless
-`--no-gitignore` or `--no-ignore` is given.
+`--no-gitignore` or `--no-ignore` is given. A symlink to a file inside the
+tree is followed and scanned like the file it points at; broken links,
+loops and links `lc` cannot follow (such as a link to a directory found
+inside the tree) are listed as not regular files and never read.
 
 | Flag | What it does |
 |---|---|
@@ -177,7 +180,7 @@ were not checked and get no row; the footer counts them. Then a counts
 line between the closing rule and the final rule: "N files checked: A
 with a licence, B with none", then one clause per count not zero, in
 order: the licence files nothing was identified in, the files that only
-inherit one (with `--inherit`), the files cut short, the binary files
+inherited one (with `--inherit`), the files cut short, the binary files
 skipped, the unreadable files and the not regular files. The first two
 of those clauses are taken out of B, so A plus B plus them is N. The
 line is wrapped at ", " boundaries inside the rules when it is wider
@@ -281,7 +284,7 @@ README.md                                        MIT
 src/main.go                                      Apache-2.0              100.0%
 src/util.py                                      Apache-2.0               90.0%
 ───────────────────────────────────────────────────────────────────────────────
-4 files checked: 3 with a licence, 0 with none, 1 inherits one
+4 files checked: 3 with a licence, 0 with none, 1 inherited
 ───────────────────────────────────────────────────────────────────────────────
 ```
 
@@ -302,7 +305,7 @@ README.md                            MIT                          LICENSE
 src/main.go                          Apache-2.0                                                        100.0%
 src/util.py                          Apache-2.0                   notice                                90.0%
 ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
-4 files checked: 3 with a licence, 0 with none, 1 inherits one
+4 files checked: 3 with a licence, 0 with none, 1 inherited
 ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
 ```
 
@@ -368,8 +371,11 @@ $ lc -f csv -o results.csv .
 ```
 
 `spdx` and `spdx-json` write an SPDX 2.3 document, in tag-value or JSON,
-with an MD5, SHA1 and SHA256 checksum of every file. The output is not
-reproducible between runs: the `Created:` field is the time of the run,
+with an MD5, SHA1 and SHA256 checksum of every file. `--inherit` does not
+change the SPDX output: SPDX records only what each file itself shows.
+Files `lc` could not read get no entry, and the document comment names
+them. The output is not reproducible between runs: the `Created:` field
+is the time of the run,
 and the document namespace is random by default. Pinning
 `--document-namespace` removes only the namespace; `Created:` still
 differs. `SOURCE_DATE_EPOCH` is not honoured. `check.sh` validates both

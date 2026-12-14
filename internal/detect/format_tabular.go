@@ -334,12 +334,13 @@ func shortenPath(p string, w int) string {
 
 // truncateEnd returns s for a column w columns wide: when s fits the
 // column it is returned unchanged, otherwise clusters are dropped off
-// the end until what is left fits in w-1 display columns and "~" is
-// appended as the last character. The start of a licence id is the
-// informative part, so it is the end that is cut, as paths are cut from
-// the front. The cut is by display column and by grapheme cluster, as
-// shortenPath is, and never leaves a dangling combining mark or
-// joiner.
+// the end until what is left fits in w-1 display columns, the trailing
+// spaces of what is kept are trimmed, and "~" is appended as the last
+// character, so a cut never leaves "GPL-3.0-or-later ~" behind. The
+// start of a licence id is the informative part, so it is the end that
+// is cut, as paths are cut from the front. The cut is by display column
+// and by grapheme cluster, as shortenPath is, and never leaves a
+// dangling combining mark or joiner.
 func truncateEnd(s string, w int) string {
 	if len(s) <= w {
 		return s
@@ -363,7 +364,11 @@ func truncateEnd(s string, w int) string {
 		used += cw
 		off += len(g.Value())
 	}
-	return s[:off] + "~"
+	// A cut that falls just past a space would print a trailing space
+	// before the "~"; the kept part is trimmed so the mark sits against
+	// the text. The cell is padded again afterwards, so the column
+	// width does not change.
+	return strings.TrimRight(s[:off], " ") + "~"
 }
 
 // displayWidth returns s in terminal display columns: the sum of the

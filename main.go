@@ -8,11 +8,13 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"strings"
 	"syscall"
+	"unicode"
 
 	"github.com/boyter/lc/v2/processor"
 	"github.com/spf13/cobra"
@@ -75,6 +77,10 @@ func run() int {
 	// between the examples and the flags, which cobra's default
 	// usage template has no place for, so the template is set here.
 	rootCmd.SetUsageTemplate(usageTemplate)
+	// Bad usage prints "Error: ..." (cobra's own line) and a pointer
+	// to the help, never the usage text: -h still prints the whole
+	// help.
+	rootCmd.SilenceUsage = true
 
 	cmdFlags := rootCmd.PersistentFlags()
 
@@ -131,7 +137,7 @@ func run() int {
 		&flags.Wide,
 		"wide",
 		false,
-		"print the 109-column table with notes in full, instead of the 79-column one",
+		"print the 109-column table with a Note column, instead of the 79-column one",
 	)
 	cmdFlags.BoolVar(
 		&flags.CI,
@@ -144,7 +150,7 @@ func run() int {
 		"format",
 		"f",
 		"tabular",
-		"set output format ["+strings.Join(processor.FormatNames(), ", ")+"]",
+		"set output format ["+strings.Join(processor.FormatNames(), ", ")+"] (case-insensitive)",
 	)
 	cmdFlags.StringVarP(
 		&flags.Output,
@@ -173,11 +179,21 @@ func run() int {
 	)
 
 	if err := rootCmd.ExecuteContext(ctx); err != nil {
-		// Cobra has already printed its own error text and usage, as it
-		// does for an unknown flag. Anything it rejects is bad usage.
+		// Cobra has printed its own "Error: ..." line; anything it
+		// rejects is bad usage, and the pointer to the help follows.
+		fmt.Fprintln(os.Stderr, "Run 'lc -h' for help.")
 		return exitUsage
 	}
 	return exitCode
+}
+
+// usageFail reports bad usage the way cobra reports its own errors:
+// "Error: ..." and a pointer to the help, never the usage text, and
+// the usage exit code.
+func usageFail(err error) int {
+	fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+	fmt.Fprintln(os.Stderr, "Run 'lc -h' for help.")
+	return exitUsage
 }
 
 // examples is the Examples section of the help text: each example is a
@@ -256,16 +272,34 @@ type flagValues struct {
 }
 
 // work scans what args names and returns the exit code: read failures,
-// including a path argument that could not be read, and an interrupted
-// scan (Ctrl-C), exit 1; bad flag values exit 2. The results are formatted once, at the end, to stdout
+// including a path argument that could not be read, output failures
+// and an interrupted scan (Ctrl-C), exit 1; bad flag values exit 2.
+// The results are formatted once, at the end, to stdout
 // or, with --output, to a file written only after the whole scan, so a
 // second run gives the same bytes as the first.
 func work(cmd *cobra.Command, args []string, options *processor.Options, flags *flagValues) int {
 	// The SPDX formats hash every file: only they show the hashes, so
 	// only they ask the scanner for them. The file is still read once:
 	// the hashes are computed as the scan reads each file.
-	if strings.EqualFold(flags.Format, "spdx") || strings.EqualFold(flags.Format, "spdx-json") {
+	spdxFormat := strings.EqualFold(flags.Format, "spdx") || strings.EqualFold(flags.Format, "spdx-json")
+	if spdxFormat {
 		options.Hashes = true
+	}
+	// The SPDX document settings have no effect on any other format;
+	// say so once per flag given, on stderr, without changing the
+	// exit code.
+	if !spdxFormat {
+		for _, name := range []string{"document-name", "document-namespace", "package-name"} {
+			if cmd.Flags().Changed(name) {
+				fmt.Fprintf(os.Stderr, "lc: --%s has no effect with -f %s (only spdx, spdx-json)\n", name, flags.Format)
+			}
+		}
+	}
+	// The namespace of an SPDX document must be an absolute URI: a
+	// scheme and a host or an opaque part, no spaces. Empty keeps the
+	// random default.
+	if err := checkDocumentNamespace(flags.DocumentNamespace); err != nil {
+		return usageFail(err)
 	}
 	// The SPDX file names are relative to the package root: the
 	// directory every argument lives in. The default package name is
@@ -287,18 +321,23 @@ func work(cmd *cobra.Command, args []string, options *processor.Options, flags *
 		DocumentNamespace: flags.DocumentNamespace,
 	})
 	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return exitUsage
+		return usageFail(err)
 	}
 
 	// The output file is checked before anything is scanned: writing
 	// results must never overwrite a file that was asked to be checked,
-	// or fail somewhere in the middle of a long scan.
+	// or fail somewhere in the middle of a long scan. Naming a path
+	// being checked is bad usage, exit 2; a folder that does not exist
+	// or an output that is a directory is an output failure, exit 1,
+	// like any other failure to write the results.
 	var outputInfo os.FileInfo
 	if flags.Output != "" && flags.Output != "-" {
-		if err := checkOutput(flags.Output, args); err != nil {
+		if err := checkOutputConflict(flags.Output, args); err != nil {
+			return usageFail(err)
+		}
+		if err := checkOutputPath(flags.Output); err != nil {
 			fmt.Fprintln(os.Stderr, err)
-			return exitUsage
+			return exitRead
 		}
 		if info, err := os.Stat(flags.Output); err == nil {
 			outputInfo = info
@@ -306,8 +345,7 @@ func work(cmd *cobra.Command, args []string, options *processor.Options, flags *
 	}
 
 	if options.MaxSize < 1 {
-		fmt.Fprintf(os.Stderr, "--max-size must be at least 1, got %d\n", options.MaxSize)
-		return exitUsage
+		return usageFail(fmt.Errorf("--max-size must be at least 1, got %d", options.MaxSize))
 	}
 
 	options.Paths = args
@@ -419,10 +457,11 @@ func spdxPathInside(dir, p string) bool {
 	return rel != ".." && rel != "." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
-// checkOutput reports bad usage around the --output file: it must not be
-// one of the paths to check, it must not be a directory, and the folder
-// it goes in must exist.
-func checkOutput(output string, args []string) error {
+// checkOutputConflict reports the bad usage around the --output file:
+// it must not be one of the paths to check. That is a usage conflict,
+// exit 2; everything else about the output file is an output failure,
+// exit 1, checked by checkOutputPath.
+func checkOutputConflict(output string, args []string) error {
 	for _, arg := range args {
 		if filepath.Clean(arg) == filepath.Clean(output) {
 			return fmt.Errorf("output file %q is also a path to check", output)
@@ -433,6 +472,12 @@ func checkOutput(output string, args []string) error {
 			return fmt.Errorf("output file %q is also a path to check", output)
 		}
 	}
+	return nil
+}
+
+// checkOutputPath reports an --output file lc cannot write to: it must
+// not be a directory, and the folder it goes in must exist.
+func checkOutputPath(output string) error {
 	if info, err := os.Stat(output); err == nil && info.IsDir() {
 		return fmt.Errorf("output %q is a directory", output)
 	}
@@ -441,6 +486,24 @@ func checkOutput(output string, args []string) error {
 			return fmt.Errorf("output directory %q does not exist", filepath.Dir(output))
 		}
 		return fmt.Errorf("output directory %q cannot be used: %w", filepath.Dir(output), err)
+	}
+	return nil
+}
+
+// checkDocumentNamespace checks the --document-namespace value: empty
+// keeps the random default, otherwise it must be an absolute URI:
+// url.Parse must accept it and it must carry a scheme and a host or an
+// opaque part, with no spaces anywhere.
+func checkDocumentNamespace(namespace string) error {
+	if namespace == "" {
+		return nil
+	}
+	if strings.ContainsFunc(namespace, unicode.IsSpace) {
+		return fmt.Errorf("--document-namespace must be an absolute URI without spaces, got %q", namespace)
+	}
+	u, err := url.Parse(namespace)
+	if err != nil || u.Scheme == "" || (u.Host == "" && u.Opaque == "") {
+		return fmt.Errorf("--document-namespace must be an absolute URI (a scheme and a host or an opaque part), got %q", namespace)
 	}
 	return nil
 }

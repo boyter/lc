@@ -143,7 +143,8 @@ type spdxExtractedLicence struct {
 // one built from the package name, and Created to now. Results that could not be
 // read, files without an SHA-1 or not regular files are left out; when
 // any file with an Err or without an SHA-1 was left out, the package
-// says how many.
+// says how many and the document comment names the files lc could not
+// read, as the file entries would have named them.
 func newSpdxDocument(report Report, options FormatOptions) *spdxDocument {
 	packageName := options.PackageName
 	documentName := options.DocumentName
@@ -166,11 +167,13 @@ func newSpdxDocument(report Report, options FormatOptions) *spdxDocument {
 	}
 
 	var files []FileResult
+	var unreadable []string
 	errFiles := 0
 	for _, r := range report.Results {
 		switch {
 		case r.Err != nil:
 			errFiles++
+			unreadable = append(unreadable, r.Path)
 		case r.NotRegular:
 			// Left out, but not counted: it was not a read failure.
 		case r.SHA1 == "":
@@ -178,6 +181,7 @@ func newSpdxDocument(report Report, options FormatOptions) *spdxDocument {
 			// without one is left out and counted with the unreadable
 			// ones in the package comment.
 			errFiles++
+			unreadable = append(unreadable, r.Path)
 		default:
 			files = append(files, r)
 		}
@@ -210,6 +214,17 @@ func newSpdxDocument(report Report, options FormatOptions) *spdxDocument {
 	if errFiles > 0 {
 		pkg.Comment = fmt.Sprintf("%d file(s) could not be read and are not part of this package.", errFiles)
 	}
+	// The document comment names every file left out for lack of a
+	// checksum, with the file name the file entries would have given
+	// it, sorted and distinct so the list is deterministic.
+	var comment string
+	if len(unreadable) > 0 {
+		names := make([]string, 0, len(unreadable))
+		for _, path := range unreadable {
+			names = append(names, spdxFileName(path, root))
+		}
+		comment = "lc could not read: " + strings.Join(spdxSortedDistinct(names), ", ")
+	}
 	if len(docFiles) > 0 {
 		// The spec: the verification code and the licence info from
 		// files are only present when the files were analysed.
@@ -233,6 +248,7 @@ func newSpdxDocument(report Report, options FormatOptions) *spdxDocument {
 		SPDXID:      spdxDocumentID,
 		Name:        spdxEscapeName(documentName),
 		Namespace:   namespace,
+		Comment:     comment,
 		Creation: spdxCreationInfo{
 			Created:  created.UTC().Format(time.RFC3339),
 			Creators: []string{spdxCreator()},

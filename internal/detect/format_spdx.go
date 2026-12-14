@@ -69,6 +69,9 @@ func writeSpdxTagValue(w io.Writer, doc *spdxDocument) error {
 	field("LicenseListVersion", doc.Creation.LicenseListVersion)
 	field("Creator", doc.Creation.Creators[0])
 	field("Created", doc.Creation.Created)
+	if doc.Comment != "" {
+		free("DocumentComment", doc.Comment)
+	}
 
 	for _, pkg := range doc.Packages {
 		b.WriteByte('\n')

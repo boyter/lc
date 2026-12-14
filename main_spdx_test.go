@@ -156,3 +156,87 @@ func TestLCSPDXFileNames(t *testing.T) {
 		})
 	}
 }
+
+// TestLCSPDXNamesUnreadableFiles checks the document-level comment of
+// both SPDX formats names the files lc could not read, with the file
+// name the file entries would give, while the unreadable file itself
+// has no entry: a checksum is impossible for it.
+func TestLCSPDXNamesUnreadableFiles(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("running as root, chmod 0o000 does not make a file unreadable")
+	}
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "a.go"), []byte("// SPDX-License-Identifier: MIT\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	secret := filepath.Join(root, "secret.go")
+	if err := os.WriteFile(secret, []byte("// SPDX-License-Identifier: MIT\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(secret, 0o000); err != nil {
+		t.Fatal(err)
+	}
+
+	stdout, _, code := runLC(t, root, "-f", "spdx")
+	if code != 1 {
+		t.Fatalf("exit code = %d, want 1 for the unreadable file", code)
+	}
+	if !strings.Contains(stdout, "DocumentComment: <text>lc could not read: ./secret.go</text>\n") {
+		t.Errorf("tag-value output has no document comment naming ./secret.go:\n%s", stdout)
+	}
+	if strings.Contains(stdout, "FileName: ./secret.go") {
+		t.Errorf("the unreadable file has a file entry:\n%s", stdout)
+	}
+
+	stdout, _, code = runLC(t, root, "-f", "spdx-json")
+	if code != 1 {
+		t.Fatalf("exit code = %d, want 1 for the unreadable file", code)
+	}
+	if !strings.Contains(stdout, `"comment": "lc could not read: ./secret.go"`) {
+		t.Errorf("JSON output has no document comment naming ./secret.go:\n%s", stdout)
+	}
+}
+
+// TestLCSPDXInheritDoesNotChangeDocument checks --inherit changes no
+// SPDX document: SPDX records only what each file itself shows, so the
+// documents of a run with and without the flag are the same but for
+// the time and the random namespace.
+func TestLCSPDXInheritDoesNotChangeDocument(t *testing.T) {
+	root := t.TempDir()
+	files := map[string]string{
+		"LICENSE": messyMIT,
+		"a.go":    "package a\n",
+	}
+	for name, content := range files {
+		path := filepath.Join(root, filepath.FromSlash(name))
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	strip := func(out string) string {
+		var kept []string
+		for _, line := range strings.Split(out, "\n") {
+			lower := strings.ToLower(line)
+			if strings.Contains(lower, "created") || strings.Contains(lower, "namespace") {
+				continue
+			}
+			kept = append(kept, line)
+		}
+		return strings.Join(kept, "\n")
+	}
+
+	for _, format := range []string{"spdx", "spdx-json"} {
+		base, stderr, code := runLC(t, root, "-f", format)
+		if code != 0 || stderr != "" {
+			t.Fatalf("-f %s: exit code = %d, stderr %q", format, code, stderr)
+		}
+		inherited, stderr, code := runLC(t, root, "-f", format, "--inherit")
+		if code != 0 || stderr != "" {
+			t.Fatalf("-f %s --inherit: exit code = %d, stderr %q", format, code, stderr)
+		}
+		if strip(base) != strip(inherited) {
+			t.Errorf("-f %s: --inherit changed the document:\n%s\n---\n%s", format, base, inherited)
+		}
+	}
+}
