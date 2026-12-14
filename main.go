@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 	"unicode"
@@ -81,6 +82,9 @@ func run() int {
 	// to the help, never the usage text: -h still prints the whole
 	// help.
 	rootCmd.SilenceUsage = true
+	rootCmd.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {
+		return flagValueError(err)
+	})
 
 	cmdFlags := rootCmd.PersistentFlags()
 
@@ -137,7 +141,7 @@ func run() int {
 		&flags.Wide,
 		"wide",
 		false,
-		"print the 109-column table with a Note column (how each licence was found, or with --inherit its licence file), not the 79-column one",
+		"print the 109-column table with a Note column (how a licence was found when not from its full text or an SPDX line, or with --inherit the licence file it came from), not the 79-column one",
 	)
 	cmdFlags.BoolVar(
 		&flags.CI,
@@ -177,7 +181,6 @@ func run() int {
 		"",
 		"namespace of the SPDX document [default: a random one] (spdx formats only)",
 	)
-
 	if err := rootCmd.ExecuteContext(ctx); err != nil {
 		// Cobra has printed its own "Error: ..." line; anything it
 		// rejects is bad usage, and the pointer to the help follows.
@@ -185,6 +188,37 @@ func run() int {
 		return exitUsage
 	}
 	return exitCode
+}
+
+// badFlagValue matches the pflag error for a flag value it cannot
+// read, with or without the shorthand, and its strconv cause:
+//
+//	invalid argument "maybe" for "-w, --wide" flag: strconv.ParseBool: parsing "maybe": invalid syntax
+//	invalid argument "abc" for "--max-size" flag: strconv.ParseInt: parsing "abc": invalid syntax
+//	invalid argument "99999999999999999999" for "--max-size" flag: strconv.ParseInt: parsing "...": value out of range
+var badFlagValue = regexp.MustCompile(`^invalid argument "(.*)" for "(?:-\w, )?--(\S+)" flag: strconv\.Parse(Int|Bool): parsing "(.*)": (invalid syntax|value out of range)$`)
+
+// flagValueError says pflag's raw text of strconv in lc's words;
+// anything it does not recognise passes through unchanged.
+func flagValueError(err error) error {
+	m := badFlagValue.FindStringSubmatch(err.Error())
+	if m == nil {
+		return err
+	}
+	// m[1] the value given, m[2] the flag, m[3] ParseInt or ParseBool,
+	// m[4] the value again (pflag's own text repeats it), m[5] the
+	// cause.
+	value, name, kind, cause := m[1], m[2], m[3], m[5]
+	switch kind {
+	case "Int":
+		if cause == "value out of range" {
+			return fmt.Errorf("--%s %q is too large", name, value)
+		}
+		return fmt.Errorf("--%s must be a whole number of bytes, got %q", name, value)
+	case "Bool":
+		return fmt.Errorf("--%s must be true or false, got %q", name, value)
+	}
+	return err
 }
 
 // usageFail reports bad usage the way cobra reports its own errors:
@@ -285,7 +319,7 @@ type flagValues struct {
 
 // work scans what args names and returns the exit code: read failures,
 // including a path argument that could not be read, output failures
-// and an interrupted scan (Ctrl-C), exit 1; bad flag values exit 2.
+// and an interrupted scan (Ctrl-C), exit 1; bad usage, exit 2.
 // The results are formatted once, at the end, to stdout
 // or, with --output, to a file written only after the whole scan, so a
 // second run gives the same bytes as the first.
@@ -297,21 +331,49 @@ func work(cmd *cobra.Command, args []string, options *processor.Options, flags *
 	if spdxFormat {
 		options.Hashes = true
 	}
-	// The SPDX document settings have no effect on any other format;
-	// say so once per flag given, on stderr, without changing the
-	// exit code.
+	// A flag the chosen format cannot change is said to have no effect,
+	// once per flag, on stderr, and the exit code is left alone.
+	warnNoEffect := func(name, why string) {
+		fmt.Fprintf(os.Stderr, "lc: --%s has no effect with -f %s (%s)\n", name, flags.Format, why)
+	}
 	if !spdxFormat {
+		// The SPDX document settings do nothing outside the SPDX
+		// formats.
 		for _, name := range []string{"document-name", "document-namespace", "package-name"} {
 			if cmd.Flags().Changed(name) {
-				fmt.Fprintf(os.Stderr, "lc: --%s has no effect with -f %s (only spdx, spdx-json)\n", name, flags.Format)
+				warnNoEffect(name, "only spdx, spdx-json")
 			}
+		}
+	}
+	// Only the tables have a Note column and a rule, so --wide and
+	// --ci change the tabular format alone.
+	if !strings.EqualFold(flags.Format, "tabular") {
+		if flags.Wide {
+			warnNoEffect("wide", "only tabular")
+		}
+		if flags.CI {
+			warnNoEffect("ci", "only tabular")
+		}
+	}
+	// --inherit changes the two tables. JSON and CSV always carry the
+	// inherited licences, and SPDX says only what each file shows.
+	if flags.Inherit {
+		switch {
+		case strings.EqualFold(flags.Format, "json"), strings.EqualFold(flags.Format, "csv"):
+			warnNoEffect("inherit", "inheritance is always in json and csv")
+		case spdxFormat:
+			warnNoEffect("inherit", "spdx records only what each file shows")
 		}
 	}
 	// The namespace of an SPDX document must be an absolute URI: a
 	// scheme and a host or an opaque part, no spaces. Empty keeps the
-	// random default.
-	if err := checkDocumentNamespace(flags.DocumentNamespace); err != nil {
-		return usageFail(err)
+	// random default. It is checked for the SPDX formats only: any
+	// other format has already been told the flag has no effect, and
+	// an unused value is not worth failing on.
+	if spdxFormat {
+		if err := checkDocumentNamespace(flags.DocumentNamespace); err != nil {
+			return usageFail(err)
+		}
 	}
 	// The SPDX file names are relative to the package root: the
 	// directory every argument lives in. The default package name is

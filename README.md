@@ -99,7 +99,7 @@ Flags:
   -o, --output string               write results to a file
       --package-name string         name of the SPDX package [default: the base name of the package root] (spdx formats only)
   -v, --version                     version for lc
-      --wide                        print the 109-column table with a Note column (how each licence was found, or with --inherit its licence file), not the 79-column one
+      --wide                        print the 109-column table with a Note column (how a licence was found when not from its full text or an SPDX line, or with --inherit the licence file it came from), not the 79-column one
 ```
 
 With no arguments `lc` scans the current directory. `.git`, `.hg` and `.svn`
@@ -114,7 +114,7 @@ inside the tree) are listed as not regular files and never read.
 | `-f`, `--format` | Output format: `tabular` (default), `json`, `csv`, `summary`, `spdx` or `spdx-json`. |
 | `-o`, `--output` | Write the results to a file instead of stdout (`-` means stdout). The file is written once, after the whole scan, and replaces what was there. |
 | `--inherit` | Show the licence each file inherits from the nearest identified licence file in its folder or a parent folder. The table gives each inherited id a row of its own with the confidence left blank; `--wide` puts the path of the licence file in the Note column. |
-| `--wide` | Print the fixed 109-column table, like `scc`'s wide table: fixed column widths, a long licence or note cut at the end with `~`, a path shortened from the front. |
+| `--wide` | Print the fixed 109-column table, like `scc`'s wide table: fixed column widths, a long licence or note cut at the end with `~`, a path shortened from the front. The Note column says how a licence was found when it did not come from its full text or an `SPDX-License-Identifier:` line (`notice`, `notice in README`, `named in README`, `named`, `cut short`, `unknown licence`, `malformed`), or, with `--inherit`, the licence file the id came from. |
 | `--ci` | Draw the table rules with ASCII `-` instead of `─`, in both table widths, for logs that are not UTF-8. |
 | `-i`, `--include-ext` | Only check files with these extensions. Licence-named files are still checked. |
 | `--exclude-dir` | Directory names to skip. |
@@ -417,6 +417,13 @@ own statement, so it is concluded as written
 | 1 | A file could not be read, the licence data failed to load, the results could not be written, or the scan was interrupted with Ctrl-C (`Error: interrupted` on stderr). A second Ctrl-C kills the process at once, which the shell reports as 130. |
 | 2 | Bad usage: an unknown flag, an unknown format, or a value like `--max-size 0`. |
 
+A flag the chosen format cannot change prints one line per flag on stderr
+and the run finishes with 0: `--document-name`, `--document-namespace` and
+`--package-name` outside the SPDX formats (`only spdx, spdx-json`),
+`--wide` and `--ci` outside `tabular` (`only tabular`), and `--inherit`
+with `json` or `csv` (inheritance is always in both) and with the SPDX
+formats (SPDX records only what each file shows).
+
 ```
 $ lc nope
 nope: no such file or directory
@@ -433,6 +440,18 @@ $ echo $?
 
 $ lc --max-size 0
 --max-size must be at least 1, got 0
+$ echo $?
+2
+
+$ lc --max-size abc
+Error: --max-size must be a whole number of bytes, got "abc"
+Run 'lc -h' for help.
+$ echo $?
+2
+
+$ lc --wide=maybe
+Error: --wide must be true or false, got "maybe"
+Run 'lc -h' for help.
 $ echo $?
 2
 ```

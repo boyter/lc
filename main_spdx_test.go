@@ -3,6 +3,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -231,9 +232,12 @@ func TestLCSPDXInheritDoesNotChangeDocument(t *testing.T) {
 		if code != 0 || stderr != "" {
 			t.Fatalf("-f %s: exit code = %d, stderr %q", format, code, stderr)
 		}
+		// The flag does nothing here, so lc says so on stderr and
+		// leaves the exit code alone; the document must be the same.
+		warning := fmt.Sprintf("lc: --inherit has no effect with -f %s (spdx records only what each file shows)\n", format)
 		inherited, stderr, code := runLC(t, root, "-f", format, "--inherit")
-		if code != 0 || stderr != "" {
-			t.Fatalf("-f %s --inherit: exit code = %d, stderr %q", format, code, stderr)
+		if code != 0 || stderr != warning {
+			t.Fatalf("-f %s --inherit: exit code = %d, stderr %q, want %q", format, code, stderr, warning)
 		}
 		if strip(base) != strip(inherited) {
 			t.Errorf("-f %s: --inherit changed the document:\n%s\n---\n%s", format, base, inherited)

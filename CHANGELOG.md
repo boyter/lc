@@ -147,7 +147,8 @@ GNU Affero General Public License v3.0 only. The Go module is
   unwritable one; only `-o` naming a path being checked stays a usage
   conflict, exit 2.
 - `--document-namespace` must be an absolute URI (a scheme and a host or
-  an opaque part, no spaces); anything else exits 2.
+  an opaque part, no spaces); for the SPDX formats anything else exits 2.
+  A format that ignores the flag only says so, see below.
 - Bad usage prints `Error: ...` and `Run 'lc -h' for help.` and nothing
   else; the usage text is only printed by `-h`. `-f` is case-insensitive,
   as the flag help says. Output failures (a missing `-o` folder, `-o`
@@ -156,7 +157,18 @@ GNU Affero General Public License v3.0 only. The Go module is
   Per-file failures stay a bare "path: error" line.
 - `--document-name`, `--document-namespace` or `--package-name` given
   with a non-SPDX format prints one line per flag on stderr saying it
-  has no effect; the exit code is unchanged.
+  has no effect; the exit code is unchanged. So do `--wide` and `--ci`
+  given with any format but `tabular` (`only tabular`), and `--inherit`
+  given with `json` or `csv`, where inheritance is always reported
+  (`inheritance is always in json and csv`), and with the SPDX formats,
+  which record only what each file shows (`spdx records only what each
+  file shows`).
+- `--max-size` and every boolean flag, `--help` and `--version` included,
+  are read by lc, so a value lc cannot read is named in lc's words instead
+  of the raw text of strconv: `--max-size must be a whole number of bytes,
+  got "abc"`, a value too large for an int64 `--max-size "99999999999999999999"
+  is too large`, and `--binary must be true or false, got "maybe"`. All
+  exit 2, with the pointer to the help.
 - Ctrl-C or SIGTERM stops the scan cleanly and exits 1 with
   "Error: interrupted"; a second Ctrl-C kills it at once.
 - `--version` prints the commit and the licence list version.

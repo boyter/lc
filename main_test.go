@@ -534,7 +534,7 @@ func TestLCHelpFlagText(t *testing.T) {
 		t.Fatalf("exit code = %d, stderr %q", code, stderr)
 	}
 	for _, want := range []string{
-		"print the 109-column table with a Note column (how each licence was found, or with --inherit its licence file), not the 79-column one",
+		"print the 109-column table with a Note column (how a licence was found when not from its full text or an SPDX line, or with --inherit the licence file it came from), not the 79-column one",
 		"(case-insensitive)",
 		"(licence-named files are always checked)",
 		"bytes read from each file; text past this is not checked (default 100000)",
@@ -547,6 +547,210 @@ func TestLCHelpFlagText(t *testing.T) {
 		if !strings.Contains(stdout, want) {
 			t.Errorf("help does not contain %q", want)
 		}
+	}
+}
+
+// TestLCSpdxFlagsWarnWithOtherFormats checks the flags that only the
+// tables or only the SPDX formats use warn, one line each on stderr,
+// when they are given with a format they cannot change, and stay
+// silent for the format they do change: --wide and --ci are the tables
+// alone, --inherit the two tables, since JSON and CSV always carry the
+// inherited licences and SPDX records only what each file shows.
+func TestLCFlagsThatDoNotApplyWarn(t *testing.T) {
+	root := newTestTree(t)
+
+	// The tables alone.
+	for _, format := range []string{"json", "csv", "summary", "spdx", "spdx-json"} {
+		_, stderr, code := runLC(t, root, "-f", format, "--wide", "--ci")
+		if code != 0 {
+			t.Fatalf("-f %s: exit code = %d, want 0", format, code)
+		}
+		want := fmt.Sprintf("lc: --wide has no effect with -f %s (only tabular)\n"+
+			"lc: --ci has no effect with -f %s (only tabular)\n", format, format)
+		if stderr != want {
+			t.Errorf("-f %s: stderr = %q, want %q", format, stderr, want)
+		}
+	}
+
+	// The SPDX formats.
+	for _, format := range []string{"spdx", "spdx-json"} {
+		_, stderr, code := runLC(t, root, "-f", format, "--inherit")
+		if code != 0 {
+			t.Fatalf("-f %s: exit code = %d, want 0", format, code)
+		}
+		if want := fmt.Sprintf("lc: --inherit has no effect with -f %s (spdx records only what each file shows)\n", format); stderr != want {
+			t.Errorf("-f %s: stderr = %q, want %q", format, stderr, want)
+		}
+	}
+
+	// JSON and CSV always carry inheritance.
+	for _, format := range []string{"json", "csv"} {
+		_, stderr, code := runLC(t, root, "-f", format, "--inherit")
+		if code != 0 {
+			t.Fatalf("-f %s: exit code = %d, want 0", format, code)
+		}
+		if want := fmt.Sprintf("lc: --inherit has no effect with -f %s (inheritance is always in json and csv)\n", format); stderr != want {
+			t.Errorf("-f %s: stderr = %q, want %q", format, stderr, want)
+		}
+	}
+
+	// The two tables, where --inherit does change the output: no line
+	// for --inherit. The summary has no table rules and no Note column,
+	// so --wide and --ci still say nothing there.
+	stdout, stderr, code := runLC(t, root, "-f", "tabular", "--inherit", "--wide", "--ci")
+	if code != 0 {
+		t.Fatalf("-f tabular: exit code = %d, want 0", code)
+	}
+	if stderr != "" {
+		t.Errorf("-f tabular: stderr = %q, want empty", stderr)
+	}
+	if !strings.Contains(stdout, "MIT") {
+		t.Errorf("-f tabular: stdout %q does not report the scan", stdout)
+	}
+	_, stderr, code = runLC(t, root, "-f", "summary", "--inherit")
+	if code != 0 {
+		t.Fatalf("-f summary: exit code = %d, want 0", code)
+	}
+	if stderr != "" {
+		t.Errorf("-f summary: stderr = %q, want empty", stderr)
+	}
+
+	// A flag left off, or given its default, is not a flag asked for:
+	// nothing is warned about.
+	_, stderr, code = runLC(t, root, "-f", "json", "--wide=false", "--ci=false", "--inherit=false")
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0", code)
+	}
+	if stderr != "" {
+		t.Errorf("stderr = %q, want empty for the flags left at their default", stderr)
+	}
+}
+
+// TestLCMaxSizeBadValue checks a --max-size value that is not a whole
+// number of bytes is bad usage in lc's words, never the raw text of
+// strconv: exit 2, "Error: ..." and the pointer to the help.
+func TestLCMaxSizeBadValue(t *testing.T) {
+	root := newTestTree(t)
+
+	for _, bad := range []string{"abc", "1.5", "1e5", ""} {
+		stdout, stderr, code := runLC(t, root, "--max-size", bad)
+		if code != 2 {
+			t.Errorf("--max-size %q exited %d, want 2", bad, code)
+		}
+		want := fmt.Sprintf("Error: --max-size must be a whole number of bytes, got %q\nRun 'lc -h' for help.\n", bad)
+		if stderr != want {
+			t.Errorf("--max-size %q: stderr = %q, want %q", bad, stderr, want)
+		}
+		if strings.Contains(stderr, "strconv") {
+			t.Errorf("--max-size %q: stderr %q shows the text of strconv", bad, stderr)
+		}
+		if stdout != "" {
+			t.Errorf("--max-size %q: stdout %q is not empty", bad, stdout)
+		}
+	}
+
+	// pflag reads --max-size with strconv.ParseInt base 0, so 0x10 (16
+	// bytes) is a number too: the scan runs, though 16 bytes cut every
+	// file short and find nothing.
+	stdout, stderr, code := runLC(t, root, "--max-size", "0x10")
+	if code != 0 || stderr != "" {
+		t.Errorf("--max-size 0x10 exited %d, stderr %q, want a clean run", code, stderr)
+	}
+	if !strings.Contains(stdout, "2 files checked") {
+		t.Errorf("--max-size 0x10: stdout %q does not report the scan", stdout)
+	}
+
+	// A value that parses is still accepted, however large. 1 byte cuts
+	// every file short, so it only shows in the large value here.
+	for _, good := range []string{"1000", "1_000", "9223372036854775807"} {
+		stdout, stderr, code := runLC(t, root, "--max-size", good)
+		if code != 0 || stderr != "" {
+			t.Errorf("--max-size %s exited %d, stderr %q, want a clean run", good, code, stderr)
+		}
+		if !strings.Contains(stdout, "MIT") {
+			t.Errorf("--max-size %s: stdout %q does not report the scan", good, stdout)
+		}
+	}
+}
+
+// TestLCMaxSizeTooLarge checks a --max-size value too large for an int64
+// never names a file size and gets a line of its own, exit 2.
+func TestLCMaxSizeTooLarge(t *testing.T) {
+	root := newTestTree(t)
+
+	for _, tooLarge := range []string{"9223372036854775808", "99999999999999999999"} {
+		stdout, stderr, code := runLC(t, root, "--max-size", tooLarge)
+		if code != 2 {
+			t.Errorf("--max-size %s exited %d, want 2", tooLarge, code)
+		}
+		want := fmt.Sprintf("Error: --max-size %q is too large\nRun 'lc -h' for help.\n", tooLarge)
+		if stderr != want {
+			t.Errorf("--max-size %s: stderr = %q, want %q", tooLarge, stderr, want)
+		}
+		if strings.Contains(stderr, "strconv") {
+			t.Errorf("--max-size %s: stderr %q shows the text of strconv", tooLarge, stderr)
+		}
+		if stdout != "" {
+			t.Errorf("--max-size %s: stdout %q is not empty", tooLarge, stdout)
+		}
+	}
+}
+
+// TestLCBoolFlagBadValue checks every boolean flag, cobra's --help and
+// --version included, says in lc's words what it cannot read: no raw
+// text of strconv, exit 2, and the pointer to the help.
+func TestLCBoolFlagBadValue(t *testing.T) {
+	root := newTestTree(t)
+
+	for _, name := range []string{
+		"binary", "no-ignore", "no-gitignore", "hidden", "inherit", "wide", "ci",
+		"help", "version",
+	} {
+		stdout, stderr, code := runLC(t, root, "--"+name+"=maybe")
+		if code != 2 {
+			t.Errorf("--%s=maybe exited %d, want 2", name, code)
+		}
+		want := fmt.Sprintf("Error: --%s must be true or false, got \"maybe\"\nRun 'lc -h' for help.\n", name)
+		if stderr != want {
+			t.Errorf("--%s=maybe: stderr = %q, want %q", name, stderr, want)
+		}
+		if strings.Contains(stderr, "strconv") {
+			t.Errorf("--%s=maybe: stderr %q shows the text of strconv", name, stderr)
+		}
+		if stdout != "" {
+			t.Errorf("--%s=maybe: stdout %q is not empty", name, stdout)
+		}
+	}
+}
+
+// TestLCNamespaceOnlyCheckedForSPDX checks --document-namespace is
+// checked for the SPDX formats only: with any other format it has no
+// effect, so a value that is not an absolute URI only draws the
+// "no effect" line and the run finishes, exit 0.
+func TestLCNamespaceOnlyCheckedForSPDX(t *testing.T) {
+	root := newTestTree(t)
+
+	for _, format := range []string{"tabular", "json", "csv", "summary"} {
+		stdout, stderr, code := runLC(t, root, "-f", format, "--document-namespace", "not a uri")
+		if code != 0 {
+			t.Errorf("-f %s: exit code = %d, want 0 (stderr %q)", format, code, stderr)
+		}
+		want := fmt.Sprintf("lc: --document-namespace has no effect with -f %s (only spdx, spdx-json)\n", format)
+		if stderr != want {
+			t.Errorf("-f %s: stderr = %q, want %q", format, stderr, want)
+		}
+		if stdout == "" {
+			t.Errorf("-f %s: stdout is empty, want the scan", format)
+		}
+	}
+
+	// The SPDX formats still refuse it.
+	_, stderr, code := runLC(t, root, "-f", "spdx-json", "--document-namespace", "not a uri")
+	if code != 2 {
+		t.Errorf("-f spdx-json: exit code = %d, want 2", code)
+	}
+	if !strings.Contains(stderr, "--document-namespace") {
+		t.Errorf("stderr %q does not name the flag", stderr)
 	}
 }
 
@@ -1325,5 +1529,28 @@ func TestLCInterruptedStopsCleanly(t *testing.T) {
 	}
 	if !strings.HasPrefix(errBuf.String(), "Error: interrupted") {
 		t.Errorf("stderr = %q, want it to start with \"Error: interrupted\"", errBuf.String())
+	}
+}
+
+// TestFlagValueError checks the one regexp that says pflag's raw text
+// of strconv in lc's words: the shorthand form of the flag, the pass
+// through of anything it does not recognise, and both causes of a bad
+// number.
+func TestFlagValueError(t *testing.T) {
+	for _, tc := range []struct{ in, want string }{
+		{`invalid argument "maybe" for "-h, --help" flag: strconv.ParseBool: parsing "maybe": invalid syntax`,
+			`--help must be true or false, got "maybe"`},
+		{`invalid argument "abc" for "--max-size" flag: strconv.ParseInt: parsing "abc": invalid syntax`,
+			`--max-size must be a whole number of bytes, got "abc"`},
+		{`invalid argument "99999999999999999999" for "--max-size" flag: strconv.ParseInt: parsing "99999999999999999999": value out of range`,
+			`--max-size "99999999999999999999" is too large`},
+		{`invalid argument "1.5" for "--format" flag: something else entirely`,
+			`invalid argument "1.5" for "--format" flag: something else entirely`},
+		{`unknown flag: --foo`, `unknown flag: --foo`},
+	} {
+		got := flagValueError(fmt.Errorf("%s", tc.in))
+		if got.Error() != tc.want {
+			t.Errorf("flagValueError(%q) = %q, want %q", tc.in, got, tc.want)
+		}
 	}
 }
