@@ -99,6 +99,7 @@ $ lc
 Path                                             Licence             Confidence
 ───────────────────────────────────────────────────────────────────────────────
 LICENSE                                          MIT                     100.0%
+README.md                                                                      
 src/main.go                                      Apache-2.0              100.0%
 src/util.py                                      Apache-2.0               90.0%
 ───────────────────────────────────────────────────────────────────────────────
@@ -123,7 +124,10 @@ default table has no Note column: the notes, `notice`, `named`,
 `--wide` only.
 
 Every file is listed in `json` and `csv`, whether or not a licence was
-found; the table above lists only files with a result, then a counts
+found, and so is the table: a file that was checked and holds nothing
+gets a row with the Licence and Confidence cells left blank, so it is
+never taken for not checked. Unreadable, binary and not-regular files
+were not checked and get no row; the footer counts them. Then a counts
 line between the closing rule and the final rule: "N files checked: A
 with a licence, B with none", then one clause per count not zero, in
 order: the licence files nothing was identified in, the files that only
@@ -202,7 +206,7 @@ MIT         1
 
 `--inherit` shows what the nearest licence file in a folder says, without
 mixing it into what the file itself states: the table gives each
-inherited id a row of its own with `-` as the confidence; `--wide` shows
+inherited id a row of its own with the confidence blank; `--wide` shows
 the path of the licence file in the Note column instead, shortened with
 `~` if it is too long for the column.
 
@@ -212,7 +216,7 @@ $ lc --inherit
 Path                                             Licence             Confidence
 ───────────────────────────────────────────────────────────────────────────────
 LICENSE                                          MIT                     100.0%
-README.md                                        MIT                          -
+README.md                                        MIT                             
 src/main.go                                      Apache-2.0              100.0%
 src/util.py                                      Apache-2.0               90.0%
 ───────────────────────────────────────────────────────────────────────────────
@@ -233,7 +237,7 @@ $ lc --wide --inherit
 Path                                 Licence                      Note                             Confidence
 ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
 LICENSE                              MIT                                                               100.0%
-README.md                            MIT                          LICENSE                                   -
+README.md                            MIT                          LICENSE                                    
 src/main.go                          Apache-2.0                                                        100.0%
 src/util.py                          Apache-2.0                   notice                                90.0%
 ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -250,6 +254,7 @@ $ lc --ci
 Path                                             Licence             Confidence
 -------------------------------------------------------------------------------
 LICENSE                                          MIT                     100.0%
+README.md                                                                      
 src/main.go                                      Apache-2.0              100.0%
 src/util.py                                      Apache-2.0               90.0%
 -------------------------------------------------------------------------------

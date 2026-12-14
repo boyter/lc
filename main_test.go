@@ -332,9 +332,11 @@ func TestLCHiddenFlag(t *testing.T) {
 		t.Fatalf("exit code = %d, stderr %q", code, stderr)
 	}
 	// .hidden.go is hidden but not ignored, so --hidden adds it and the
-	// hidden directory.
-	checkPaths(t, stdout, ".hidden.go", filepath.Join(".hiddendir", "c.go"),
-		"a.go", "other.txt", filepath.Join("sub", "b.go"), filepath.Join("vendor", "d.go"))
+	// hidden directory. The dot-ignored .gitignore and .ignore are
+	// scanned with --hidden too and, holding nothing, are listed with a
+	// blank Licence and Confidence cell: every checked file gets a row.
+	checkPaths(t, stdout, ".gitignore", ".hidden.go", filepath.Join(".hiddendir", "c.go"),
+		".ignore", "a.go", "other.txt", filepath.Join("sub", "b.go"), filepath.Join("vendor", "d.go"))
 }
 
 // TestLCBinaryFlag checks --binary is what makes a file with a null byte
@@ -493,8 +495,15 @@ func TestLCMaxSizeMissesMarker(t *testing.T) {
 	if code != 0 {
 		t.Errorf("exit code = %d, want 0 (stderr %q)", code, stderr)
 	}
-	if strings.Contains(stdout, "far.txt") || strings.Contains(stdout, "MIT") {
+	// far.txt is listed, every checked file is, but with a blank Licence
+	// and Confidence cell: the marker past the limit is not reported.
+	if strings.Contains(stdout, "MIT") {
 		t.Errorf("stdout %q reports a marker past the limit", stdout)
+	}
+	for _, line := range strings.Split(stdout, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "far.txt") && strings.TrimSpace(line) != "far.txt" {
+			t.Errorf("row %q reports a licence for the cut file, want it blank", line)
+		}
 	}
 }
 
@@ -678,7 +687,7 @@ func TestLCInheritFlag(t *testing.T) {
 	}
 
 	// With --inherit the plain files show the inherited licence: the
-	// narrow table gives the id in the Licence column with "-" as the
+	// narrow table gives the id in the Licence column with a blank
 	// confidence, the wide one the licence file path as the note.
 	stdout, stderr, code = runLC(t, root, "--inherit")
 	if code != 0 || stderr != "" {
@@ -691,8 +700,10 @@ func TestLCInheritFlag(t *testing.T) {
 		}
 		switch fields[0] {
 		case "a.go", filepath.Join("sub", "b.go"):
-			if !strings.Contains(line, "MIT") || !strings.HasSuffix(strings.TrimRight(line, " "), "-") {
-				t.Errorf("row %q does not show the inherited licence with \"-\" as its confidence", line)
+			// The confidence column is the rightmost 10 columns of
+			// both tables, right-aligned; a blank one is all spaces.
+			if !strings.Contains(line, "MIT") || !strings.HasSuffix(line, strings.Repeat(" ", 10)) {
+				t.Errorf("row %q does not show the inherited licence with a blank confidence", line)
 			}
 		case "spdx.go":
 			if strings.Contains(line, "MIT") {
@@ -709,8 +720,8 @@ func TestLCInheritFlag(t *testing.T) {
 		if len(fields) == 0 {
 			continue
 		}
-		if fields[0] == "a.go" && (!strings.Contains(line, "MIT") || !strings.Contains(line, "LICENSE") || !strings.HasSuffix(strings.TrimRight(line, " "), "-")) {
-			t.Errorf("wide row %q does not show MIT with the note LICENSE and \"-\" confidence last", line)
+		if fields[0] == "a.go" && (!strings.Contains(line, "MIT") || !strings.Contains(line, "LICENSE") || !strings.HasSuffix(line, strings.Repeat(" ", 10))) {
+			t.Errorf("wide row %q does not show MIT with the note LICENSE and a blank confidence last", line)
 		}
 	}
 

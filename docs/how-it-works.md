@@ -199,7 +199,10 @@ default table has no Note column; the notes, `notice`, `named`, `README`,
 `--wide` only.
 
 A licence file nothing was identified in prints "unidentified" as its
-licence, not as a note.
+licence, not as a note. Every checked file gets a row: one holding
+nothing prints its path with the Licence and Confidence cells left
+blank, never "-" or NOASSERTION, so a scan without licences still lists
+what it checked.
 
 `--wide` prints a fixed 109-column table instead, path, licence, note,
 confidence, every column a fixed width - Path 36, Licence 28, Note 32,
@@ -209,10 +212,10 @@ if it is still too long for its column, every line ending at column
 109. `--ci` draws the
 rules with ASCII `-` in both widths, for logs that are not UTF-8.
 With `--inherit` every inherited licence gets its own row: the id in the
-Licence column with `-` as the confidence, and the path of the licence
+Licence column with the confidence blank, and the path of the licence
 file as the note in the wide table only. A file with SPDX expressions
 gets one row per distinct expression text. Unreadable, binary and
-not-regular files get no row. The line at the end says how many files
+not-regular files were not checked and get no row. The line at the end says how many files
 were checked and what became of them: how many have a licence and how
 many have none, with a clause for the licence files nothing was
 identified in, the files that only inherit one (`--inherit`), the files

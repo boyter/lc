@@ -78,12 +78,15 @@ const (
 // long for its column and the note cut at the end with "~" when it is
 // too long. With FormatOptions.CI the rules are ASCII "-" instead of
 // "─", both widths, as scc does with its --ci output. With FormatOptions.Inherit the inherited licences get a row
-// of their own in both tables, the id in the Licence column with "-"
-// as the confidence: the path of the licence file, shortened from the
+// of their own in both tables, the id in the Licence column with the
+// confidence blank: the path of the licence file, shortened from the
 // front with "~", as the note in the wide table, and files that only
 // inherit are listed too.
 //
-// Files stating nothing are not listed. When there are no rows there
+// Every checked file gets a row: one stating nothing that is not a
+// licence file gets its path with the Licence and Confidence cells
+// left blank, never "-" or NOASSERTION, so a scan without licences
+// still lists what it checked. When there are no rows there
 // is no header, only the rule, the counts line and the rule. A file
 // with SPDX expressions gets one row
 // per distinct expression text, at 100.0%, in place of the rows of its
@@ -126,9 +129,10 @@ func (f *tabularFormatter) rule(width int) string {
 }
 
 // collect gathers the rows of the table, one per match or distinct
-// expression text, skipping the files that get no row: unreadable,
-// binary and not-regular files, and files stating nothing that are
-// neither licence files nor, with the Inherit option, inherit-only.
+// expression text, and one blank row for every other checked file, so
+// every file that was checked is listed. Unreadable, binary and not-
+// regular files were not checked and get no row; the footer counts
+// them.
 func (f *tabularFormatter) collect(report Report) []tableRow {
 	var rows []tableRow
 	for _, r := range report.Results {
@@ -136,9 +140,6 @@ func (f *tabularFormatter) collect(report Report) []tableRow {
 			continue
 		}
 		inheritOnly := f.options.Inherit && !states(r) && !r.LicenceFile && len(r.Inherited) > 0
-		if !states(r) && !r.LicenceFile && !inheritOnly {
-			continue
-		}
 		// The note of the row, shown by the wide table only, built
 		// in step and joined per row below.
 		var notes []string
@@ -148,19 +149,27 @@ func (f *tabularFormatter) collect(report Report) []tableRow {
 		if !states(r) {
 			// A file that only inherits gets, in both tables, one
 			// row per inherited id with the id in the Licence
-			// column and "-" as its confidence; the wide table
+			// column and a blank confidence; the wide table
 			// notes the path of the licence file the id was
 			// found in, shortened from the front with "~", and
 			// the narrow one has no Note column. A licence file
-			// nothing was identified in prints "unidentified",
-			// as it does without the option.
+			// nothing was identified in prints "unidentified"
+			// with a blank confidence, as it does without the
+			// option. Any other file stating nothing gets one
+			// blank row, its path with the Licence and
+			// Confidence cells left blank, so every checked
+			// file is listed.
 			if inheritOnly {
 				for _, inh := range inheritedRows(r.Inherited) {
-					rows = append(rows, tableRow{safePath(r.Path), inh.id, "-", shortenPath(inh.path, wideNoteWidth)})
+					rows = append(rows, tableRow{safePath(r.Path), inh.id, "", shortenPath(inh.path, wideNoteWidth)})
 				}
 				continue
 			}
-			rows = append(rows, tableRow{safePath(r.Path), "unidentified", "-", joinUnique(notes)})
+			licence := ""
+			if r.LicenceFile {
+				licence = "unidentified"
+			}
+			rows = append(rows, tableRow{safePath(r.Path), licence, "", joinUnique(notes)})
 			continue
 		}
 		// One row per distinct expression text, in order, in

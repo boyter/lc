@@ -26,12 +26,14 @@ const (
 const wantTabularSample = narrowRuleLine + `
 Path                                             Licence             Confidence
 ───────────────────────────────────────────────────────────────────────────────
-COPYING                                          unidentified                 -
+COPYING                                          unidentified                  
 a,b.txt                                          Apache-2.0              100.0%
 cut.go                                           MIT                     100.0%
+cutlong.txt                                                                    
 gpl.txt                                          GPL-3.0                 100.0%
 multi.txt                                        MIT                      96.7%
 multi.txt                                        JSON                     94.4%
+plain.txt                                                                      
 quote"x.txt                                      Unknown                  93.5%
 spdx.go                                          MIT                     100.0%
 "weird\nname.go"                                 MIT                      80.0%
@@ -48,12 +50,14 @@ spdx.go                                          MIT                     100.0%
 const wantTabularWideSample = wideRuleLine + `
 Path                                 Licence                      Note                             Confidence
 ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
-COPYING                              unidentified                                                           -
+COPYING                              unidentified                                                            
 a,b.txt                              Apache-2.0                                                        100.0%
 cut.go                               MIT                          cut short                            100.0%
+cutlong.txt                                                       cut short                                  
 gpl.txt                              GPL-3.0                                                           100.0%
 multi.txt                            MIT                                                                96.7%
 multi.txt                            JSON                                                               94.4%
+plain.txt                                                                                                    
 quote"x.txt                          Unknown                                                            93.5%
 spdx.go                              MIT                                                               100.0%
 "weird\nname.go"                     MIT                                                                80.0%
@@ -185,9 +189,11 @@ func TestTabularFormatWriteError(t *testing.T) {
 	}
 }
 
-// TestTabularFormatQuietFiles checks a scan where nothing was found has
-// no header and no rows, only the rule, the counts line and the rule,
-// in the singular.
+// TestTabularFormatQuietFiles checks a scan where nothing was found
+// still lists the file it checked: its path with the Licence and
+// Confidence cells left blank, not "-" or NOASSERTION, and every line
+// exactly the table width. The counts line is unchanged, in the
+// singular.
 func TestTabularFormatQuietFiles(t *testing.T) {
 	f, err := NewFormatter("tabular", FormatOptions{})
 	if err != nil {
@@ -198,12 +204,17 @@ func TestTabularFormatQuietFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := narrowRuleLine + `
+Path                                             Licence             Confidence
+` + narrowRuleLine + `
+plain.txt                                                                      ` + `
+` + narrowRuleLine + `
 1 file checked: 0 with a licence, 1 with none
 ` + narrowRuleLine + `
 `
 	if buf.String() != want {
-		t.Errorf("tabular format = %q, want %q", buf.String(), want)
+		t.Errorf("tabular format =\n%q\nwant\n%q", buf.String(), want)
 	}
+	checkExactNarrowWidth(t, buf.String())
 }
 
 // TestTabularNarrowHasNoNoteColumn checks the default table never
@@ -257,7 +268,7 @@ c.txt                                            MIT                     100.0%
 
 // TestTabularFormatInherit checks the exact narrow table with the
 // Inherit option: files that only inherit get one row per inherited
-// id, the id in the Licence column with "-" as the confidence, no
+// id, the id in the Licence column with the confidence blank, no
 // Note column, and the counts line is unchanged.
 func TestTabularFormatInherit(t *testing.T) {
 	results := []FileResult{
@@ -281,8 +292,8 @@ Path                                             Licence             Confidence
 ───────────────────────────────────────────────────────────────────────────────
 LICENSE                                          MIT                      96.7%
 LICENSE-APACHE                                   Apache-2.0               96.7%
-a.go                                             MIT                          -
-a.go                                             Apache-2.0                   -
+a.go                                             MIT                           
+a.go                                             Apache-2.0                    
 spdx.go                                          MIT                     100.0%
 ───────────────────────────────────────────────────────────────────────────────
 4 files checked: 3 with a licence, 0 with none, 1 inherits one
@@ -360,11 +371,13 @@ func TestTabularFormatInheritOff(t *testing.T) {
 	if err := f.Format(&buf, NewReport(results)); err != nil {
 		t.Fatal(err)
 	}
-	// Without the option a.go, which only inherits, gets no row.
+	// Without the option a.go, which only inherits, is listed with a blank
+	// Licence and Confidence cell: it was checked and nothing was found in it.
 	want := narrowRuleLine + `
 Path                                             Licence             Confidence
 ───────────────────────────────────────────────────────────────────────────────
 LICENSE                                          MIT                      96.7%
+a.go                                                                           
 ───────────────────────────────────────────────────────────────────────────────
 2 files checked: 1 with a licence, 1 with none
 ` + narrowRuleLine + `
@@ -377,8 +390,8 @@ LICENSE                                          MIT                      96.7%
 
 // TestTabularFormatInheritUnidentified checks that with the Inherit
 // option a licence file that could not be identified still prints
-// "unidentified": only the files that just inherit print "-" as their
-// licence.
+// "unidentified": only the files that just inherit get their licence
+// cell left for the inherited ids.
 func TestTabularFormatInheritUnidentified(t *testing.T) {
 	results := []FileResult{
 		inheritLicence("LICENSE", "MIT"),
@@ -402,7 +415,7 @@ func TestTabularFormatInheritUnidentified(t *testing.T) {
 // inherited licence file is shown in the wide table, each as a row of
 // its own with the licence file path as the note, not only the first,
 // and that the narrow table gives the inherited ids rows of their own,
-// the id in the Licence column with "-" as the confidence and no
+// the id in the Licence column with the confidence blank and no
 // Note column.
 func TestTabularFormatInheritAllMatches(t *testing.T) {
 	results := []FileResult{
@@ -449,8 +462,8 @@ Path                                             Licence             Confidence
 ───────────────────────────────────────────────────────────────────────────────
 LICENSE                                          MIT                      96.7%
 LICENSE                                          JSON                     94.4%
-a.go                                             MIT                          -
-a.go                                             JSON                         -
+a.go                                             MIT                           
+a.go                                             JSON                          
 ───────────────────────────────────────────────────────────────────────────────
 2 files checked: 1 with a licence, 0 with none, 1 inherits one
 ` + narrowRuleLine + `
@@ -462,8 +475,8 @@ a.go                                             JSON                         -
 
 // TestTabularFormatInheritWide checks the exact 109-column table with
 // the Inherit option: files that only inherit get one row per
-// inherited licence, the id in the Licence column with "-" as the
-// confidence in the rightmost column, and the path of the licence file
+// inherited licence, the id in the Licence column with the confidence
+// blank in the rightmost column, and the path of the licence file
 // in the Note column before it, shortened from the front with "~" when
 // it is too long for the column.
 func TestTabularFormatInheritWide(t *testing.T) {
@@ -483,7 +496,7 @@ func TestTabularFormatInheritWide(t *testing.T) {
 Path                                 Licence                      Note                             Confidence
 ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
 ~very/deep/licenses/MIT-LICENSE      MIT                                                                96.7%
-vendor/very/deep/licenses/a.go       MIT                          ~very/deep/licenses/MIT-LICENSE           -
+vendor/very/deep/licenses/a.go       MIT                          ~very/deep/licenses/MIT-LICENSE            
 ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
 2 files checked: 1 with a licence, 0 with none, 1 inherits one
 ` + wideRuleLine + `
@@ -517,6 +530,7 @@ broken.go                                        MIT, Unlicense, G~      100.0%
 cut.go                                           Apache-2.0              100.0%
 dup.go                                           MIT                     100.0%
 mixed.go                                         MIT OR FooBar-9         100.0%
+plain.txt                                                                      
 unknown.go                                       FooBar-9                100.0%
 with.go                                          GPL-2.0 WITH FooE~      100.0%
 ───────────────────────────────────────────────────────────────────────────────
