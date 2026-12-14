@@ -32,13 +32,16 @@ archives:
     files:
       - LICENSE
       - src: "vendor/**/LICENSE*"
-        info: "vendor-licenses/{{ .Dir }}/{{ .Base }}"
+        # dst is not templated and the file keeps its path below the
+        # glob's longest common prefix, so each licence lands at
+        # vendor-licenses/<path below vendor/> in the archive.
+        dst: vendor-licenses
 
 checksum:
   name_template: "checksums.txt"
 
 snapshot:
-  version: "{{ incpatch .Version }}-snapshot"
+  version_template: "{{ incpatch .Version }}-snapshot"
 
 release:
   # A pushed tag makes a draft; Ben publishes it by hand after checking

@@ -120,6 +120,13 @@ func (f *tabularFormatter) rule(width int) string {
 	if f.options.CI {
 		return strings.Repeat("-", width)
 	}
+	// With a CJK locale, or RUNEWIDTH_EASTASIAN=1, runewidth measures
+	// "─" as two columns and width of them would make the rule twice
+	// as wide as the rows it frames: fall back to the ASCII rule, as
+	// the CI option writes anyway.
+	if runewidth.RuneWidth('─') != 1 {
+		return strings.Repeat("-", width)
+	}
 	return strings.Repeat("─", width)
 }
 
@@ -135,11 +142,24 @@ func (f *tabularFormatter) collect(report Report) []tableRow {
 			continue
 		}
 		inheritOnly := f.options.Inherit && !states(r) && !r.LicenceFile && len(r.Inherited) > 0
-		// The note of the row, shown by the wide table only, built
-		// in step and joined per row below.
-		var notes []string
+		// The one note shared by every row of the file: a truncated
+		// file was cut short and every row of it says so. Every other
+		// note is earned by its row alone and is joined for that row
+		// only, so a malformed line or an unknown id never labels the
+		// rows below it.
+		fileNote := ""
 		if r.Truncated {
-			notes = append(notes, "cut short")
+			fileNote = "cut short"
+		}
+		joinNote := func(note string) string {
+			switch {
+			case fileNote == "":
+				return note
+			case note == "":
+				return fileNote
+			default:
+				return fileNote + ", " + note
+			}
 		}
 		if !states(r) {
 			// A file that only inherits gets, in both tables, one
@@ -164,7 +184,7 @@ func (f *tabularFormatter) collect(report Report) []tableRow {
 			if r.LicenceFile {
 				licence = "unidentified"
 			}
-			rows = append(rows, tableRow{safePath(r.Path), licence, "", joinUnique(notes)})
+			rows = append(rows, tableRow{safePath(r.Path), licence, "", joinNote("")})
 			continue
 		}
 		// One row per distinct expression text, in order, in
@@ -177,10 +197,7 @@ func (f *tabularFormatter) collect(report Report) []tableRow {
 			}
 			seen[e.Text] = true
 			licence, exprNote := expressionCells(e)
-			if exprNote != "" {
-				notes = append(notes, exprNote)
-			}
-			rows = append(rows, tableRow{safePath(r.Path), licence, "100.0%", joinUnique(notes)})
+			rows = append(rows, tableRow{safePath(r.Path), licence, "100.0%", joinNote(exprNote)})
 		}
 		// Matches by another method keep their own rows. Only a
 		// licence file can have one, and those carry no
@@ -189,10 +206,7 @@ func (f *tabularFormatter) collect(report Report) []tableRow {
 			if len(r.Expressions) > 0 && m.Method == MatchTypeSpdx {
 				continue
 			}
-			if mn := matchNote(m); mn != "" {
-				notes = append(notes, mn)
-			}
-			rows = append(rows, tableRow{safePath(r.Path), matchDisplay(m), confidence(m), joinUnique(notes)})
+			rows = append(rows, tableRow{safePath(r.Path), matchDisplay(m), confidence(m), joinNote(matchNote(m))})
 		}
 	}
 	return rows

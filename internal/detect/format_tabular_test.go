@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/mattn/go-runewidth"
 )
 
 // narrowRuleLine is the ─ rule a narrow table writes above and below
@@ -982,16 +984,17 @@ func TestTruncateEnd(t *testing.T) {
 	}
 }
 
-// TestTabularFormatWideCutNote checks the --wide table cuts a note
-// wider than its fixed 32-column cell at the end with "~" as the last
-// character, keeps every column at its fixed width whatever the row
-// holds, and so every line is still exactly 109 columns.
+// TestTabularFormatWideCutNote checks the notes of the --wide table
+// per row and every column at its fixed width, whatever the rows hold,
+// so every line is still exactly 109 columns. One truncated file with
+// two SPDX lines: "cut short" is the file's note, shared by every row
+// of it, "malformed" belongs to the broken line alone and "unknown
+// licence" to the FooBar-9 line alone. No row earns a note wider than
+// the 32-column Note cell any more: the row notes that used to pile up
+// into "cut short, malformed, unknown licence" were the leak of
+// TestTabularNotesArePerRow, and the cut of a too-wide note is the
+// truncateEnd test above.
 func TestTabularFormatWideCutNote(t *testing.T) {
-	// One truncated file whose two SPDX lines earn every note there
-	// is: "cut short" from the truncation, "malformed" from the broken
-	// line and "unknown licence" from the FooBar-9 line, joined to
-	// "cut short, malformed, unknown licence", wider than the 32-
-	// column Note cell.
 	r := spdxLineResult("a.c", "// SPDX-License-Identifier: mit unlicense gpl-2.0\n// SPDX-License-Identifier: FooBar-9\n")
 	r.Truncated = true
 	f, err := NewFormatter("tabular", FormatOptions{Wide: true})
@@ -1004,10 +1007,84 @@ func TestTabularFormatWideCutNote(t *testing.T) {
 	}
 	checkWideWidth(t, buf.String())
 	checkExactWideWidth(t, buf.String())
-	if !strings.Contains(buf.String(), "cut short, malformed, unknown l~") {
-		t.Errorf("wide note not cut at the end with \"~\":\n%s", buf.String())
+	if !strings.Contains(buf.String(), "cut short, malformed") {
+		t.Errorf("malformed row missing its note:\n%s", buf.String())
 	}
-	if strings.Contains(buf.String(), "unknown licence,") || strings.Contains(buf.String(), "unknown licen~") {
-		t.Errorf("wide note tail not cut: %q", buf.String())
+	if !strings.Contains(buf.String(), "cut short, unknown licence") {
+		t.Errorf("unknown row missing its note:\n%s", buf.String())
+	}
+	if strings.Contains(buf.String(), "cut short, malformed, unknown") {
+		t.Errorf("the notes leaked across the rows of the file:\n%s", buf.String())
+	}
+}
+
+// TestTabularRuleFallsBackToASCIIForWideRune checks the rule of the
+// table stays one display column per character: with a CJK locale, or
+// RUNEWIDTH_EASTASIAN=1, runewidth measures the "─" rule as two
+// columns and a rule of 79 or 109 of them is twice as wide as the
+// rows. The rule then falls back to ASCII "-", as with the CI option.
+func TestTabularRuleFallsBackToASCIIForWideRune(t *testing.T) {
+	saved := runewidth.DefaultCondition.EastAsianWidth
+	runewidth.DefaultCondition.EastAsianWidth = true
+	t.Cleanup(func() { runewidth.DefaultCondition.EastAsianWidth = saved })
+	if w := runewidth.RuneWidth('─'); w == 1 {
+		t.Fatalf("the test premise failed: runewidth measures \"─\" as %d columns with EastAsianWidth set", w)
+	}
+
+	for _, width := range []int{narrowWidth, wideWidth} {
+		f, err := NewFormatter("tabular", FormatOptions{Wide: width == wideWidth})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var buf bytes.Buffer
+		if err := f.Format(&buf, NewReport(nil)); err != nil {
+			t.Fatal(err)
+		}
+		first := strings.SplitN(buf.String(), "\n", 2)[0]
+		if first != strings.Repeat("-", width) {
+			t.Errorf("rule at width %d = %q, want %d ASCII dashes", width, first, width)
+		}
+	}
+}
+
+// TestTabularNotesArePerRow checks the note of a row is built for that
+// row alone: a note earned by one expression or match ("malformed",
+// "unknown licence", "notice") must not label the later rows of the
+// same file. Only the file-level "cut short" note is shared by every
+// row of the file.
+func TestTabularNotesArePerRow(t *testing.T) {
+	r := FileResult{Path: "a.go", Detection: Detection{Matches: []Match{
+		{LicenseIDs: []string{"MIT"}, Method: MatchTypeNotice, Score: 90},
+		{LicenseIDs: []string{"Apache-2.0"}, Method: MatchTypeText, Score: 95},
+	}}}
+	r.Truncated = true
+	f, err := NewFormatter("tabular", FormatOptions{Wide: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	if err := f.Format(&buf, NewReport([]FileResult{r})); err != nil {
+		t.Fatal(err)
+	}
+	var noticeRow, textRow string
+	for _, line := range strings.Split(buf.String(), "\n") {
+		if strings.Contains(line, "MIT") {
+			noticeRow = line
+		}
+		if strings.Contains(line, "Apache-2.0") {
+			textRow = line
+		}
+	}
+	if noticeRow == "" || textRow == "" {
+		t.Fatalf("table has no row for the matches:\n%s", buf.String())
+	}
+	if !strings.Contains(noticeRow, "cut short, notice") {
+		t.Errorf("notice row = %q, want its own \"cut short, notice\" note", noticeRow)
+	}
+	if strings.Contains(textRow, "notice") {
+		t.Errorf("text row = %q, want no \"notice\": the note leaked from the row above", textRow)
+	}
+	if !strings.Contains(textRow, "cut short") {
+		t.Errorf("text row = %q, want the file-level \"cut short\" note", textRow)
 	}
 }

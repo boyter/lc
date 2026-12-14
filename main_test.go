@@ -1554,3 +1554,81 @@ func TestFlagValueError(t *testing.T) {
 		}
 	}
 }
+
+// TestLCInterruptedWritesNothing checks a cancelled scan writes no
+// results: with -o the output file keeps what it held, never a fresh
+// empty report, and nothing goes to stdout. The exit code stays 1.
+func TestLCInterruptedWritesNothing(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("SIGINT delivery is not available on Windows")
+	}
+
+	// A tree big enough that the scan is still running when the signal
+	// arrives, as TestLCInterruptedStopsCleanly does.
+	root := t.TempDir()
+	for d := range 50 {
+		dir := filepath.Join(root, fmt.Sprintf("d%02d", d))
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for i := range 2000 {
+			path := filepath.Join(dir, fmt.Sprintf("f%04d.txt", i))
+			if err := os.WriteFile(path, []byte("hello world\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	// An existing report from an earlier run, outside the scanned tree.
+	outDir := t.TempDir()
+	out := filepath.Join(outDir, "report.txt")
+	if err := os.WriteFile(out, []byte("OLD REPORT\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cmd := exec.Command(lcBinary, "-o", out, ".")
+	cmd.Dir = root
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+
+	time.Sleep(300 * time.Millisecond)
+	if err := cmd.Process.Signal(os.Interrupt); err != nil {
+		t.Fatalf("sending SIGINT: %v", err)
+	}
+
+	outBuf, errBuf := new(bytes.Buffer), new(bytes.Buffer)
+	stdoutDone := make(chan struct{})
+	go func() {
+		defer close(stdoutDone)
+		_, _ = io.Copy(outBuf, stdout)
+	}()
+	_, _ = io.Copy(errBuf, stderr)
+	<-stdoutDone
+	err = cmd.Wait()
+
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) {
+		t.Fatalf("lc did not exit with an error after SIGINT: %v", err)
+	}
+	if code := exitErr.ExitCode(); code != 1 {
+		t.Errorf("exit code after SIGINT = %d, want 1 (stderr %q)", code, errBuf.String())
+	}
+	if outBuf.Len() != 0 {
+		t.Errorf("stdout after SIGINT = %q, want nothing", outBuf.String())
+	}
+	got, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatalf("reading the output file: %v", err)
+	}
+	if string(got) != "OLD REPORT\n" {
+		t.Errorf("output file after SIGINT = %q, want it untouched: %q", got, "OLD REPORT\n")
+	}
+}

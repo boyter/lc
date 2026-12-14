@@ -149,9 +149,28 @@ type treeIndex struct {
 	// directories of added files, of unseen files and of the root.
 	dirs []string
 	// inheritBase holds the licence files and the READMEs stating a
-	// licence as results, for the inheritance rule, so Effective does
-	// not rescan per query.
+	// licence as results, for the inheritance rule of directories the
+	// per-directory answers below do not cover.
 	inheritBase []FileResult
+	// inheritAnswers holds, per directory the Tree knows about, the
+	// answer of the inheritance rule, worked out once by buildIndex:
+	// the directory that decides and its identified matches, empty
+	// when the climb finds nothing to inherit. A directory missing
+	// from the map (one no file or mark was ever placed in) falls
+	// back to ComputeInherited in effective.
+	inheritAnswers map[string]dirInherit
+	// readmeStating lists, per directory, the READMEs there that
+	// state a licence, the ones the inheritance rule uses.
+	readmeStating map[string][]string
+}
+
+// dirInherit is the answer of the inheritance rule for one directory:
+// the directory that decided and the identified matches of its licence
+// files, or of its READMEs stating a licence. Empty matches mean the
+// answer is nothing, unknown.
+type dirInherit struct {
+	decided string
+	matches []Match
 }
 
 // NewTree returns an empty Tree. It loads nothing.
@@ -168,6 +187,34 @@ func NewTree() *Tree {
 // trailing slash. See Tree for the rule.
 func normPath(p string) string {
 	return path.Clean(filepath.ToSlash(p))
+}
+
+// slashDir returns the directory of a slash-normalised path, the way
+// the Tree stores them. It is path.Dir, not filepath.Dir: on Windows
+// filepath.Dir would answer with backslash keys that never match the
+// slash-normalised directories of the index.
+func slashDir(p string) string {
+	return path.Dir(p)
+}
+
+// slashParent returns the parent directory of a slash-normalised path,
+// reporting false when it has none: p is "." or above the scanned
+// directory (".." and its children), or p is the root of an absolute
+// path. It is the climb rule of detect.parentDir for the slash form
+// the Tree stores, so the Tree climbs where and when the inheritance
+// rule climbs.
+func slashParent(p string) (string, bool) {
+	if p == "." {
+		return "", false
+	}
+	dir := path.Dir(p)
+	if dir == "" || dir == p {
+		return "", false
+	}
+	if dir == "." && (p == ".." || strings.HasPrefix(p, "../")) {
+		return "", false
+	}
+	return dir, true
 }
 
 // Add records what Detect found in one file, at path. The caller runs
@@ -256,12 +303,12 @@ func (t *Tree) Under(path string) Chain {
 		links = append(links, Link{Path: path, Kind: LinkGap})
 		selfGap = true
 	}
-	dir := filepath.Dir(path)
+	dir := slashDir(path)
 	for {
-		if !selfGap || dir != filepath.Dir(path) {
+		if !selfGap || dir != slashDir(path) {
 			links = append(links, t.folderLinks(index, dir)...)
 		}
-		parent, ok := detect.ParentDir(dir)
+		parent, ok := slashParent(dir)
 		if !ok {
 			break
 		}
@@ -298,7 +345,44 @@ func (t *Tree) folderLinks(index *treeIndex, dir string) []Link {
 // the folder that decided stops the answer, because the unseen thing
 // there might be a closer licence: a gap in the deciding folder itself
 // does not, the answer sits beside it. Empty means unknown.
+//
+// The per-directory answer is worked out once by buildIndex for every
+// directory the Tree knows about; a file's own matches come back before
+// any inheritance work, and a path in a directory nobody was placed in
+// falls back to ComputeInherited.
 func (t *Tree) effective(index *treeIndex, path string) []Match {
+	if d, ok := t.files[path]; ok && len(d.Matches) > 0 {
+		return cloneMatches(d.Matches)
+	}
+	dir := slashDir(path)
+	di, ok := index.inheritAnswers[dir]
+	if !ok {
+		return t.effectiveFallback(index, path)
+	}
+	if len(di.matches) == 0 {
+		return nil
+	}
+	// The folder that decided: climb from the file's folder to it and
+	// stop the answer at the first gap on the way: the unseen thing in
+	// a folder without an identified answer of its own might be a
+	// licence closer than the one found.
+	for d := dir; d != di.decided; {
+		if index.unseenFolders[d] || len(index.unseenIn[d]) > 0 {
+			return nil
+		}
+		parent, ok := slashParent(d)
+		if !ok {
+			break
+		}
+		d = parent
+	}
+	return cloneMatches(di.matches)
+}
+
+// effectiveFallback answers a path in a directory the Tree knows
+// nothing about, by the inheritance rule over the whole inheritance
+// base, the way Tree.effective used to.
+func (t *Tree) effectiveFallback(index *treeIndex, path string) []Match {
 	own := FileResult{Path: path}
 	if d, ok := t.files[path]; ok {
 		own.Detection = d
@@ -317,15 +401,13 @@ func (t *Tree) effective(index *treeIndex, path string) []Match {
 	// The folder that decided: every entry of the answer comes from
 	// the one directory the climb stopped at, so its first entry names
 	// it. Climb from the file's folder to it and stop the answer at the
-	// first gap on the way: the unseen thing in a folder without an
-	// identified answer of its own might be a licence closer than the
-	// one found.
-	decided := filepath.Dir(inherited[0].Path)
-	for dir := filepath.Dir(path); dir != decided; {
+	// first gap on the way.
+	decided := slashDir(inherited[0].Path)
+	for dir := slashDir(path); dir != decided; {
 		if index.unseenFolders[dir] || len(index.unseenIn[dir]) > 0 {
 			return nil
 		}
-		parent, ok := detect.ParentDir(dir)
+		parent, ok := slashParent(dir)
 		if !ok {
 			break
 		}
@@ -333,7 +415,7 @@ func (t *Tree) effective(index *treeIndex, path string) []Match {
 	}
 	var eff []Match
 	for _, inh := range inherited {
-		eff = append(eff, inh.Matches...)
+		eff = append(eff, cloneMatches(inh.Matches)...)
 	}
 	return eff
 }
@@ -346,24 +428,38 @@ func (t *Tree) effective(index *treeIndex, path string) []Match {
 // may build its own view.
 func (t *Tree) buildIndex() *treeIndex {
 	index := &treeIndex{
-		licence:       map[string][]string{},
-		readme:        map[string][]string{},
-		unseenIn:      map[string][]string{},
-		unseenFolders: map[string]bool{},
+		licence:        map[string][]string{},
+		readme:         map[string][]string{},
+		unseenIn:       map[string][]string{},
+		unseenFolders:  map[string]bool{},
+		inheritAnswers: map[string]dirInherit{},
+		readmeStating:  map[string][]string{},
 	}
-	// known holds every directory the Tree has files or unseen marks
-	// inside, so a path marked unseen can be told apart as a folder
-	// mark (files are known inside it) or a file mark.
+	// known holds every directory a file or unseen mark sits inside or
+	// above, so a path marked unseen can be told apart as a folder mark
+	// (files or marks are known inside it) or a file mark. Every
+	// ancestor counts, not only the immediate parent: a file at
+	// docs/sub/x.go makes docs a folder too.
 	known := map[string]bool{".": true}
+	markKnown := func(p string) {
+		for dir := slashDir(p); ; {
+			known[dir] = true
+			parent, ok := slashParent(dir)
+			if !ok {
+				return
+			}
+			dir = parent
+		}
+	}
 	for p := range t.files {
-		known[filepath.Dir(p)] = true
+		markKnown(p)
 	}
 	for p := range t.unseen {
-		known[filepath.Dir(p)] = true
+		markKnown(p)
 	}
 	seen := map[string]bool{".": true}
 	add := func(p string) {
-		dir := filepath.Dir(p)
+		dir := slashDir(p)
 		if seen[dir] {
 			return
 		}
@@ -372,13 +468,16 @@ func (t *Tree) buildIndex() *treeIndex {
 	}
 	for p := range t.files {
 		d := t.files[p]
-		dir := filepath.Dir(p)
+		dir := slashDir(p)
 		add(p)
 		switch {
 		case d.LicenceFile:
 			index.licence[dir] = append(index.licence[dir], p)
 		case detect.IsReadmeName(p):
 			index.readme[dir] = append(index.readme[dir], p)
+			if len(d.Matches) > 0 {
+				index.readmeStating[dir] = append(index.readmeStating[dir], p)
+			}
 		}
 	}
 	for p := range t.unseen {
@@ -392,10 +491,10 @@ func (t *Tree) buildIndex() *treeIndex {
 			index.unseenFolders[p] = true
 			continue
 		}
-		index.unseenIn[filepath.Dir(p)] = append(index.unseenIn[filepath.Dir(p)], p)
+		index.unseenIn[slashDir(p)] = append(index.unseenIn[slashDir(p)], p)
 	}
 	byPath := func(a, b string) int { return strings.Compare(a, b) }
-	for _, m := range []map[string][]string{index.licence, index.readme, index.unseenIn} {
+	for _, m := range []map[string][]string{index.licence, index.readme, index.readmeStating, index.unseenIn} {
 		for _, list := range m {
 			slices.SortFunc(list, byPath)
 		}
@@ -416,12 +515,44 @@ func (t *Tree) buildIndex() *treeIndex {
 		}
 	}
 	slices.SortFunc(index.inheritBase, func(a, b FileResult) int { return byPath(a.Path, b.Path) })
+
+	// The per-directory inheritance answers: every directory the Tree
+	// knows about climbs the same way the inheritance rule climbs —
+	// the nearest folder with any licence file decides, identified or
+	// not, else the nearest README stating a licence, else the parent.
+	for _, dir := range index.dirs {
+		var di dirInherit
+		for d := dir; ; {
+			if files := index.licence[d]; len(files) > 0 {
+				di.decided = d
+				for _, p := range files {
+					if m := t.files[p].Matches; len(m) > 0 {
+						di.matches = append(di.matches, m...)
+					}
+				}
+				break
+			}
+			if files := index.readmeStating[d]; len(files) > 0 {
+				di.decided = d
+				for _, p := range files {
+					di.matches = append(di.matches, t.files[p].Matches...)
+				}
+				break
+			}
+			parent, ok := slashParent(d)
+			if !ok {
+				break
+			}
+			d = parent
+		}
+		index.inheritAnswers[dir] = di
+	}
 	return index
 }
 
-// cloneMatches copies matches, and the id slices inside them, so a
-// caller editing an answer cannot change what the Tree or a Detector
-// holds.
+// cloneMatches copies matches, and the id and exception slices inside
+// them, so a caller editing an answer cannot change what the Tree or a
+// Detector holds.
 func cloneMatches(matches []Match) []Match {
 	if len(matches) == 0 {
 		return nil
@@ -429,6 +560,7 @@ func cloneMatches(matches []Match) []Match {
 	out := make([]Match, len(matches))
 	for i, m := range matches {
 		m.LicenseIDs = slices.Clone(m.LicenseIDs)
+		m.Exceptions = slices.Clone(m.Exceptions)
 		out[i] = m
 	}
 	return out

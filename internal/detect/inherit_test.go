@@ -456,3 +456,67 @@ func TestInheritUnknownSpdxFileDoesNotInherit(t *testing.T) {
 		t.Errorf("a.go inherits %v, want [LICENSE]", inheritPaths(in))
 	}
 }
+
+// TestInheritUnreadableBinaryLicenceFilesBlock checks a licence-named
+// file lc could not identify — one it could not read or skipped as
+// binary — still blocks inheritance in its folder, the way an
+// unidentified licence file does: the file might hold a licence closer
+// than anything further up, and lc cannot say. An empty licence-named
+// file still does not block (commit 382611c): that case has content lc
+// read and found to hold no words.
+func TestInheritUnreadableBinaryLicenceFilesBlock(t *testing.T) {
+	dir := t.TempDir()
+	scanFile(t, dir, "LICENSE", []byte(mitLicenceText))
+	// A UTF-16 LICENSE is binary: a null byte, skipped unless --binary.
+	scanFile(t, dir, "vendor/foo/LICENSE", []byte("M\x00I\x00T\x00"))
+	scanFile(t, dir, "vendor/foo/x.go", []byte("x\n"))
+
+	var results []FileResult
+	scanner := newTestScanner(t, dir)
+	if err := scanner.Scan(t.Context(), func(r FileResult) { results = append(results, r) }); err != nil {
+		t.Fatal(err)
+	}
+	report := NewReport(results)
+
+	if r := byPathOf(t, report, filepath.Join(dir, "vendor", "foo", "LICENSE")); !r.Binary {
+		t.Errorf("vendor/foo/LICENSE = %+v, want it skipped as binary by the fixture", r)
+	}
+	if in := inheritedOf(t, report, filepath.Join(dir, "vendor", "foo", "x.go")); len(in) != 0 {
+		t.Errorf("vendor/foo/x.go inherits %v, want nothing: the unreadable-idea binary LICENSE blocks the root MIT",
+			inheritPaths(in))
+	}
+
+	// A licence-named file lc could not read blocks too.
+	if os.Geteuid() != 0 {
+		locked := scanFile(t, dir, "vendor/locked/LICENSE", []byte(mitLicenceText))
+		scanFile(t, dir, "vendor/locked/x.go", []byte("x\n"))
+		if err := os.Chmod(locked, 0o000); err != nil {
+			t.Fatal(err)
+		}
+		results = nil
+		scanner = newTestScanner(t, dir)
+		if err := scanner.Scan(t.Context(), func(r FileResult) { results = append(results, r) }); err != nil {
+			t.Fatal(err)
+		}
+		report = NewReport(results)
+		if r := byPathOf(t, report, locked); r.Err == nil {
+			t.Errorf("%s = %+v, want it unreadable by the fixture", locked, r)
+		}
+		if in := inheritedOf(t, report, filepath.Join(dir, "vendor", "locked", "x.go")); len(in) != 0 {
+			t.Errorf("vendor/locked/x.go inherits %v, want nothing: the unreadable LICENSE blocks the root MIT",
+				inheritPaths(in))
+		}
+	}
+}
+
+// byPathOf returns the result for path or fails the test.
+func byPathOf(t *testing.T, report Report, path string) FileResult {
+	t.Helper()
+	for _, r := range report.Results {
+		if r.Path == path {
+			return r
+		}
+	}
+	t.Fatalf("report has no result for %q", path)
+	return FileResult{}
+}

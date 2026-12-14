@@ -450,8 +450,12 @@ func work(cmd *cobra.Command, args []string, options *processor.Options, flags *
 	if scanErr != nil {
 		if errors.Is(scanErr, context.Canceled) {
 			// Ctrl-C or SIGTERM: the scan stopped on purpose. It is
-			// still a run that did not finish, so the exit code is 1.
+			// still a run that did not finish, so the exit code is 1,
+			// and there are no results to report: return before
+			// formatting so nothing goes to stdout and an -o file is
+			// neither created nor truncated with an empty report.
 			fmt.Fprintln(os.Stderr, "Error: interrupted")
+			return exitRead
 		} else {
 			fmt.Fprintf(os.Stderr, "Error: %v\n", scanErr)
 		}
@@ -518,14 +522,15 @@ func spdxPackageRoot(args []string) string {
 	return common
 }
 
-// spdxPathInside reports whether p is dir or lives under it, computed as
-// text with path/filepath.
+// spdxPathInside reports whether p is dir or lives under it, computed
+// as text with path/filepath. An equal path is inside: filepath.Rel
+// gives "." for it, and a folder is the root of its own files.
 func spdxPathInside(dir, p string) bool {
 	rel, err := filepath.Rel(dir, p)
 	if err != nil {
 		return false
 	}
-	return rel != ".." && rel != "." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // checkOutputConflict reports the bad usage around the --output file:

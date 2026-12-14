@@ -40,6 +40,20 @@ func computeInherited(results []FileResult) {
 	readmeByDir := make(map[string][]FileResult)
 	for _, r := range results {
 		if !checked(r) {
+			// A licence-named file lc could not examine — unreadable
+			// or skipped as binary — is one lc cannot identify, and a
+			// licence it cannot identify blocks inheritance in its
+			// folder like any other unidentified licence file. It has
+			// no matches, so the folder decides with nothing identified
+			// unless another licence file there was identified. An
+			// empty licence-named file never reaches here unchecked: it
+			// was read, found to hold no words and is an ordinary file
+			// (commit 382611c).
+			if r.Err != nil || r.Binary {
+				if KindOf(r.Path) == KindLicence {
+					byDir[filepath.Dir(r.Path)] = append(byDir[filepath.Dir(r.Path)], r)
+				}
+			}
 			continue
 		}
 		dir := filepath.Dir(r.Path)

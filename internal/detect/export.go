@@ -15,13 +15,6 @@ func ComputeInherited(results []FileResult) {
 	computeInherited(results)
 }
 
-// ParentDir is parentDir: the parent directory of p, and whether p has
-// one at all. The public Tree climbs folders with it, so the chain stops
-// where the inheritance climb stops.
-func ParentDir(p string) (string, bool) {
-	return parentDir(p)
-}
-
 // IsReadmeName is isReadmeName: whether path names a README in one of
 // its plain-text forms.
 func IsReadmeName(path string) bool {

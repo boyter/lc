@@ -244,3 +244,30 @@ func TestLCSPDXInheritDoesNotChangeDocument(t *testing.T) {
 		}
 	}
 }
+
+// TestLCSPDXTwoFilesOneFolder checks two files given from the folder
+// they sit in: the package root is that folder, not the folder above
+// it. filepath.Rel(dir, dir) is ".", which is inside the root, so the
+// file names carry no folder prefix and the package is named after the
+// folder itself.
+func TestLCSPDXTwoFilesOneFolder(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"a.go", "b.go"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("// SPDX-License-Identifier: MIT\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stdout, stderr, code := runLC(t, dir, "-f", "spdx-json", "a.go", "b.go")
+	if code != 0 || stderr != "" {
+		t.Fatalf("exit code = %d, stderr %q", code, stderr)
+	}
+	wantName := filepath.Base(dir)
+	if !strings.Contains(stdout, "\"name\": \""+wantName+"\"") {
+		t.Errorf("package name not %q:\n%s", wantName, stdout)
+	}
+	for _, name := range []string{"./a.go", "./b.go"} {
+		if !strings.Contains(stdout, "\"fileName\": \""+name+"\"") {
+			t.Errorf("no file name %q without a folder prefix:\n%s", name, stdout)
+		}
+	}
+}

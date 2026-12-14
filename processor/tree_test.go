@@ -292,14 +292,16 @@ func TestPathNormalisation(t *testing.T) {
 	// character elsewhere; on both, Add and Under agree. On Windows
 	// the file sits in the folder "win" and is its own link; elsewhere
 	// it is one file in the root and, being a licence file, links into
-	// the root folder too, like the root LICENSE does.
+	// the root folder too, like the root LICENSE does. Either way the
+	// file link carries its own detection, ISC included: Under shows
+	// what was stored, on every OS.
 	win := processor.NewTree()
 	win.Add(`win\LICENSE`, lic("ISC"))
 	win.Freeze()
 	got = win.Under(`win\LICENSE`)
 	wantLinks := []string{"file win\\LICENSE ISC", "licence win\\LICENSE ISC"}
 	if runtime.GOOS == "windows" {
-		wantLinks = []string{"file win/LICENSE ", "licence win/LICENSE ISC"}
+		wantLinks = []string{"file win/LICENSE ISC", "licence win/LICENSE ISC"}
 	}
 	if !slices.Equal(links(got), wantLinks) {
 		t.Errorf("chain of win\\LICENSE = %v, want %v", links(got), wantLinks)
@@ -336,5 +338,81 @@ func TestReadmeWithoutMatchIsLinked(t *testing.T) {
 	}
 	if eff := got.Effective(); len(eff) != 0 {
 		t.Errorf("effective = %v, want empty (unknown)", ids(eff))
+	}
+}
+
+// TestReturnedMatchesAreCopies checks the caller-owned contract of the
+// answers: editing an id, exception or whole match of an Effective or
+// Links result must not change any later answer of the Tree.
+func TestReturnedMatchesAreCopies(t *testing.T) {
+	build := func() *processor.Tree {
+		tree := processor.NewTree()
+		tree.Add("LICENSE", processor.Detection{
+			LicenceFile: true,
+			Matches: []processor.Match{{
+				LicenseIDs: []string{"MIT"},
+				Exceptions: []string{"EXCEPTION"},
+				Method:     processor.MatchTypeText,
+			}},
+		})
+		tree.Add("a.go", plain())
+		tree.Add("sub/b.go", plain())
+		tree.Freeze()
+		return tree
+	}
+
+	tree := build()
+	eff := tree.Under("a.go").Effective()
+	if len(eff) != 1 || len(eff[0].LicenseIDs) != 1 {
+		t.Fatalf("effective of a.go = %+v, want one MIT match", eff)
+	}
+	eff[0].LicenseIDs[0] = "HACKED"
+	eff[0].Exceptions[0] = "HACKED"
+	eff[0].StartLine = 99
+
+	lks := tree.Under("a.go").Links()
+	if len(lks) < 2 || len(lks[1].Matches) != 1 {
+		t.Fatalf("links of a.go = %v, want the licence link with its match", links(processor.Chain{}))
+	}
+	lks[1].Matches[0].Exceptions[0] = "HACKED"
+	lks[1].Matches[0].LicenseIDs[0] = "HACKED"
+
+	// A file two folders down inherits the same stored licence: its
+	// answers must be untouched too.
+	fresh := tree.Under("sub/b.go")
+	if got := ids(fresh.Effective()); !slices.Equal(got, []string{"MIT"}) {
+		t.Errorf("effective of sub/b.go after edits = %v, want MIT: the answers share backing arrays", got)
+	}
+	if got := links(fresh); !slices.Equal(got, []string{
+		"file sub/b.go ", "licence LICENSE MIT",
+	}) {
+		t.Errorf("links of sub/b.go after edits = %v, want the match whole and unedited", got)
+	}
+	for _, m := range fresh.Links()[1].Matches {
+		if !slices.Equal(m.Exceptions, []string{"EXCEPTION"}) {
+			t.Errorf("links of sub/b.go match exceptions = %v, want [EXCEPTION]: the exception slice is shared", m.Exceptions)
+		}
+	}
+}
+
+// TestMarkUnseenFolderUnderDeepFile checks a folder marked unseen is a
+// folder mark when the Tree knows files deeper inside it: adding
+// docs/sub/x.go and marking docs unseen puts the gap at docs, not at
+// the root, and the answer stops there instead of inheriting the root
+// licence through the unseen folder.
+func TestMarkUnseenFolderUnderDeepFile(t *testing.T) {
+	tree := processor.NewTree()
+	tree.Add("LICENSE", lic("Apache-2.0"))
+	tree.Add("docs/sub/x.go", plain())
+	tree.MarkUnseen("docs")
+	tree.Freeze()
+
+	got := tree.Under("docs/sub/x.go")
+	wantLinks := []string{"file docs/sub/x.go ", "gap docs ", "licence LICENSE Apache-2.0"}
+	if !slices.Equal(links(got), wantLinks) {
+		t.Errorf("chain of docs/sub/x.go = %v, want the gap at docs itself: %v", links(got), wantLinks)
+	}
+	if eff := got.Effective(); len(eff) != 0 {
+		t.Errorf("effective of docs/sub/x.go = %v, want empty (unknown): docs is unseen", ids(eff))
 	}
 }
