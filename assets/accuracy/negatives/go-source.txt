@@ -1,0 +1,35 @@
+package queue
+
+import "sync"
+
+// Queue is a simple bounded queue of strings.
+type Queue struct {
+	mu   sync.Mutex
+	items []string
+	max  int
+}
+
+func NewQueue(max int) *Queue {
+	return &Queue{max: max}
+}
+
+func (q *Queue) Push(s string) bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if len(q.items) >= q.max {
+		return false
+	}
+	q.items = append(q.items, s)
+	return true
+}
+
+func (q *Queue) Pop() (string, bool) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if len(q.items) == 0 {
+		return "", false
+	}
+	out := q.items[0]
+	q.items = q.items[1:]
+	return out, true
+}

@@ -1,0 +1,7 @@
+Survey results, annual developer poll, forty-two answers
+
+What editor do you use? Vim 18, Emacs 6, other 18.
+Do you read release notes? always 11, sometimes 24, never 7.
+How do you prefer updates? in the terminal 22, in an app 12, on a website 8.
+Any comments: "more keyboard shortcuts please", "the docs are good now",
+"please keep the offline mode".

@@ -1,0 +1,20 @@
+version: "2"
+
+run:
+  build-tags:
+    - fuzz
+
+formatters:
+  enable:
+    - gofmt
+  settings:
+    gofmt:
+      simplify: true
+  exclusions:
+    paths:
+      - vendor
+
+linters:
+  exclusions:
+    paths:
+      - vendor

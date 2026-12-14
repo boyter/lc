@@ -1,0 +1,10 @@
+From: ana at example dot org
+To: team at example dot org
+Subject: Re: staging is slow again
+
+Looks like the disk queue is full during the nightly sync. I have added a
+second worker pool and the p95 dropped from nine seconds to two. I will
+watch it through the week and post numbers on Friday.
+
+From: bo at example dot org
+Agreed. Please also raise the alert threshold while you are there.

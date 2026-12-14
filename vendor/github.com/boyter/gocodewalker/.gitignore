@@ -16,3 +16,7 @@
 
 .idea
 dist/
+
+
+.DS_Store
+.claude/

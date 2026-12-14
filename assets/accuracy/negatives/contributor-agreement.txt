@@ -1,0 +1,8 @@
+Individual contributor agreement, summary
+
+You certify that you wrote the contribution yourself, or that the company
+you work for allows you to submit it. You keep the copyright in what you
+submit. You agree that we may run, test and publish the contribution as
+part of the project it belongs to. This summary is written by hand for a
+class assignment about how open projects ask for permission, and it copies
+no text from any project.

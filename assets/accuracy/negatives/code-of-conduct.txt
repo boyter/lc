@@ -1,0 +1,8 @@
+Code of conduct
+
+Be kind. Assume good faith. Disagreement about ideas is welcome; insults
+are not. Project maintainers may moderate discussions in the issue
+tracker and the chat room, and may suspend people who harass others.
+If you see a problem, write to the conduct team at conduct at the example
+dot org. Reports are read by two people and answered within a week.
+This document describes how we treat each other while working together.

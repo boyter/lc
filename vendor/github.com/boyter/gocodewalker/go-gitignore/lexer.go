@@ -320,12 +320,13 @@ func (l *lexer) eol() ([]rune, Error) {
 		// carriage return - we expect to see a newline next
 		case _CR:
 			_line = append(_line, _next)
+
 			_next, _err = l.read()
 			if _err != nil {
 				return _line, _err
 			} else if _next != _NEWLINE {
 				l.unread(_next)
-				return _line, l.err(CarriageReturnError)
+				return _line, l.err(ErrCarriageReturnError)
 			}
 			fallthrough
 
@@ -356,6 +357,7 @@ func (l *lexer) whitespace() ([]rune, Error) {
 		case _SPACE:
 			fallthrough
 		case _TAB:
+			//nolint:staticcheck // SA4011: ineffective break statement (deliberate)
 			break
 
 		// non-whitespace rune

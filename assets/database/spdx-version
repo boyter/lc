@@ -1,0 +1,7 @@
+# The SPDX licence data this repository carries, written by
+# scripts/fetch_spdx.sh. Rebuild the database with
+# ./generate_database.sh after changing this. Never edit by hand.
+version=3.29.0
+releaseDate=2026-09-16T00:00:00Z
+licences=740
+exceptions=86

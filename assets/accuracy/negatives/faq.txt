@@ -1,0 +1,8 @@
+Frequently asked questions
+
+How do I change the report format? Pass --format with json or csv.
+Where are the logs? In the home directory, under .widget/logs.
+Why is my count different from last week? The scanner skips directories
+listed in .widgetignore. Can I run it on a network drive? Yes, but it is
+slow. How do I report a bug? Open an issue with the output of
+widget --doctor attached.

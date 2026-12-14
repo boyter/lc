@@ -1,245 +1,654 @@
-licensechecker (lc)
--------------------
+# licensechecker (lc)
 
-# NOTE - this is under heavy development, and as such master does not currently work, see a release for a working solution!
-
-`lc` is a command line tool that recursively iterates over a supplied directory or file 
-attempting to identify what software license each file is under using the list
-of licenses supplied by the SPDX (Software Package Data Exchange) Project. It will pick up 
-license files named appropriately or inline licenses such as the below in source files
-
-`SPDX-License-Identifier: GPL-3.0-only`
-
-In a nutshell this project is a reimplementation of http://www.boyter.org/2017/05/identify-software-licenses-python-vector-space-search-ngram-keywords/ using Go while I attempt to nut out the nuances of the language. 
-
-It can produce report outputs as valid [SPDX](https://spdx.org/), CSV, XLSX, JSON and CLI formatted. It has been designed to work inside CI systems that capture either stdout or file artifacts.
+`lc` scans directories and files and reports the licence of each file, using
+the licence list from the [SPDX](https://spdx.org/) project. It reads
+licence files (`LICENSE`, `COPYING`, ...), `SPDX-License-Identifier:`
+headers, licence notices in comments and READMEs, and full licence texts.
+It produces tabular, JSON, CSV, summary and SPDX output, and is designed to
+run inside CI systems.
 
 [![Go](https://github.com/boyter/lc/actions/workflows/go.yml/badge.svg)](https://github.com/boyter/lc/actions/workflows/go.yml)
 [![Scc Count Badge](https://sloc.xyz/github/boyter/lc/)](https://github.com/boyter/lc/)
 
-Dual-licensed under MIT or the [UNLICENSE](http://unlicense.org).
-
-### Support
-
-Using `lc` commercially? If you want priority support for `lc` you can purchase a years worth https://boyter.gumroad.com/l/vixqn which entitles you to priority direct email support from the developer.
-
-### Why
-
-In short taken from, http://ben.balter.com/licensee/
-
- * You've got an open source project. How do you know what you can and can't do with the software?
- * You've got a bunch of open source projects, how do you know what their licenses are?
- * You've got a project with a license file, but which license is it? Has it been modified?
-
-Why should you care about what licenses your code runs under? See 
-
- * http://www.openlogic.com/resources/enterprise-blog/archive/use-spdx-for-open-source-license-compliance 
- * https://thenewstack.io/spdx-open-source-cheap-compliance-license-can-expensive/
- * https://www.infoworld.com/article/2839560/open-source-software/sticking-a-license-on-everything.html
+**`lc` is not a lawyer and this is not legal advice.** Licence detection is
+fuzzy: read [what it gets wrong](#what-it-gets-wrong) before trusting it
+with anything important.
 
 ### Installation
 
-The binary name for `licencechecker` is `lc`.
-
-For binary files see releases https://github.com/boyter/lc/releases To build from source you need to have Go setup with your GOPATH working and your go binary path exported like so,
-
-```
-export PATH=$PATH:$(go env GOPATH)/bin
-```
-
-then to install
+The binary is called `lc`. Download one from
+[releases](https://github.com/boyter/lc/releases), or with Go:
 
 ```
-$ go install
+go install github.com/boyter/lc/v2@latest
 ```
-
 
 ### Usage
 
-Command line usage of `licensechecker` is designed to be as simple as possible.
-Full details can be found in `lc --help`.
-
 ```
 $ lc --help
-NAME:
-   licensechecker - Check directory for licenses and list what license(s) a file is under
+Check directory/file for licenses and list what license(s) a file is under.
+Version 2.0.0 (beta) (commit <commit>, SPDX data 3.29.0)
+Ben Boyter <ben@boyter.org>
 
-USAGE:
-   lc [global options] [DIRECTORY|FILE] [DIRECTORY|FILE]
+Usage:
+  lc [flags] [files or directories]
 
-VERSION:
-   1.3.0
+Examples:
+  Check the current directory:
+    lc
 
-COMMANDS:
-     help, h  Shows a list of commands or help for one command
+  Check a folder or files:
+    lc myproject/
+    lc LICENSE main.go
 
-GLOBAL OPTIONS:
-   --format csv, -f csv                                Set output format, supports progress, tabular, json, spdx, summary, xlsx or csv (default: "tabular")
-   --output FILE, -o FILE                              Set output file if not set will print to stdout FILE
-   --confidence 0.95, -c 0.95                          Set required confidence level for licence matching between 0 and 1 E.G. 0.95 (default: "0.85")
-   --deepguess true, --dg true                         Should attempt to deep guess the licence false or true true (default: "true")
-   --filesize 50000, --fs 50000                        How large a file in bytes should be processed 50000 (default: "50000")
-   --licensefiles copying,readme, --lf copying,readme  Possible license files to inspect for over-arching license as comma seperated list copying,readme (default: "license,licence,copying,readme")
-   --pathblacklist .git,.hg,.svn, --pbl .git,.hg,.svn  Which directories should be ignored as comma seperated list .git,.hg,.svn (default: ".git,.hg,.svn")
-   --extblacklist gif,jpg,png, --xbl gif,jpg,png       Which file extensions should be ignored for deep analysis as comma seperated list E.G. gif,jpg,png (default: "woff,eot,cur,dm,xpm,emz,db,scc,idx,
-mpp,dot,pspimage,stl,dml,wmf,rvm,resources,tlb,docx,doc,xls,xlsx,ppt,pptx,msg,vsd,chm,fm,book,dgn,blines,cab,lib,obj,jar,pdb,dll,bin,out,elf,so,msi,nupkg,pyc,ttf,woff2,jpg,jpeg,png,gif,bmp,psd,tif,tif
-f,yuv,ico,xls,xlsx,pdb,pdf,apk,com,exe,bz2,7z,tgz,rar,gz,zip,zipx,tar,rpm,bin,dmg,iso,vcd,mp3,flac,wma,wav,mid,m4a,3gp,flv,mov,mp4,mpg,rm,wmv,avi,m4v,sqlite,class,rlib,ncb,suo,opt,o,os,pch,pbm,pnm,ppm
-,pyd,pyo,raw,uyv,uyvy,xlsm,swf")
-   --documentname LicenseChecker, --dn LicenseChecker  SPDX only. Sets DocumentName E.G. LicenseChecker (default: "Unknown")
-   --packagename LicenseChecker, --pn LicenseChecker   SPDX only. Sets PackageName E.G. LicenseChecker (default: "Unknown")
-   --documentnamespace value, --dns value              SPDX only. Sets DocumentNamespace, if not set will default to http://spdx.org/spdxdocs/[packagename]-[HASH]
-   --help, -h                                          show help
-   --version, -v                                       print the version
+  Show every licence in full, with notes:
+    lc --wide
+
+  Show the licence each file inherits from its folder:
+    lc --inherit
+
+  Output JSON or CSV with every id, line numbers and inheritance:
+    lc -f json
+    lc -f csv -o licences.csv
+
+  Write an SPDX 2.3 document:
+    lc -f spdx-json -o sbom.spdx.json
+
+  Plain ASCII table for CI logs:
+    lc --ci
+
+  Skip vendored code:
+    lc --exclude-dir vendor,node_modules
+
+How to read the results:
+  - The table is for quick checks: fixed columns, long names cut
+    with "~"; JSON and CSV carry everything.
+  - Every checked file is listed; a blank licence means nothing was
+    found in that file. "unidentified" is a licence file whose text lc
+    could not match.
+  - Confidence is how closely the text matched; an
+    SPDX-License-Identifier line is 100%.
+  - Inheritance (--inherit, always in JSON and CSV): a file with no
+    licence of its own takes the nearest licence file in its folder or
+    a parent (never above what was scanned). The nearest decides alone:
+    a nested licence (e.g. vendored code) replaces the one above, it is
+    not dual licensing. Under a licence file lc cannot identify nothing
+    is inherited. Dual licensing is reported only where stated (two
+    licence files side by side, or "MIT OR Apache-2.0"). Naming a
+    single file scans only that file, so it has nothing to inherit;
+    scan its folder instead.
+  - Exit codes: 0 finished, 1 a file could not be read or output
+    failed, 2 bad usage.
+  - Licence detection is fuzzy and is not legal advice.
+
+Flags:
+      --binary                      include binary files
+      --ci                          draw the table rules with ASCII dashes instead of the Unicode one, for logs that are not UTF-8
+      --document-name string        name of the SPDX document [default: the package name] (spdx formats only)
+      --document-namespace string   namespace of the SPDX document [default: a random one] (spdx formats only)
+      --exclude-dir strings         directory names to skip [comma separated list: e.g. vendor,node_modules]
+  -f, --format string               set output format [tabular, json, csv, summary, spdx, spdx-json] (case-insensitive) (default "tabular")
+  -h, --help                        help for lc
+      --hidden                      include hidden files
+  -i, --include-ext strings         limit to file extensions [comma separated list: e.g. go,java,js,c,cpp] (licence-named files are always checked)
+      --inherit                     show the licence each file inherits from the nearest licence file in the folders scanned
+      --max-size int                bytes read from each file; text past this is not checked (default 100000)
+      --no-gitignore                disables .gitignore file logic
+      --no-ignore                   disables .ignore file logic
+  -o, --output string               write results to a file
+      --package-name string         name of the SPDX package [default: the base name of the package root] (spdx formats only)
+  -v, --version                     version for lc
+      --wide                        print the 109-column table with a Note column (how a licence was found when not from its full text or an SPDX line, or with --inherit the licence file it came from), not the 79-column one
 ```
 
-More information about [what licensechecker looks at and how it works](what-we-look-at.md)
+With no arguments `lc` scans the current directory. `.git`, `.hg` and `.svn`
+are always skipped; `.gitignore` and `.ignore` rules are obeyed unless
+`--no-gitignore` or `--no-ignore` is given. A symlink to a file inside the
+tree is followed and scanned like the file it points at; broken links,
+loops and links `lc` cannot follow (such as a link to a directory found
+inside the tree) are listed as not regular files and never read.
 
-Probably the most useful functionality is the `-f` modifier which specifies the output format.
-By default `licencechecker` will print out results in a tabular CLI format. However as it was designed
-to run at the end of CI tasks you may want to change it. This can be done like so.
+| Flag | What it does |
+|---|---|
+| `-f`, `--format` | Output format: `tabular` (default), `json`, `csv`, `summary`, `spdx` or `spdx-json`. |
+| `-o`, `--output` | Write the results to a file instead of stdout (`-` means stdout). The file is written once, after the whole scan, and replaces what was there. |
+| `--inherit` | Show the licence each file inherits from the nearest identified licence file in its folder or a parent folder. The table gives each inherited id a row of its own with the confidence left blank; `--wide` puts the path of the licence file in the Note column. |
+| `--wide` | Print the fixed 109-column table, like `scc`'s wide table: fixed column widths, a long licence or note cut at the end with `~`, a path shortened from the front. The Note column says how a licence was found when it did not come from its full text or an `SPDX-License-Identifier:` line (`notice`, `notice in README`, `named in README`, `named`, `cut short`, `unknown licence`, `malformed`), or, with `--inherit`, the licence file the id came from. |
+| `--ci` | Draw the table rules with ASCII `-` instead of `─`, in both table widths, for logs that are not UTF-8. |
+| `-i`, `--include-ext` | Only check files with these extensions. Licence-named files are still checked. |
+| `--exclude-dir` | Directory names to skip. |
+| `--binary` | Also scan binary files. Without it, files with a null byte are skipped. |
+| `--hidden` | Include hidden files. |
+| `--no-ignore` | Do not obey `.ignore` files. |
+| `--no-gitignore` | Do not obey `.gitignore` files. |
+| `--max-size` | Bytes of each file to check, default 100000. Longer files are marked truncated in the output. |
+| `--document-name` | SPDX formats: name of the SPDX document. Default: the package name. |
+| `--package-name` | SPDX formats: name of the SPDX package. Default: the base name of the package root: the working directory with no arguments, or the deepest directory holding every argument (`package` if that root is `/`). |
+| `--document-namespace` | SPDX formats: namespace of the document. Default: a random one. |
+| `-h`, `--help` | Show help. |
+| `-v`, `--version` | Show the version. |
 
-```
-$ lc -f tabular .
-$ lc -f progress .
-$ lc -f spdx .
-$ lc -f csv .
-$ lc -f summary .
-```
+### Examples
 
-The above will process starting in the current directory and print out a formatted list of results to the CLI when finished.
-
-Example output of `licencechecker` running against itself in tabular format while ignoring the .git, licenses and vendor directories
-
-```
-$ lc -pbl .git,vendor,licenses -f tabular .
------------------------------------------------------------------------------------------------------------
-Directory            File                    License                                      Confidence  Size
------------------------------------------------------------------------------------------------------------
-.                    .gitignore              (MIT OR Unlicense)                           100.00%     278B
-.                    .travis.yml             (MIT OR Unlicense)                           100.00%     192B
-.                    CODE_OF_CONDUCT.md      (MIT OR Unlicense)                           100.00%     3.1K
-.                    CONTRIBUTING.md         (MIT OR Unlicense)                           100.00%     1.2K
-.                    Gopkg.lock              (MIT OR Unlicense)                           100.00%     1.4K
-.                    Gopkg.toml              (MIT OR Unlicense)                           100.00%     972B
-.                    LICENSE                 Unlicense AND MIT                            94.83%      1.1K
-.                    README.md               (MIT OR Unlicense)                           100.00%     10.6K
-.                    UNLICENSE               MIT AND Unlicense                            95.16%      1.2K
-.                    database_keywords.json  (MIT OR Unlicense)                           100.00%     3.6M
-.                    licensechecker.spdx     (MIT OR Unlicense)                           100.00%     9.3K
-.                    main.go                 (MIT OR Unlicense)                           100.00%     3.4K
-.                    what-we-look-at.md      (MIT OR Unlicense)                           100.00%     3.7K
-examples/identifier  LICENSE                 GPL-3.0+ AND MIT                             95.40%      1K
-examples/identifier  LICENSE2                MIT AND GPL-3.0+                             99.65%      35K
-examples/identifier  has_identifier.py       (MIT OR GPL-3.0+) AND GPL-2.0                100.00%     409B
-parsers              constants.go            (MIT OR Unlicense)                           100.00%     4.8M
-parsers              formatter.go            (MIT OR Unlicense)                           100.00%     8.5K
-parsers              formatter_test.go       (MIT OR Unlicense)                           100.00%     1.3K
-parsers              guesser.go              (MIT OR Unlicense)                           100.00%     9.8K
-parsers              guesser_test.go         (MIT OR Unlicense) AND GPL-2.0 AND GPL-3.0+  100.00%     4.8K
-parsers              helpers.go              (MIT OR Unlicense) AND Apache-2.0            100.00%     2.4K
-parsers              helpers_test.go         (MIT OR Unlicense)                           100.00%     2.8K
-parsers              structs.go              (MIT OR Unlicense)                           100.00%     679B
-scripts              build_database.py       (MIT OR Unlicense)                           100.00%     4.6K
-scripts              include.go              (MIT OR Unlicense)                           100.00%     951B
------------------------------------------------------------------------------------------------------------
-```
-
-To write out the results to a CSV file
+The examples below use this small directory:
 
 ```
-$ lc --format csv -output licences.csv --pathblacklist .git,licenses,vendor .
+demo/
+├── LICENSE      MIT licence text
+├── README.md    "Licensed under the MIT License." in prose
+└── src/
+    ├── main.go  // SPDX-License-Identifier: Apache-2.0
+    └── util.py  Apache-2.0 notice inside a # comment block
 ```
 
-Or to a SPDX 2.1 file
+Run from inside `demo/`:
 
 ```
-$ lc -f spdx -o licensechecker.spdx --pbl .git,vendor,licenses -dn licensechecker -pn licensechecker .
+$ lc
+───────────────────────────────────────────────────────────────────────────────
+Path                                             Licence             Confidence
+───────────────────────────────────────────────────────────────────────────────
+LICENSE                                          MIT                     100.0%
+README.md                                                                      
+src/main.go                                      Apache-2.0              100.0%
+src/util.py                                      Apache-2.0               90.0%
+───────────────────────────────────────────────────────────────────────────────
+4 files checked: 3 with a licence, 1 with none
+───────────────────────────────────────────────────────────────────────────────
 ```
 
-You can specify multiple directories as additional arguments and all results will be merged into a single output
+The default table fits 79 columns, rules included, in the style of
+`scc`: a rule above and below the header, and at the end a closing
+rule, the counts line between the rules and a final rule. The
+confidence is always the rightmost column and right-aligned so every
+header and row ends at column 79, and every column has a fixed width
+that never moves from run to run: Path 47, Licence 18, Confidence 10,
+two-space gaps, the path taking the width that is left. Long paths are
+shortened from the front with `~` while keeping the file name; licence
+ids up to 18 characters (GPL-2.0-or-later, LGPL-2.1-or-later,
+AGPL-3.0-or-later, BSD-3-Clause-Clear) print whole, and a longer one
+is cut at the end with `~` as its last character, so a long WITH
+expression shows as "GPL-2.0-only WITH~". The default table has no Note
+column: the notes, `notice`, `named`, `README`, `short`, `unknown`,
+`malformed` and the rest, are shown by `--wide` only. The table is for
+quick checks; `-f json` and `-f csv` carry every value whole.
+
+Every file is listed in `json` and `csv`, whether or not a licence was
+found, and so is the table: a file that was checked and holds nothing
+gets a row with the Licence and Confidence cells left blank, so it is
+never taken for not checked. Unreadable, binary and not-regular files
+were not checked and get no row; the footer counts them. Then a counts
+line between the closing rule and the final rule: "N files checked: A
+with a licence, B with none", then one clause per count not zero, in
+order: the licence files nothing was identified in, the files that only
+inherited one (with `--inherit`), the files cut short, the binary files
+skipped, the unreadable files and the not regular files. The first two
+of those clauses are taken out of B, so A plus B plus them is N. The
+line is wrapped at ", " boundaries inside the rules when it is wider
+than the table.
+
+Each match also carries `start_line` and `end_line`: the 1-based,
+inclusive lines the match was found on. An SPDX line is its own line; a
+licence text or a notice, including a notice inside a comment, is the
+span it was matched over; a licence named in prose, the words that name
+it. Inherited matches carry none: they come from another file. Part of `lc -f json`:
 
 ```
-$ lc -f tabular ./examples/identifier ./scripts
+$ lc -f json
+[
+  {
+    "path": "LICENSE",
+    "license_file": true,
+    "matches": [
+      {
+        "license_ids": [
+          "MIT"
+        ],
+        "score": 100,
+        "method": "Text",
+        "start_line": 1,
+        "end_line": 18
+      }
+    ],
+    ...
+  },
+  {
+    "path": "src/main.go",
+    ...
+    "matches": [
+      {
+        "license_ids": [
+          "Apache-2.0"
+        ],
+        "score": 100,
+        "method": "SPDX",
+        "start_line": 1,
+        "end_line": 1
+      }
+    ],
+    ...
+  }
+]
 ```
 
-You can also specify files and directories as additional arguments 
+CSV, one row per file, with `start_line` and `end_line` giving the same
+lines as the JSON, joined with `; ` where a file holds several matches
+and empty where lc cannot say:
 
 ```
-$ lc -f tabular README.md LICENSE ./examples/identifier
-------------------------------------------------------------------------------------------
-Directory              File               License                        Confidence  Size
-------------------------------------------------------------------------------------------
-                       README.md          NOASSERTION                    100.00%     11.3K
-                       LICENSE            MIT                            94.83%      1.1K
-./examples/identifier  LICENSE            GPL-3.0+ AND MIT               95.40%      1K
-./examples/identifier  LICENSE2           MIT AND GPL-3.0+               99.65%      35K
-./examples/identifier  has_identifier.py  (MIT OR GPL-3.0+) AND GPL-2.0  100.00%     409B
-------------------------------------------------------------------------------------------
+$ lc -f csv
+path,licenses,confidence,start_line,end_line,expressions,license_file,truncated,binary,not_regular,inherited_licenses,inherited_from,error
+LICENSE,MIT,100.0,1,18,,true,false,false,false,,,
+README.md,,,,,,false,false,false,false,MIT,LICENSE,
+src/main.go,Apache-2.0,100.0,1,1,Apache-2.0,false,false,false,false,,,
+src/util.py,Apache-2.0,90.0,3,13,,false,false,false,false,,,
 ```
 
-### SPDX
-
-The ouput of SPDX is a valid SPDX 2.1 document. Validation was checked against the tools supplied by the SPDX group.
-Running master against itself to produce a SPDX and the validating using the tools from https://github.com/spdx/tools
+A summary of licences and how many files hold each:
 
 ```
-$ go run main.go  -f spdx -o spdx_example.spdx --pbl .git,vendor,licenses -dn licensechecker -pn licensechecker . && java -jar ./spdx-tools-2.1.12-SNAPSHOT-jar-with-dependencies.jar Verify ./spdx_example.spdx
-ERROR StatusLogger No log4j2 configuration file found. Using default configuration: logging only errors to the console. Set system property 'log4j2.debug' to show Log4j2 internal initialization logging.
-03:49:29.479 [main] ERROR org.apache.jena.rdf.model.impl.RDFReaderFImpl - Rewired RDFReaderFImpl - configuration changes have no effect on reading
-03:49:29.482 [main] ERROR org.apache.jena.rdf.model.impl.RDFReaderFImpl - Rewired RDFReaderFImpl - configuration changes have no effect on reading
-This SPDX Document is valid.
+$ lc -f summary
+Licence     Files
+Apache-2.0  2
+MIT         1
+
+4 files checked: 3 with a licence, 1 with none
 ```
 
-### Package
+`--inherit` shows what the nearest licence file in a folder says, without
+mixing it into what the file itself states: the table gives each
+inherited id a row of its own with the confidence blank; `--wide` shows
+the path of the licence file in the Note column instead, shortened with
+`~` if it is too long for the column.
 
-Run go build for windows and linux then the following in linux, keep in mind need to update the version
+The nearest licence file decides, and only it. A licence file in a
+subfolder usually marks a separate component, such as vendored code
+under its own terms, so the licence of the folders above does not also
+apply to it; dual licensing is something a project states (two licence
+files side by side, or `MIT OR Apache-2.0`), not something lc infers
+from nesting. When the nearest licence file is one lc cannot identify,
+the files below it inherit nothing, rather than the licence further up:
+that file may well say something else, and a guess could be wrong. Such a
+file shows as `unidentified` in the table; read it yourself. An empty
+licence-named file is not a licence file and does not count. Inheritance
+never looks above the folders you scan. A library caller who wants every
+licence up to the root can use `processor.Tree`: `Under(path).Links()`
+gives the whole chain, nearest first.
 
 ```
-zip -r9 lc-1.0.0-x86_64-pc-windows.zip lc.exe && zip -r9 lc-1.0.0-x86_64-unknown-linux.zip lc
-
-GOOS=darwin GOARCH=amd64 go build && zip -r9 lc-1.0.0-x86_64-apple-darwin.zip lc
-GOOS=windows GOARCH=amd64 go build && zip -r9 lc-1.0.0-x86_64-pc-windows.zip lc.exe
-GOOS=linux GOARCH=amd64 go build && zip -r9 lc-1.0.0-x86_64-unknown-linux.zip lc
+$ lc --inherit
+───────────────────────────────────────────────────────────────────────────────
+Path                                             Licence             Confidence
+───────────────────────────────────────────────────────────────────────────────
+LICENSE                                          MIT                     100.0%
+README.md                                        MIT                             
+src/main.go                                      Apache-2.0              100.0%
+src/util.py                                      Apache-2.0               90.0%
+───────────────────────────────────────────────────────────────────────────────
+4 files checked: 3 with a licence, 0 with none, 1 inherited
+───────────────────────────────────────────────────────────────────────────────
 ```
 
-### Most Common Software Licences
-
-Source https://www.blackducksoftware.com/top-open-source-licenses
-
-Source https://blog.sourced.tech/post/gld/pga-licenses.csv
+`--wide` prints the fixed 109-column table, in the style of `scc`'s wide
+table: fixed column widths that never grow - Path 36, Licence 28,
+Note 32, Confidence 10, one-space gaps - every line ending at column
+109; a licence or note wider than its column is cut at the end with
+`~`, and a path is shortened from the front with `~` if it is too long
+for its column.
 
 ```
-Rank 	Open Source License 	                            %
-1.      MIT License 	                                    38%
-2.      GNU General Public License (GPL 2.0) 	            14%
-3.      Apache License 2.0                                  13%
-4.      ISC License 	                                    10%
-5.      GNU General Public License (GNU) 3.0 	            6%
-6.      BSD License 2.0 (3-clause, New or Revised) License  5%
-7.      Artistic License (Perl)                             3%
-8.      GNU Lesser General Public License (LGPL) 2.1 	    3%
-9.      GNU Lesser General Public License (LGPL) 3.0 	    1%
-10. 	Eclipse Public License (EPL) 	                    1%
-11. 	Microsoft Public License                            1%
-12. 	Simplified BSD License (BSD) 	                    1%
-13. 	Code Project Open License 1.02 	                    < 1%
-14. 	Mozilla Public License (MPL) 1.1                    < 1%
-15. 	GNU Affero General Public License v3 or later 	    < 1%
-16. 	Common Development and Distribution License (CDDL)  < 1%
-17. 	DO WHAT THE FUCK YOU WANT TO PUBLIC LICENSE 	    < 1%
-18. 	Microsoft Reciprocal License 	                    < 1%
-19. 	Sun GPL with Classpath Exception v2.0 	            < 1%
-20. 	zlib/libpng License 	                            < 1%
+$ lc --wide --inherit
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────
+Path                                 Licence                      Note                             Confidence
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────
+LICENSE                              MIT                                                               100.0%
+README.md                            MIT                          LICENSE                                    
+src/main.go                          Apache-2.0                                                        100.0%
+src/util.py                          Apache-2.0                   notice                                90.0%
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────
+4 files checked: 3 with a licence, 0 with none, 1 inherited
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────
 ```
 
-### TODO
+`--ci` draws the rules with ASCII dashes, in both table widths, for
+logs that are not UTF-8.
 
-* Add error handling for all the file operations and just in general. Most are currently ignored
-* Add logic to guess the file type for SPDX value FileType
-* Add addtional unit and integration tests
-* Investigate using "github.com/gosuri/uitable" for formatting https://github.com/gosuri/uitable
-* https://web.archive.org/web/20180822173147/https://blog.sourced.tech/post/gld/
-* https://github.com/boyter/boyter.org/blob/01601a2cafc2b2788b29b6943ad45ad40316d9a8/content/posts/improving-lc-performance.md
-* https://reuse.software/
-* /Users/boyter/Documents/projects/linux/LICENSES/preferred <-- add to the list
-* https://github.com/go-enry/go-license-detector/blob/master/FAILURES.md
+```
+$ lc --ci
+-------------------------------------------------------------------------------
+Path                                             Licence             Confidence
+-------------------------------------------------------------------------------
+LICENSE                                          MIT                     100.0%
+README.md                                                                      
+src/main.go                                      Apache-2.0              100.0%
+src/util.py                                      Apache-2.0               90.0%
+-------------------------------------------------------------------------------
+4 files checked: 3 with a licence, 1 with none
+-------------------------------------------------------------------------------
+```
+
+Files and directories can be mixed as arguments, and their results merged:
+
+```
+$ lc src
+───────────────────────────────────────────────────────────────────────────────
+Path                                             Licence             Confidence
+───────────────────────────────────────────────────────────────────────────────
+src/main.go                                      Apache-2.0              100.0%
+src/util.py                                      Apache-2.0               90.0%
+───────────────────────────────────────────────────────────────────────────────
+2 files checked: 2 with a licence, 0 with none
+───────────────────────────────────────────────────────────────────────────────
+
+$ lc LICENSE src/main.go
+───────────────────────────────────────────────────────────────────────────────
+Path                                             Licence             Confidence
+───────────────────────────────────────────────────────────────────────────────
+LICENSE                                          MIT                     100.0%
+src/main.go                                      Apache-2.0              100.0%
+───────────────────────────────────────────────────────────────────────────────
+2 files checked: 2 with a licence, 0 with none
+───────────────────────────────────────────────────────────────────────────────
+```
+
+Limit the scan to one language (`-i go`; licence files are always checked):
+
+```
+$ lc -i go
+───────────────────────────────────────────────────────────────────────────────
+Path                                             Licence             Confidence
+───────────────────────────────────────────────────────────────────────────────
+LICENSE                                          MIT                     100.0%
+src/main.go                                      Apache-2.0              100.0%
+───────────────────────────────────────────────────────────────────────────────
+2 files checked: 2 with a licence, 0 with none
+───────────────────────────────────────────────────────────────────────────────
+```
+
+Write the results to a file:
+
+```
+$ lc -f csv -o results.csv .
+```
+
+`spdx` and `spdx-json` write an SPDX 2.3 document, in tag-value or JSON,
+with an MD5, SHA1 and SHA256 checksum of every file. `--inherit` does not
+change the SPDX output: SPDX records only what each file itself shows.
+Files `lc` could not read get no entry, and the document comment names
+them. The output is not reproducible between runs: the `Created:` field
+is the time of the run,
+and the document namespace is random by default. Pinning
+`--document-namespace` removes only the namespace; `Created:` still
+differs. `SOURCE_DATE_EPOCH` is not honoured. `check.sh` validates both
+formats with the official SPDX tools when docker is present (see
+Development).
+
+### Licence exceptions
+
+Licences with exceptions are answered as SPDX WITH expressions, for
+example `Apache-2.0 WITH LLVM-exception`. The exception is found from its
+own text: a licence file holding the Apache-2.0 text and the LLVM
+exception text answers the expression, and lc never answers WITH unless
+the base licence's own text is there. The table shows the expression, cut
+at the column end with `~` like any long id (`GPL-2.0-only WITH~` in the
+79-column table); CSV and summary carry the expression whole; JSON adds
+an `exceptions` field to the match beside the base id.
+
+In the SPDX output a match lc found in text keeps
+`LicenseConcluded: NOASSERTION`, as for any such match, and records the
+expression in `LicenseComments`:
+
+```
+LicenseConcluded: NOASSERTION
+LicenseInfoInFile: Apache-2.0
+LicenseComments: <text>lc found: Apache-2.0 WITH LLVM-exception</text>
+```
+
+An `SPDX-License-Identifier:` line that names the exception is the file's
+own statement, so it is concluded as written
+(`LicenseConcluded: Apache-2.0 WITH LLVM-exception`).
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | Finished. |
+| 1 | A file could not be read, the licence data failed to load, the results could not be written, or the scan was interrupted with Ctrl-C (`Error: interrupted` on stderr). A second Ctrl-C kills the process at once, which the shell reports as 130. |
+| 2 | Bad usage: an unknown flag, an unknown format, or a value like `--max-size 0`. |
+
+A flag the chosen format cannot change prints one line per flag on stderr
+and the run finishes with 0: `--document-name`, `--document-namespace` and
+`--package-name` outside the SPDX formats (`only spdx, spdx-json`),
+`--wide` and `--ci` outside `tabular` (`only tabular`), and `--inherit`
+with `json` or `csv` (inheritance is always in both) and with the SPDX
+formats (SPDX records only what each file shows).
+
+```
+$ lc nope
+nope: no such file or directory
+───────────────────────────────────────────────────────────────────────────────
+0 files checked: 0 with a licence, 0 with none
+───────────────────────────────────────────────────────────────────────────────
+$ echo $?
+1
+
+$ lc -f nonsense
+unknown format "nonsense", valid formats: tabular, json, csv, summary, spdx, spdx-json
+$ echo $?
+2
+
+$ lc --max-size 0
+--max-size must be at least 1, got 0
+$ echo $?
+2
+
+$ lc --max-size abc
+Error: --max-size must be a whole number of bytes, got "abc"
+Run 'lc -h' for help.
+$ echo $?
+2
+
+$ lc --wide=maybe
+Error: --wide must be true or false, got "maybe"
+Run 'lc -h' for help.
+$ echo $?
+2
+```
+
+### How it decides
+
+In short: a valid `SPDX-License-Identifier:` line wins outright; a licence
+file is matched against the full licence texts; a short notice in a comment
+or a README answers with a reduced confidence and is marked `notice`,
+`notice in README`, `named in README` or `named`; a file that states nothing
+inherits the licence of the nearest identified licence file in its folder.
+See
+[docs/how-it-works.md](docs/how-it-works.md) for the full rules.
+
+The bundled licence data holds the 740 licences and 86 exceptions of SPDX
+licence list data 3.29.0 (2026-09-16). `lc --version` names the release it
+carries, and `scripts/fetch_spdx.sh VERSION` downloads, checks and copies
+in a newer one, so a refresh is that one command and `go generate ./...`
+after it. Ids SPDX has retired are kept for their texts, but the data
+answers with the current id: `GPL-2.0` text answers `GPL-2.0-only`.
+
+### Accuracy
+
+`assets/accuracy` runs detection over three offline sets. Numbers below are
+from `go run ./assets/accuracy` in this repository:
+
+| Set | Files | Right | Extra | Wrong | Missed |
+|---|---|---|---|---|---|
+| SPDX texts, unmodified | 740 | 739 | 0 | 1 | 0 |
+| SPDX texts, changed (comments, rewrapping, filled-in copyright lines, prose around, text cut off) | 4440 | 4346 | 2 | 16 | 76 |
+| Files with no licence | 35 | 35 | 0 | 0 | 0 |
+
+"Right" means exactly the expected licence, "extra" means the right one plus
+others, and identical-text ids such as `GPL-3.0` and `GPL-3.0-or-later`
+count as the same. Each text expects one id, chosen by the rule in
+`assets/accuracy/cases.go`: the `-only` id of a bare GNU text, the base id
+of any other text several ids share, and the current `-only` id of a
+retired `+` spelling. The first set is a floor, not real accuracy: the
+database was built from those texts. The weakest part of the second set is
+cut-off text (last quarter removed): 661 of 740 right, 11 wrong and 68
+missed.
+
+### Compared with other tools
+
+Measured in December 2026, over the go-license-detector dataset: 958 real projects,
+886 of them with a licence label (`labels-v2.jsonl`; retired spellings
+mapped to current ids for every tool). For each project, every id reported
+anywhere in it by all four tools is compared with the label. Wall time is
+one whole run over the dataset; lc v1 is the previous, version 1 tool.
+
+| Tool | Right | Extra | Wrong | Missed | Wall time |
+|---|--:|--:|--:|--:|--:|
+| lc v2 | 790 | 52 | 5 | 35 | 3.43 s |
+| askalono | 749 | 13 | 12 | 110 | 1.07 s |
+| go-license-detector | 90 | 771 | 15 | 7 | 10.79 s |
+| lc v1 | 414 | 347 | 32 | 93 | 263.92 s |
+
+Read plainly: askalono is the fastest and reports the fewest extras, but
+is wrong or misses on far more projects; go-license-detector reports every
+id scoring over 75%, so 771 of the 886 projects get extras; lc v2 is about
+three times slower than askalono, reports more extras than it, and is
+right on the most projects, with the fewest wrong answers. None
+of this covers licences missing from a tool's data, and a label is a
+human's reading of a project, not the law.
+
+### What it gets wrong
+
+Known failures, from the benchmark and from files found in the wild:
+
+- A licence text with its end cut off is the most likely to be wrong: 11
+  of 740 cut texts get another licence, and 68 get nothing.
+- Files holding more than one licence can be reported as a third one:
+  MIT plus X11 was reported as HPND-sell-variant, and a 0BSD followed by
+  a Nunit header as Zlib.
+- Some texts that are not licences at all have been reported as MIT, BSD or
+  Plexus.
+- CAL-1.0 and CAL-1.0-Combined-Work-Exception are reported together; the
+  texts differ only slightly.
+- `Community-Spec-1.0` gets `CC-BY-4.0`: the text carries that SPDX line
+  itself, and a stated line is honoured over the text it sits in.
+- Licences are matched fuzzily, so a fork of a licence can be a false
+  positive, and licences missing from the bundled data cannot be found.
+
+A miss is preferred over a wrong answer where the two conflict, but nothing
+here replaces reading the licence yourself.
+
+### Licence
+
+Licensed under the GNU Affero General Public License v3.0 only
+(AGPL-3.0-only), see [LICENSE](LICENSE). Releases up to and including
+1.3.1 were dual-licensed under MIT or the [UNLICENSE](http://unlicense.org).
+
+### Support
+
+Using `lc` commercially? If you want priority support you can purchase a
+year of direct email support from the developer at
+https://boyter.gumroad.com/l/vixqn.
+
+### Why
+
+From http://ben.balter.com/licensee/:
+
+- You've got an open source project. How do you know what you can and
+  can't do with the software?
+- You've got a bunch of open source projects, how do you know what their
+  licenses are?
+- You've got a project with a license file, but which license is it? Has it
+  been modified?
+
+Further reading:
+
+- http://www.openlogic.com/resources/enterprise-blog/archive/use-spdx-for-open-source-license-compliance
+- https://thenewstack.io/spdx-open-source-cheap-compliance-license-can-expensive/
+- https://www.infoworld.com/article/2839560/open-source-software/sticking-a-license-on-everything.html
+
+### Using lc as a library
+
+`lc` is also a Go library, `github.com/boyter/lc/v2/processor`.
+`Detector.Detect(filename, content)` takes the bytes of one file and
+returns everything detected in it. For folder-aware answers, add each
+file to a `Tree` (`Tree.Add`), mark files you skipped, such as binary or
+oversized ones, with `Tree.MarkUnseen`, call `Tree.Freeze`, and ask
+`Tree.Under(path)`: it returns the `Chain` of licences the file can be
+under, nearest first. `Chain.Links` lists the whole chain — the file, the
+folder licence files and READMEs on the way up — where a folder lc looked
+into and found nothing, an unidentified licence file or a README that
+states no licence, is a link with no matches, and only what you marked
+unseen is a gap. `Chain.Effective` gives the nearest answer, the rule the
+command line's inheritance uses, and stops at a gap: an unseen folder
+between the file and the licence that would decide it answers empty
+(unknown), because it may hold a closer licence. Empty always means
+unknown, never unlicensed. `Add`, `MarkUnseen` and `Under` normalise
+paths the same way — the OS separator becomes a slash, `.` and `..`
+elements and a trailing `/` are removed — so one file is one entry
+whatever spelling the walk used. All of it is safe to call from many
+goroutines; `Add` and `MarkUnseen` panic after `Freeze`.
+
+```go
+package main
+
+import (
+	"fmt"
+
+	"github.com/boyter/lc/v2/processor"
+)
+
+func main() {
+	d := processor.NewDetector()
+	tree := processor.NewTree()
+	add := func(path, content string) {
+		tree.Add(path, d.Detect(path, []byte(content)))
+	}
+	add("LICENSE", "SPDX-License-Identifier: Apache-2.0\n")
+	add("vendor/LICENSE", "SPDX-License-Identifier: MIT\n")
+	add("vendor/foo/bar.go", "// SPDX-License-Identifier: GPL-3.0-only\npackage foo\n")
+	tree.Freeze()
+
+	chain := tree.Under("vendor/foo/bar.go")
+	for _, link := range chain.Links() {
+		fmt.Println(link.Kind, link.Path)
+	}
+	for _, m := range chain.Effective() {
+		fmt.Println("under:", m.LicenseIDs)
+	}
+}
+```
+
+It prints:
+
+```
+file vendor/foo/bar.go
+licence vendor/LICENSE
+licence LICENSE
+under: [GPL-3.0-only]
+```
+
+### Development
+
+```
+./check.sh        # formatting, vet, lint, tests, accuracy, SPDX output, cross builds
+./race.sh         # race detector (by hand; minutes and several GB)
+./fuzz.sh 60      # fuzz targets for 60s each (by hand)
+./scripts/clicheck.sh DIR...  # CLI table invariants over real folders (by hand)
+./scripts/spdxcheck.sh   # validate the SPDX output with the official tools (needs docker)
+./scripts/fetch_spdx.sh 3.29.0  # fetch and check a SPDX licence list release
+./generate_database.sh   # rebuild the licence database from it
+```
+
+check.sh validates the SPDX output (`-f spdx`, `-f spdx-json`) with the
+official SPDX tools when docker is found: it builds them into a pinned
+Docker image (the first run builds it, later runs reuse it) and the
+validators run in a container with `--network none`. Without docker the
+step prints "SKIPPED: spdx (docker not found)" and carries on, so a
+machine without it never fails. The corpus and dataset samples used by
+the validation live outside the repo; when they are not on the machine
+(in CI, a fresh checkout) it falls back to the in-repo inputs — the repo
+itself, the detect testdata and generated edge cases — and says which
+inputs it used. CI runs check.sh as it is, docker included.
+
+See [CLAUDE.md](CLAUDE.md) for the architecture.

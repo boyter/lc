@@ -1,0 +1,9 @@
+Terms of service for the widget cloud service
+
+By creating an account you agree to use the service for lawful purposes
+only. You are responsible for keeping your password safe. We may suspend
+accounts that generate more than one million requests per day without
+notice, because the fair use policy protects other customers. The service
+is offered as it is, with no promise about uptime, and we may change
+features at any time. These terms are a summary; the full agreement is
+handed to you during sign up and stored in your account.

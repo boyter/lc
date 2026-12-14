@@ -1,0 +1,9 @@
+Notes from the platform meeting, Tuesday
+
+Attendees: Ana, Bo, Chen, Dee.
+
+- The migration finishes on Friday. Ana will watch the dashboards.
+- Dee asked about the flaky upload test; Chen will look this week.
+- Next quarter we want fewer alerts. Bo suggested grouping by service.
+- Action: write the runbook for the certificate rotation before end of
+  month.

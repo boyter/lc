@@ -1,61 +1,44 @@
-// SPDX-License-Identifier: MIT OR Unlicense
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// Command include copies the licence database into the detect package,
+// where the //go:embed of internal/detect/licence_data.go picks
+// it up (plan 3.1).
+// It used to write the database out as base64 in a generated source file,
+// which cost a 9 MB source file and a decode at every start.
+//
+// Run it with "go generate" from the repository root, or by
+// ./generate_database.sh, after assets/database has built the JSON.
 
 package main
 
 import (
-	"encoding/base64"
 	"fmt"
 	"os"
-	"strings"
 )
 
-func readFile(filepath string) []byte {
-	// TODO only read as deep into the file as we need
-	bytes, err := os.ReadFile(filepath)
+const (
+	source = "./licence_database.json"
+	dest   = "./internal/detect/licence_database.json"
+)
 
+func run() error {
+	data, err := os.ReadFile(source)
 	if err != nil {
-		fmt.Print(err)
+		return fmt.Errorf("reading the licence database, run ./generate_database.sh first: %w", err)
 	}
-
-	return bytes
+	if len(data) == 0 {
+		return fmt.Errorf("%s is empty", source)
+	}
+	if err := os.WriteFile(dest, data, 0o644); err != nil {
+		return fmt.Errorf("writing %s: %w", dest, err)
+	}
+	fmt.Printf("copied %s to %s (%d bytes)\n", source, dest, len(data))
+	return nil
 }
 
-// Reads all .json files in the current folder
-// and encodes them as strings literals in constants.go
 func main() {
-	fmt.Println("running...")
-	files, err := os.ReadDir(".")
-	if err != nil {
-		fmt.Println(err.Error())
-	}
-	out, err := os.Create("./processor/constants.go")
-	if err != nil {
-		fmt.Println(err.Error())
-	}
-
-	// Open constants
-	out.Write([]byte("package processor \n\nconst (\n"))
-
-	for _, f := range files {
-		if strings.HasSuffix(f.Name(), ".json") {
-			// The constant variable name
-			out.Write([]byte(strings.TrimSuffix(f.Name(), ".json") + " = `"))
-
-			contents := readFile(f.Name())
-			str := base64.StdEncoding.EncodeToString(contents)
-
-			out.Write([]byte(str))
-			out.Write([]byte("`\n"))
-		}
-	}
-
-	// Close out constants
-	_, err = out.Write([]byte(")\n"))
-	if err != nil {
-		fmt.Println(err.Error())
-	}
-	err = out.Close()
-	if err != nil {
-		fmt.Println(err.Error())
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
 	}
 }

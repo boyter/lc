@@ -1,0 +1,8 @@
+Version 2.0.0 release notes
+
+This release rewrites the scanning engine from the ground up. Scans of
+large trees finish in a fraction of the time and use far less memory. The
+command line gained --format and --jobs. Old configuration files are not
+read; see the migration article on the website. Known issues: the CSV
+output quotes fields differently than before, and progress bars flicker
+on some terminals.

@@ -1,62 +1,71 @@
-The following appear to not have any unique ngrams
+# The licence database
 
-```
-AGPL-3.0-only Ngrams 46034 Unique Ngrams 0
-AGPL-3.0-or-later Ngrams 46078 Unique Ngrams 0
-AGPL-3.0 Ngrams 46034 Unique Ngrams 0
+## Where the data comes from
 
-Artistic-1.0 Ngrams 6706 Unique Ngrams 0
+`licenses/` is a release of [spdx/license-list-data](https://github.com/spdx/license-list-data)
+and `spdx-exceptions/` its exceptions. `spdx-version` records which
+release that is. Refresh them with:
 
-GFDL-1.1-or-later Ngrams 24654 Unique Ngrams 0
-GFDL-1.1 Ngrams 24654 Unique Ngrams 0
+    ./scripts/fetch_spdx.sh 3.29.0
 
-GFDL-1.2-or-later Ngrams 27626 Unique Ngrams 0
-GFDL-1.2 Ngrams 27626 Unique Ngrams 0
+which downloads the tagged release, checks it (gzip, the paths, every
+file parsing, the ids agreeing with the two list files, the version
+asked for) and only then replaces them. Nothing is overwritten before the
+download has passed every check. `--from FILE` takes a tarball already on
+disk, and `--sha256 HEX` checks the tarball against a checksum.
 
-GFDL-1.3-or-later Ngrams 30978 Unique Ngrams 0
-GFDL-1.3 Ngrams 30978 Unique Ngrams 0
+The checks live in `scripts/spdxverify`, a Go program the script runs on
+the staged extraction, so they can be tested.
 
-GPL-1.0+ Ngrams 17582 Unique Ngrams 0
-GPL-1.0-only Ngrams 17550 Unique Ngrams 0
-GPL-1.0 Ngrams 17550 Unique Ngrams 0
+## Building
 
-GPL-2.0+ Ngrams 24502 Unique Ngrams 0
-GPL-2.0-only Ngrams 24502 Unique Ngrams 0
-GPL-2.0-or-later Ngrams 24518 Unique Ngrams 0
-GPL-2.0 Ngrams 24502 Unique Ngrams 0
+`build_database.go` builds the data lc matches with, from the licence
+JSON under `licenses/`, the exception JSON under `spdx-exceptions/`, the
+version in `spdx-version`, the extra MIT and BSD-3-Clause samples in
+`mit_extra.go` and `bsd_extra.go`, and each licence's
+`standardLicenseTemplate`. Run it from the repository root with
+`./generate_database.sh`, which writes:
 
-GPL-3.0+ Ngrams 46974 Unique Ngrams 0
-GPL-3.0-only Ngrams 46978 Unique Ngrams 0
-GPL-3.0 Ngrams 46974 Unique Ngrams 0
+- `licence_database.json`, which `go generate` copies to
+  `processor/licence_database.json`, where `processor/licence_data.go`
+  embeds it;
+- `processor/spdx_ids.go`, the SPDX licence and exception id lists the
+  detector reads and `lc --version`'s SPDX version. Those used to be
+  pasted into the source by hand; they are generated now, from the same
+  release the texts come from.
 
-LGPL-2.0+ Ngrams 34866 Unique Ngrams 0
-LGPL-2.0-only Ngrams 34866 Unique Ngrams 0
-LGPL-2.0-or-later Ngrams 34882 Unique Ngrams 0
-LGPL-2.0 Ngrams 34866 Unique Ngrams 0
+It stops at the first error it meets, so a half built database is never
+left behind.
 
-LGPL-2.1+ Ngrams 36578 Unique Ngrams 0
-LGPL-2.1-only Ngrams 36578 Unique Ngrams 0
-LGPL-2.1 Ngrams 36578 Unique Ngrams 0
+What the matcher needs is all here, cleaned by the same processor code
+detection runs on files, so the two never disagree:
 
-LGPL-3.0+ Ngrams 10502 Unique Ngrams 0
-LGPL-3.0-only Ngrams 10502 Unique Ngrams 0
-LGPL-3.0-or-later Ngrams 10502 Unique Ngrams 0
-LGPL-3.0 Ngrams 10502 Unique Ngrams 0
+- per text: the cleaned words, a harmless mark and a heading mark per
+  word (packed into one string), and the ranges the template marks
+  optional;
+- per record: the ngrams (word windows of 3 to 6 words) that no other
+  record's text holds, placeholder ngrams and ngrams holding part of a
+  link left out, spread over the sizes and the length of the text, up to
+  300 a record.
 
-MPL-2.0-no-copyleft-exception Ngrams 20926 Unique Ngrams 0
-MPL-2.0 Ngrams 20926 Unique Ngrams 0
+A ngram is unique when it appears in every text of its record and in no
+other record's text. A ngram holding part of a link is left out because
+every copy of a licence spells its own links differently: a file may
+write an address with spaces, and a ngram taken through one is one no
+file need hold.
 
-SMLNJ Ngrams 1390 Unique Ngrams 0
+## Records, and the ids SPDX has retired
 
-StandardML-NJ Ngrams 1390 Unique Ngrams 0
-```
+Two licences whose texts are identical after cleaning are one record with
+both ids, so `GPL-3.0-only` and `GPL-3.0-or-later` answer together and
+the record keeps each id's header and name.
 
-For the above we need to determine if it falls into one of the above buckets... which means we need to find
-a ngram that's perhaps common to that group
-
-So if we check the file, and we don't have a match at all, it means it might be one of the above. IE the lack of anything
-indicates that it could be one of the above. 
-
-
-Alturnate idea, pick one of them to be the defacto version for that. So in the case of GPL-3.0 go with GPL-3.0 because
-that seems like a resonable guess. Should resolve it for most of them.
+A record whose every id SPDX has retired is folded into the record of the
+licence its text is, when the two share at least 92% of their 3-word
+sequences (`retiredTwinShare`, the figure the matcher's `dupSim` uses).
+SPDX keeps the old text of a retired id: `GPL-3.0+` is `GPL-3.0-only`'s
+text down to one word, an FSF address. Left as two records, a file
+holding that text matches both, they land inside each other's rival
+margin and the matcher reports nothing rather than guess, which lost the
+whole `GPL-3.0` and `LGPL-3.0` families. Only a record of retired ids is
+folded, and only into one that still answers for a current id.
