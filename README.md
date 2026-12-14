@@ -28,7 +28,7 @@ go install github.com/boyter/lc/v2@latest
 ```
 $ lc --help
 Check directory/file for licenses and list what license(s) a file is under.
-Version 2.0.0-rc.1 (commit 91d72a1d1b8caa7bddd4ebdf1551525c92916401, SPDX data 3.29.0)
+Version 2.0.0-rc.1 (commit <commit>, SPDX data 3.29.0)
 Ben Boyter <ben@boyter.org>
 
 Usage:
@@ -62,7 +62,7 @@ are always skipped; `.gitignore` and `.ignore` rules are obeyed unless
 |---|---|
 | `-f`, `--format` | Output format: `tabular` (default), `json`, `csv`, `summary`, `spdx` or `spdx-json`. |
 | `-o`, `--output` | Write the results to a file instead of stdout (`-` means stdout). The file is written once, after the whole scan, and replaces what was there. |
-| `--inherit` | Show the licence each file inherits from the nearest identified licence file in its folder or a parent folder. The table gives each inherited id a row of its own with `-` as the confidence; `--wide` puts the path of the licence file in the Note column. |
+| `--inherit` | Show the licence each file inherits from the nearest identified licence file in its folder or a parent folder. The table gives each inherited id a row of its own with the confidence left blank; `--wide` puts the path of the licence file in the Note column. |
 | `--wide` | Print the fixed 109-column table, like `scc`'s wide table: fixed column widths, a long licence or note cut at the end with `~`, a path shortened from the front. |
 | `--ci` | Draw the table rules with ASCII `-` instead of `─`, in both table widths, for logs that are not UTF-8. |
 | `-i`, `--include-ext` | Only check files with these extensions. Licence-named files are still checked. |
@@ -118,10 +118,10 @@ shortened from the front with `~` while keeping the file name; licence
 ids up to 18 characters (GPL-2.0-or-later, LGPL-2.1-or-later,
 AGPL-3.0-or-later, BSD-3-Clause-Clear) print whole, and a longer one
 is cut at the end with `~` as its last character, so a long WITH
-expression shows as "GPL-2.0-only WITH~". The
-default table has no Note column: the notes, `notice`, `named`,
-`README`, `short`, `unknown`, `malformed` and the rest, are shown by
-`--wide` only.
+expression shows as "GPL-2.0-only WITH~". The default table has no Note
+column: the notes, `notice`, `named`, `README`, `short`, `unknown`,
+`malformed` and the rest, are shown by `--wide` only. The table is for
+quick checks; `-f json` and `-f csv` carry every value whole.
 
 Every file is listed in `json` and `csv`, whether or not a licence was
 found, and so is the table: a file that was checked and holds nothing
@@ -136,6 +136,7 @@ skipped, the unreadable files and the not regular files. The first two
 of those clauses are taken out of B, so A plus B plus them is N. The
 line is wrapped at ", " boundaries inside the rules when it is wider
 than the table.
+
 Each match also carries `start_line` and `end_line`: the 1-based,
 inclusive lines the match was found on. An SPDX line is its own line; a
 licence text or a notice, including a notice inside a comment, is the
@@ -156,7 +157,7 @@ $ lc -f json
         "score": 100,
         "method": "Text",
         "start_line": 1,
-        "end_line": 21
+        "end_line": 18
       }
     ],
     ...
@@ -171,8 +172,8 @@ $ lc -f json
         ],
         "score": 100,
         "method": "SPDX",
-        "start_line": 3,
-        "end_line": 3
+        "start_line": 1,
+        "end_line": 1
       }
     ],
     ...
@@ -187,9 +188,9 @@ and empty where lc cannot say:
 ```
 $ lc -f csv
 path,licenses,confidence,start_line,end_line,expressions,license_file,truncated,binary,not_regular,inherited_licenses,inherited_from,error
-LICENSE,MIT,100.0,1,21,,true,false,false,false,,,
+LICENSE,MIT,100.0,1,18,,true,false,false,false,,,
 README.md,,,,,,false,false,false,false,MIT,LICENSE,
-src/main.go,Apache-2.0,100.0,3,3,Apache-2.0,false,false,false,false,,,
+src/main.go,Apache-2.0,100.0,1,1,Apache-2.0,false,false,false,false,,,
 src/util.py,Apache-2.0,90.0,3,13,,false,false,false,false,,,
 ```
 
@@ -306,11 +307,39 @@ Write the results to a file:
 $ lc -f csv -o results.csv .
 ```
 
-`spdx` and `spdx-json` write an SPDX document with an MD5, SHA1 and SHA256
-checksum of every file. The output is not reproducible between runs: the
-`Created:` field is the time of the run, and the document namespace is
-random by default. Pinning `--document-namespace` removes only the
-namespace; `Created:` still differs. `SOURCE_DATE_EPOCH` is not honoured.
+`spdx` and `spdx-json` write an SPDX 2.3 document, in tag-value or JSON,
+with an MD5, SHA1 and SHA256 checksum of every file. The output is not
+reproducible between runs: the `Created:` field is the time of the run,
+and the document namespace is random by default. Pinning
+`--document-namespace` removes only the namespace; `Created:` still
+differs. `SOURCE_DATE_EPOCH` is not honoured. `check.sh` validates both
+formats with the official SPDX tools when docker is present (see
+Development).
+
+### Licence exceptions
+
+Licences with exceptions are answered as SPDX WITH expressions, for
+example `Apache-2.0 WITH LLVM-exception`. The exception is found from its
+own text: a licence file holding the Apache-2.0 text and the LLVM
+exception text answers the expression, and lc never answers WITH unless
+the base licence's own text is there. The table shows the expression, cut
+at the column end with `~` like any long id (`GPL-2.0-only WITH~` in the
+79-column table); CSV and summary carry the expression whole; JSON adds
+an `exceptions` field to the match beside the base id.
+
+In the SPDX output a match lc found in text keeps
+`LicenseConcluded: NOASSERTION`, as for any such match, and records the
+expression in `LicenseComments`:
+
+```
+LicenseConcluded: NOASSERTION
+LicenseInfoInFile: Apache-2.0
+LicenseComments: <text>lc found: Apache-2.0 WITH LLVM-exception</text>
+```
+
+An `SPDX-License-Identifier:` line that names the exception is the file's
+own statement, so it is concluded as written
+(`LicenseConcluded: Apache-2.0 WITH LLVM-exception`).
 
 ### Exit codes
 
@@ -365,7 +394,7 @@ from `go run ./assets/accuracy` in this repository:
 | Set | Files | Right | Extra | Wrong | Missed |
 |---|---|---|---|---|---|
 | SPDX texts, unmodified | 740 | 739 | 0 | 1 | 0 |
-| SPDX texts, changed (comments, rewrapping, filled-in copyright lines, prose around, text cut off) | 4440 | 4340 | 2 | 16 | 82 |
+| SPDX texts, changed (comments, rewrapping, filled-in copyright lines, prose around, text cut off) | 4440 | 4346 | 2 | 16 | 76 |
 | Files with no licence | 35 | 35 | 0 | 0 | 0 |
 
 "Right" means exactly the expected licence, "extra" means the right one plus
@@ -375,18 +404,38 @@ count as the same. Each text expects one id, chosen by the rule in
 of any other text several ids share, and the current `-only` id of a
 retired `+` spelling. The first set is a floor, not real accuracy: the
 database was built from those texts. The weakest part of the second set is
-cut-off text (last quarter removed): 655 of 740 right, 11 wrong and 74
+cut-off text (last quarter removed): 661 of 740 right, 11 wrong and 68
 missed.
+
+### Compared with other tools
+
+Measured in December 2026, over the go-license-detector dataset: 958 real projects,
+886 of them with a licence label (`labels-v2.jsonl`; retired spellings
+mapped to current ids for every tool). For each project, every id reported
+anywhere in it by all four tools is compared with the label. Wall time is
+one whole run over the dataset; lc v1 is the previous, version 1 tool.
+
+| Tool | Right | Extra | Wrong | Missed | Wall time |
+|---|--:|--:|--:|--:|--:|
+| lc v2 | 790 | 52 | 5 | 35 | 3.43 s |
+| askalono | 749 | 13 | 12 | 110 | 1.07 s |
+| go-license-detector | 90 | 771 | 15 | 7 | 10.79 s |
+| lc v1 | 414 | 347 | 32 | 93 | 263.92 s |
+
+Read plainly: askalono is the fastest and reports the fewest extras, but
+is wrong or misses on far more projects; go-license-detector reports every
+id scoring over 75%, so 771 of the 886 projects get extras; lc v2 is about
+three times slower than askalono, reports more extras than it, and is
+right on the most projects, with the fewest wrong answers. None
+of this covers licences missing from a tool's data, and a label is a
+human's reading of a project, not the law.
 
 ### What it gets wrong
 
 Known failures, from the benchmark and from files found in the wild:
 
-- A licence text with its end cut off is the most likely to be wrong: 12
-  of 740 cut texts get another licence, and 101 get nothing.
-- Exceptions are parsed and shown but are not counted as licences:
-  `Apache-2.0 WITH LLVM-exception` lists only `Apache-2.0` in the JSON,
-  CSV and summary output, though the table prints the whole expression.
+- A licence text with its end cut off is the most likely to be wrong: 11
+  of 740 cut texts get another licence, and 68 get nothing.
 - Files holding more than one licence can be reported as a third one:
   MIT plus X11 was reported as HPND-sell-variant, and a 0BSD followed by
   a Nunit header as Zlib.

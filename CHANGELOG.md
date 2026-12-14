@@ -69,6 +69,12 @@ GNU Affero General Public License v3.0 only. The Go module is
   instead of being refused as a guess at the text.
 - `SPDX-License-Identifier:` lines are parsed as full SPDX expressions,
   with `AND`, `OR`, `WITH`, `+` and parentheses (plan 2.3).
+- Licence exceptions are found in texts and reported as `BASE WITH
+  EXCEPTION` in every output format: a file holding the Apache-2.0 text
+  and the LLVM exception text answers `Apache-2.0 WITH LLVM-exception`,
+  and the deprecated combined ids answer as their base licence plus
+  exception. WITH is never answered unless the base licence's own text is
+  there.
 - Files that state nothing inherit the licence of the nearest identified
   licence file in their folder or a parent folder (plan 1.6).
 - `COPYINGv2` and friends, a licence word with a version glued onto it, the
@@ -84,21 +90,28 @@ GNU Affero General Public License v3.0 only. The Go module is
 
 - One id per licence per file, as above; a file no longer lists
   `GPL-2.0-only` and `GPL-2.0-or-later` side by side.
-- Every file is listed in `json` and `csv`, found or not. The table lists
-  only files with a result and then a count line of files with none: 1.3.1
-  printed a best guess such as `NOASSERTION` for everything.
+- Every file is listed in `json`, `csv` and the table, found or not: a
+  file that was checked and holds nothing gets a row with the licence and
+  confidence blank. 1.3.1 listed only files with a result and printed a
+  best guess such as `NOASSERTION` for everything.
 - JSON layout changed: one array with lower-case keys (`path`,
   `license_file`, `matches`, `expressions`, `inherited`, `truncated`,
   `binary`, `not_regular`, `error`), sorted by path.
-- The default table fits 79 columns in the style of `scc`, with a short
-  Note column; `--wide` gives a fixed 109-column table with the notes
-  whole; `--ci` draws the rules with ASCII dashes. With `--inherit` each
-  inherited licence gets its own row.
+- The default table fits 79 columns in the style of `scc`, with fixed
+  column widths that never move and no Note column; `--wide` gives a
+  fixed 109-column table with the notes whole; `--ci` draws the rules
+  with ASCII dashes. Long ids and notes are cut with `~` at the column
+  end, paths from the front. With `--inherit` each inherited licence
+  gets its own row.
 - `spdx` and `spdx-json` produce SPDX 2.3 documents naming the licence list
   their ids come from, and give every file an MD5, SHA-1 and SHA-256
   checksum (1.3 gave SHA-1 and SHA-256 only; 1.3.1 produced SPDX 2.1).
 - An SPDX expression with an exception is counted whole in the summary:
   `Apache-2.0 WITH LLVM-exception` no longer counts as plain Apache-2.0.
+  A match lc found in text is recorded in the SPDX documents'
+  `LicenseComments` with the conclusion left `NOASSERTION`.
+- `check.sh` validates both SPDX formats with the official SPDX tools
+  (`scripts/spdxcheck.sh`) when docker is present.
 - A match says how it was made: `Text`, `SPDX`, `Notice`, `notice in
   README`, `named in README` or `named`.
 - Every match carries the lines it was found on: `start_line` and
