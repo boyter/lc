@@ -106,6 +106,9 @@ GNU Affero General Public License v3.0 only. The Go module is
 - `spdx` and `spdx-json` produce SPDX 2.3 documents naming the licence list
   their ids come from, and give every file an MD5, SHA-1 and SHA-256
   checksum (1.3 gave SHA-1 and SHA-256 only; 1.3.1 produced SPDX 2.1).
+- `-f summary` honours `--inherit`: its counts line carries the same
+  "N inherited" clause as the table, files that only inherited being
+  counted as inherited instead of as files with none.
 - An SPDX expression with an exception is counted whole in the summary:
   `Apache-2.0 WITH LLVM-exception` no longer counts as plain Apache-2.0.
   A match lc found in text is recorded in the SPDX documents'
@@ -147,12 +150,15 @@ GNU Affero General Public License v3.0 only. The Go module is
   an opaque part, no spaces); anything else exits 2.
 - Bad usage prints `Error: ...` and `Run 'lc -h' for help.` and nothing
   else; the usage text is only printed by `-h`. `-f` is case-insensitive,
-  as the flag help says.
+  as the flag help says. Output failures (a missing `-o` folder, `-o`
+  naming a directory, an unwritable `-o`, a write error) print with the
+  same `Error: ` prefix but no help pointer, being no usage errors.
+  Per-file failures stay a bare "path: error" line.
 - `--document-name`, `--document-namespace` or `--package-name` given
   with a non-SPDX format prints one line per flag on stderr saying it
   has no effect; the exit code is unchanged.
-- Ctrl-C or SIGTERM stops the scan cleanly and exits 1 with "interrupted";
-  a second Ctrl-C kills it at once.
+- Ctrl-C or SIGTERM stops the scan cleanly and exits 1 with
+  "Error: interrupted"; a second Ctrl-C kills it at once.
 - `--version` prints the commit and the licence list version.
 
 ### Library

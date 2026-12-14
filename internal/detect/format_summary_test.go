@@ -149,3 +149,43 @@ func TestSummaryFormatCountsTheTextFoundWithExpression(t *testing.T) {
 		t.Errorf("summary format lost its counts line:\n%s", buf.String())
 	}
 }
+
+// TestSummaryFormatInheritClause checks the counts line honours the
+// Inherit option: with it the files that only inherited a licence are
+// counted as inherited, the same "N inherited" clause the tabular
+// table ends with; without it they count as files with none.
+func TestSummaryFormatInheritClause(t *testing.T) {
+	results := []FileResult{
+		{Path: "LICENSE", Detection: Detection{LicenceFile: true, Matches: []Match{
+			{LicenseIDs: []string{"MIT"}, Score: 100, Method: MatchTypeText},
+		}}},
+		{Path: "a.go", Detection: Detection{}},
+	}
+
+	without, err := NewFormatter("summary", FormatOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	if err := without.Format(&buf, NewReport(results)); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(buf.String(), "2 files checked: 1 with a licence, 1 with none") {
+		t.Errorf("summary without Inherit has no plain counts line:\n%s", buf.String())
+	}
+	if strings.Contains(buf.String(), "inherited") {
+		t.Errorf("summary without Inherit carries an inherited clause:\n%s", buf.String())
+	}
+
+	withInherit, err := NewFormatter("summary", FormatOptions{Inherit: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	buf.Reset()
+	if err := withInherit.Format(&buf, NewReport(results)); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(buf.String(), "2 files checked: 1 with a licence, 0 with none, 1 inherited") {
+		t.Errorf("summary with Inherit lacks the inherited clause of the table:\n%s", buf.String())
+	}
+}

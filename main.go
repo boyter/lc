@@ -113,7 +113,7 @@ func run() int {
 		"include-ext",
 		"i",
 		[]string{},
-		"limit to file extensions [comma separated list: e.g. go,java,js,c,cpp]",
+		"limit to file extensions [comma separated list: e.g. go,java,js,c,cpp] (licence-named files are always checked)",
 	)
 	cmdFlags.StringSliceVar(
 		&options.ExcludeDirectories,
@@ -125,19 +125,19 @@ func run() int {
 		&options.MaxSize,
 		"max-size",
 		processor.DefaultMaxSize,
-		"bytes of each file to check",
+		"bytes read from each file; text past this is not checked",
 	)
 	cmdFlags.BoolVar(
 		&flags.Inherit,
 		"inherit",
 		false,
-		"show the licence each file inherits from its folder in the table",
+		"show the licence each file inherits from the nearest licence file in the folders scanned",
 	)
 	cmdFlags.BoolVar(
 		&flags.Wide,
 		"wide",
 		false,
-		"print the 109-column table with a Note column, instead of the 79-column one",
+		"print the 109-column table with a Note column (how each licence was found, or with --inherit its licence file), not the 79-column one",
 	)
 	cmdFlags.BoolVar(
 		&flags.CI,
@@ -163,19 +163,19 @@ func run() int {
 		&flags.DocumentName,
 		"document-name",
 		"",
-		"name of the SPDX document [default: the package name]",
+		"name of the SPDX document [default: the package name] (spdx formats only)",
 	)
 	cmdFlags.StringVar(
 		&flags.PackageName,
 		"package-name",
 		"",
-		"name of the SPDX package [default: the base name of the package root]",
+		"name of the SPDX package [default: the base name of the package root] (spdx formats only)",
 	)
 	cmdFlags.StringVar(
 		&flags.DocumentNamespace,
 		"document-namespace",
 		"",
-		"namespace of the SPDX document [default: a random one]",
+		"namespace of the SPDX document [default: a random one] (spdx formats only)",
 	)
 
 	if err := rootCmd.ExecuteContext(ctx); err != nil {
@@ -194,6 +194,16 @@ func usageFail(err error) int {
 	fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 	fmt.Fprintln(os.Stderr, "Run 'lc -h' for help.")
 	return exitUsage
+}
+
+// runFail reports a failure of the run itself, bad output file or
+// output write included, with the same "Error: ..." prefix cobra
+// gives usage errors, but no pointer to the help: these are not
+// usage errors. Per-file scan failures are the exception: they are
+// printed as "path: error" where they happen.
+func runFail(err error) int {
+	fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+	return exitRead
 }
 
 // examples is the Examples section of the help text: each example is a
@@ -240,7 +250,9 @@ const howToRead = `  - The table is for quick checks: fixed columns, long names 
     a nested licence (e.g. vendored code) replaces the one above, it is
     not dual licensing. Under a licence file lc cannot identify nothing
     is inherited. Dual licensing is reported only where stated (two
-    licence files side by side, or "MIT OR Apache-2.0").
+    licence files side by side, or "MIT OR Apache-2.0"). Naming a
+    single file scans only that file, so it has nothing to inherit;
+    scan its folder instead.
   - Exit codes: 0 finished, 1 a file could not be read or output
     failed, 2 bad usage.
   - Licence detection is fuzzy and is not legal advice.`
@@ -336,8 +348,7 @@ func work(cmd *cobra.Command, args []string, options *processor.Options, flags *
 			return usageFail(err)
 		}
 		if err := checkOutputPath(flags.Output); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			return exitRead
+			return runFail(err)
 		}
 		if info, err := os.Stat(flags.Output); err == nil {
 			outputInfo = info
@@ -351,8 +362,7 @@ func work(cmd *cobra.Command, args []string, options *processor.Options, flags *
 	options.Paths = args
 	scanner, err := processor.NewScanner(*options)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return exitRead
+		return runFail(err)
 	}
 
 	// Results are collected during the scan and formatted once at the
@@ -379,17 +389,16 @@ func work(cmd *cobra.Command, args []string, options *processor.Options, flags *
 		if errors.Is(scanErr, context.Canceled) {
 			// Ctrl-C or SIGTERM: the scan stopped on purpose. It is
 			// still a run that did not finish, so the exit code is 1.
-			fmt.Fprintln(os.Stderr, "interrupted")
+			fmt.Fprintln(os.Stderr, "Error: interrupted")
 		} else {
-			fmt.Fprintln(os.Stderr, scanErr)
+			fmt.Fprintf(os.Stderr, "Error: %v\n", scanErr)
 		}
 		somethingFailed = true
 	}
 
 	report := processor.NewReport(results)
 	if err := writeResults(formatter, report, flags.Output); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return exitRead
+		return runFail(err)
 	}
 	if somethingFailed {
 		return exitRead

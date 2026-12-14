@@ -259,7 +259,7 @@ scan.
 The scan takes a `context.Context`. Ctrl-C or SIGTERM cancels it: the walk
 stops, files still waiting in the queue are dropped rather than detected,
 the queue is drained, nothing is emitted and `Scan` returns
-`context.Canceled`. `lc` prints "interrupted" on stderr and exits 1. A
+`context.Canceled`. `lc` prints "Error: interrupted" on stderr and exits 1. A
 second Ctrl-C kills the process at once.
 
 ## History: how 1.3 worked

@@ -75,7 +75,9 @@ How to read the results:
     a nested licence (e.g. vendored code) replaces the one above, it is
     not dual licensing. Under a licence file lc cannot identify nothing
     is inherited. Dual licensing is reported only where stated (two
-    licence files side by side, or "MIT OR Apache-2.0").
+    licence files side by side, or "MIT OR Apache-2.0"). Naming a
+    single file scans only that file, so it has nothing to inherit;
+    scan its folder instead.
   - Exit codes: 0 finished, 1 a file could not be read or output
     failed, 2 bad usage.
   - Licence detection is fuzzy and is not legal advice.
@@ -83,21 +85,21 @@ How to read the results:
 Flags:
       --binary                      include binary files
       --ci                          draw the table rules with ASCII dashes instead of the Unicode one, for logs that are not UTF-8
-      --document-name string        name of the SPDX document [default: the package name]
-      --document-namespace string   namespace of the SPDX document [default: a random one]
+      --document-name string        name of the SPDX document [default: the package name] (spdx formats only)
+      --document-namespace string   namespace of the SPDX document [default: a random one] (spdx formats only)
       --exclude-dir strings         directory names to skip [comma separated list: e.g. vendor,node_modules]
   -f, --format string               set output format [tabular, json, csv, summary, spdx, spdx-json] (case-insensitive) (default "tabular")
   -h, --help                        help for lc
       --hidden                      include hidden files
-  -i, --include-ext strings         limit to file extensions [comma separated list: e.g. go,java,js,c,cpp]
-      --inherit                     show the licence each file inherits from its folder in the table
-      --max-size int                bytes of each file to check (default 100000)
+  -i, --include-ext strings         limit to file extensions [comma separated list: e.g. go,java,js,c,cpp] (licence-named files are always checked)
+      --inherit                     show the licence each file inherits from the nearest licence file in the folders scanned
+      --max-size int                bytes read from each file; text past this is not checked (default 100000)
       --no-gitignore                disables .gitignore file logic
       --no-ignore                   disables .ignore file logic
   -o, --output string               write results to a file
-      --package-name string         name of the SPDX package [default: the base name of the package root]
+      --package-name string         name of the SPDX package [default: the base name of the package root] (spdx formats only)
   -v, --version                     version for lc
-      --wide                        print the 109-column table with a Note column, instead of the 79-column one
+      --wide                        print the 109-column table with a Note column (how each licence was found, or with --inherit its licence file), not the 79-column one
 ```
 
 With no arguments `lc` scans the current directory. `.git`, `.hg` and `.svn`
@@ -412,7 +414,7 @@ own statement, so it is concluded as written
 | Code | Meaning |
 |---|---|
 | 0 | Finished. |
-| 1 | A file could not be read, the licence data failed to load, the results could not be written, or the scan was interrupted with Ctrl-C (`interrupted` on stderr). A second Ctrl-C kills the process at once, which the shell reports as 130. |
+| 1 | A file could not be read, the licence data failed to load, the results could not be written, or the scan was interrupted with Ctrl-C (`Error: interrupted` on stderr). A second Ctrl-C kills the process at once, which the shell reports as 130. |
 | 2 | Bad usage: an unknown flag, an unknown format, or a value like `--max-size 0`. |
 
 ```

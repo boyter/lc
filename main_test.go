@@ -523,17 +523,26 @@ func TestLCUsageErrorsCarryErrorPrefix(t *testing.T) {
 	}
 }
 
-// TestLCHelpFlagText checks the help lines of --wide and -f carry the
-// wording they settled on: the Note column, and the case-insensitivity
-// of -f.
+// TestLCHelpFlagText checks the help lines of the flags carry the
+// wording they settled on: the Note column of --wide, the case-
+// insensitivity of -f, the SPDX-only note on the document flags, the
+// inherit scope of --inherit, the meaning of --max-size and the
+// licence-named-files note on -i.
 func TestLCHelpFlagText(t *testing.T) {
 	stdout, stderr, code := runLC(t, t.TempDir(), "-h")
 	if code != 0 || stderr != "" {
 		t.Fatalf("exit code = %d, stderr %q", code, stderr)
 	}
 	for _, want := range []string{
-		"print the 109-column table with a Note column, instead of the 79-column one",
+		"print the 109-column table with a Note column (how each licence was found, or with --inherit its licence file), not the 79-column one",
 		"(case-insensitive)",
+		"(licence-named files are always checked)",
+		"bytes read from each file; text past this is not checked (default 100000)",
+		"show the licence each file inherits from the nearest licence file in the folders scanned",
+		"name of the SPDX document [default: the package name] (spdx formats only)",
+		"name of the SPDX package [default: the base name of the package root] (spdx formats only)",
+		"namespace of the SPDX document [default: a random one] (spdx formats only)",
+		"Naming a\n    single file scans only that file, so it has nothing to inherit;\n    scan its folder instead.",
 	} {
 		if !strings.Contains(stdout, want) {
 			t.Errorf("help does not contain %q", want)
@@ -845,7 +854,9 @@ func TestLCOutputNamingAnArgument(t *testing.T) {
 }
 
 // TestLCOutputMissingFolder checks -o into a folder that does not exist
-// is an output failure: exit 1 before anything is scanned.
+// is an output failure: exit 1 before anything is scanned, and the
+// failure prints with the "Error: " prefix usage errors carry but
+// without the help pointer, these not being usage errors.
 func TestLCOutputMissingFolder(t *testing.T) {
 	root := newTestTree(t)
 	out := filepath.Join(root, "no-such-folder", "out.json")
@@ -853,6 +864,12 @@ func TestLCOutputMissingFolder(t *testing.T) {
 	stdout, stderr, code := runLC(t, root, "-o", out)
 	if code != 1 {
 		t.Errorf("exit code = %d, want 1 for -o into a missing folder", code)
+	}
+	if !strings.HasPrefix(stderr, "Error: ") {
+		t.Errorf("stderr %q does not start with \"Error: \"", stderr)
+	}
+	if strings.Contains(stderr, "Run 'lc -h'") {
+		t.Errorf("stderr %q carries the help pointer of a usage error", stderr)
 	}
 	if !strings.Contains(stderr, "does not exist") {
 		t.Errorf("stderr %q does not explain the problem", stderr)
@@ -863,7 +880,8 @@ func TestLCOutputMissingFolder(t *testing.T) {
 }
 
 // TestLCOutputUnwritableFolder checks -o into a folder that cannot be
-// written to is an output failure: exit 1, with the reason on stderr.
+// written to is an output failure: exit 1, with the write failure on
+// stderr, prefixed "Error: " and without the help pointer.
 func TestLCOutputUnwritableFolder(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("running as root, chmod cannot make a folder unwritable")
@@ -882,8 +900,11 @@ func TestLCOutputUnwritableFolder(t *testing.T) {
 	if code != 1 {
 		t.Errorf("exit code = %d, want 1 for -o into an unwritable folder (stderr %q)", code, stderr)
 	}
-	if stderr == "" {
-		t.Errorf("stderr is empty, want the write failure named")
+	if !strings.HasPrefix(stderr, "Error: ") {
+		t.Errorf("stderr %q does not start with \"Error: \"", stderr)
+	}
+	if strings.Contains(stderr, "Run 'lc -h'") {
+		t.Errorf("stderr %q carries the help pointer of a usage error", stderr)
 	}
 	if stdout != "" {
 		t.Errorf("stdout %q is not empty", stdout)
@@ -899,11 +920,58 @@ func TestLCOutputDirectory(t *testing.T) {
 	if code != 1 {
 		t.Errorf("exit code = %d, want 1 for -o naming a directory", code)
 	}
+	if !strings.HasPrefix(stderr, "Error: ") {
+		t.Errorf("stderr %q does not start with \"Error: \"", stderr)
+	}
+	if strings.Contains(stderr, "Run 'lc -h'") {
+		t.Errorf("stderr %q carries the help pointer of a usage error", stderr)
+	}
 	if !strings.Contains(stderr, "is a directory") {
 		t.Errorf("stderr %q does not explain the problem", stderr)
 	}
 	if stdout != "" {
 		t.Errorf("stdout %q is not empty", stdout)
+	}
+}
+
+// TestLCSummaryInheritClause checks -f summary honours --inherit: the
+// counts line carries the same "N inherited" clause as the tabular
+// table, the files that only inherited being counted as inherited
+// instead of as files with none.
+func TestLCSummaryInheritClause(t *testing.T) {
+	root := t.TempDir()
+	files := map[string]string{
+		"LICENSE":  messyMIT,
+		"a.go":     "package a\n",
+		"sub/b.go": "package b\n",
+	}
+	for name, content := range files {
+		path := filepath.Join(root, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	stdout, stderr, code := runLC(t, root, "-f", "summary")
+	if code != 0 || stderr != "" {
+		t.Fatalf("exit code = %d, stderr %q", code, stderr)
+	}
+	if !strings.Contains(stdout, "3 files checked: 1 with a licence, 2 with none") {
+		t.Errorf("summary without --inherit has no plain counts line:\n%s", stdout)
+	}
+	if strings.Contains(stdout, "inherited") {
+		t.Errorf("summary without --inherit carries an inherited clause:\n%s", stdout)
+	}
+
+	stdout, stderr, code = runLC(t, root, "-f", "summary", "--inherit")
+	if code != 0 || stderr != "" {
+		t.Fatalf("exit code = %d, stderr %q", code, stderr)
+	}
+	if !strings.Contains(stdout, "3 files checked: 1 with a licence, 0 with none, 2 inherited") {
+		t.Errorf("summary with --inherit lacks the inherited clause of the table:\n%s", stdout)
 	}
 }
 
@@ -1255,7 +1323,7 @@ func TestLCInterruptedStopsCleanly(t *testing.T) {
 	if code := exitErr.ExitCode(); code != 1 {
 		t.Errorf("exit code after SIGINT = %d, want 1 (stderr %q)", code, errBuf.String())
 	}
-	if !strings.Contains(errBuf.String(), "interrupted") {
-		t.Errorf("stderr = %q, want it to say interrupted", errBuf.String())
+	if !strings.HasPrefix(errBuf.String(), "Error: interrupted") {
+		t.Errorf("stderr = %q, want it to start with \"Error: interrupted\"", errBuf.String())
 	}
 }

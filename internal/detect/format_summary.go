@@ -11,11 +11,13 @@ import (
 )
 
 // summaryFormatter counts the files each licence covers, asked for by
-// v1 users.
-type summaryFormatter struct{}
+// v1 users. It keeps the format options so the counts line can carry
+// the inherited clause with --inherit, the way the tabular format
+// does.
+type summaryFormatter struct{ options FormatOptions }
 
-func newSummaryFormatter(_ FormatOptions) Formatter {
-	return &summaryFormatter{}
+func newSummaryFormatter(o FormatOptions) Formatter {
+	return &summaryFormatter{options: o}
 }
 
 // licenceCount is one row of the summary: a licence and the number of
@@ -112,9 +114,10 @@ func (f *summaryFormatter) Format(w io.Writer, report Report) error {
 			_, _ = fmt.Fprint(tw, "\n")
 		}
 		// The summary format is not a table: the counts line is
-		// written whole, not wrapped, and never carries the
-		// inherit clause, --inherit being a table option.
-		_, _ = fmt.Fprintf(tw, "%s\n", summaryLine(report.Results, false))
+		// written whole, not wrapped. It carries the inherited
+		// clause when --inherit is on, the same counts as the
+		// tabular table.
+		_, _ = fmt.Fprintf(tw, "%s\n", summaryLine(report.Results, f.options.Inherit))
 	})
 }
 
