@@ -126,6 +126,34 @@ func checkPathLine(t *testing.T, stdout, path string) {
 // TestLCNoArguments checks lc with no arguments scans the working
 // directory. The unflagged listing over the flag tree is checked here,
 // once, for the whole package.
+// TestLCHelp checks -h carries the Examples section and the help on
+// inheritance, in the order Usage, Examples, the how-to-read section,
+// Flags.
+func TestLCHelp(t *testing.T) {
+	stdout, stderr, code := runLC(t, t.TempDir(), "-h")
+	if code != 0 || stderr != "" {
+		t.Fatalf("exit code = %d, stderr %q", code, stderr)
+	}
+	for _, want := range []string{
+		"Examples:",
+		"Show the licence each file inherits from its folder:",
+		"Inheritance (--inherit, always in JSON and CSV):",
+		"How to read the results:",
+	} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("help does not contain %q", want)
+		}
+	}
+	usage := strings.Index(stdout, "Usage:")
+	examples := strings.Index(stdout, "Examples:")
+	reading := strings.Index(stdout, "How to read the results:")
+	flags := strings.Index(stdout, "Flags:")
+	if usage >= examples || examples >= reading || reading >= flags {
+		t.Errorf("help sections out of order: Usage at %d, Examples at %d, "+
+			"how-to-read at %d, Flags at %d", usage, examples, reading, flags)
+	}
+}
+
 func TestLCNoArguments(t *testing.T) {
 	root := newFlagTree(t)
 

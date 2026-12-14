@@ -65,10 +65,16 @@ func run() int {
 			"Version " + processor.VersionString() + "\n" +
 			"Ben Boyter <ben@boyter.org>",
 		Version: processor.VersionString(),
+		Example: examples,
 		Run: func(cmd *cobra.Command, args []string) {
 			exitCode = work(cmd, args, &options, &flags)
 		},
 	}
+
+	// The help text carries a "How to read the results:" section
+	// between the examples and the flags, which cobra's default
+	// usage template has no place for, so the template is set here.
+	rootCmd.SetUsageTemplate(usageTemplate)
 
 	cmdFlags := rootCmd.PersistentFlags()
 
@@ -173,6 +179,60 @@ func run() int {
 	}
 	return exitCode
 }
+
+// examples is the Examples section of the help text: each example is a
+// one-line description ending in a colon, then the command(s) indented
+// below it. Every example here was checked by running it.
+const examples = `  Check the current directory:
+    lc
+
+  Check a folder or files:
+    lc myproject/
+    lc LICENSE main.go
+
+  Show every licence in full, with notes:
+    lc --wide
+
+  Show the licence each file inherits from its folder:
+    lc --inherit
+
+  Output JSON or CSV with every id, line numbers and inheritance:
+    lc -f json
+    lc -f csv -o licences.csv
+
+  Write an SPDX 2.3 document:
+    lc -f spdx-json -o sbom.spdx.json
+
+  Plain ASCII table for CI logs:
+    lc --ci
+
+  Skip vendored code:
+    lc --exclude-dir vendor,node_modules`
+
+// howToRead is the "How to read the results:" section of the help text,
+// printed between the examples and the flags.
+const howToRead = `  - The table is for quick checks: fixed columns, long names cut
+    with "~"; JSON and CSV carry everything.
+  - Every checked file is listed; a blank licence means nothing was
+    found in that file. "unidentified" is a licence file whose text lc
+    could not match.
+  - Confidence is how closely the text matched; an
+    SPDX-License-Identifier line is 100%.
+  - Inheritance (--inherit, always in JSON and CSV): a file with no
+    licence of its own takes the nearest licence file in its folder or
+    a parent (never above what was scanned). The nearest decides alone:
+    a nested licence (e.g. vendored code) replaces the one above, it is
+    not dual licensing. Under a licence file lc cannot identify nothing
+    is inherited. Dual licensing is reported only where stated (two
+    licence files side by side, or "MIT OR Apache-2.0").
+  - Exit codes: 0 finished, 1 a file could not be read or output
+    failed, 2 bad usage.
+  - Licence detection is fuzzy and is not legal advice.`
+
+// usageTemplate is cobra's usage layout for lc, which has no
+// subcommands: Usage, Examples, the how-to-read section and Flags.
+const usageTemplate = "Usage:\n  {{.UseLine}}\n\nExamples:\n{{.Example}}\n\nHow to read the results:\n" +
+	howToRead + "\n\nFlags:\n{{.LocalFlags.FlagUsages | trimTrailingWhitespaces}}\n"
 
 // flagValues holds the values of the flags that are not part of
 // processor.Options: the output selection and the SPDX document

@@ -34,6 +34,52 @@ Ben Boyter <ben@boyter.org>
 Usage:
   lc [flags] [files or directories]
 
+Examples:
+  Check the current directory:
+    lc
+
+  Check a folder or files:
+    lc myproject/
+    lc LICENSE main.go
+
+  Show every licence in full, with notes:
+    lc --wide
+
+  Show the licence each file inherits from its folder:
+    lc --inherit
+
+  Output JSON or CSV with every id, line numbers and inheritance:
+    lc -f json
+    lc -f csv -o licences.csv
+
+  Write an SPDX 2.3 document:
+    lc -f spdx-json -o sbom.spdx.json
+
+  Plain ASCII table for CI logs:
+    lc --ci
+
+  Skip vendored code:
+    lc --exclude-dir vendor,node_modules
+
+How to read the results:
+  - The table is for quick checks: fixed columns, long names cut
+    with "~"; JSON and CSV carry everything.
+  - Every checked file is listed; a blank licence means nothing was
+    found in that file. "unidentified" is a licence file whose text lc
+    could not match.
+  - Confidence is how closely the text matched; an
+    SPDX-License-Identifier line is 100%.
+  - Inheritance (--inherit, always in JSON and CSV): a file with no
+    licence of its own takes the nearest licence file in its folder or
+    a parent (never above what was scanned). The nearest decides alone:
+    a nested licence (e.g. vendored code) replaces the one above, it is
+    not dual licensing. Under a licence file lc cannot identify nothing
+    is inherited. Dual licensing is reported only where stated (two
+    licence files side by side, or "MIT OR Apache-2.0").
+  - Exit codes: 0 finished, 1 a file could not be read or output
+    failed, 2 bad usage.
+  - Licence detection is fuzzy and is not legal advice.
+
 Flags:
       --binary                      include binary files
       --ci                          draw the table rules with ASCII dashes instead of the Unicode one, for logs that are not UTF-8
