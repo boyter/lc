@@ -3,8 +3,9 @@
 // Command clicheck runs the CLI invariant checks of internal/clicheck
 // over the folders named on the command line: every table line at the
 // table width, one row or more per checked file and nothing else, the
-// counts adding up and matching the rows, --inherit showing the
-// licence each file inherits, fixed column positions, and a clean exit.
+// counts adding up and matching the rows, the inherited licences shown
+// showing the licence each file inherits, fixed column positions, and
+// a clean exit.
 // It is run by hand with scripts/clicheck.sh, not by check.sh.
 //
 // Usage:

@@ -141,7 +141,8 @@ func writeInputs(workdir, databasePath string) error {
 		// A file cut by --max-size: an SPDX line up front, then more
 		// than 100,000 bytes so the default would truncate it too.
 		{"maxsize", "big.txt", append([]byte("SPDX-License-Identifier: MIT\n"), bytes('x', 200000)...), 0o644},
-		// A tree for --inherit: a licence at the root, files below.
+		// A tree for the inheritance runs: a licence at the root,
+		// files below.
 		{"inherit", "LICENSE", []byte(mitText), 0o644},
 		{"inherit", "src/app.go", []byte("package main\n\nfunc main() {}\n"), 0o644},
 		{"inherit", "src/sub/util.go", []byte("package sub\n\nfunc Util() {}\n"), 0o644},

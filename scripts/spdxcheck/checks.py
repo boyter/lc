@@ -152,7 +152,8 @@ def info_value_ok(value):
 def check_document_checks(name, jdoc):
     srcdir = os.path.join(INPUTS, name)
     if not os.path.isdir(srcdir) and name == "inherit-base":
-        # The run without --inherit scans the same folder as inherit.
+        # The default run scans the same folder as the --no-inherit
+        # run: inherit holds the flagged one.
         srcdir = os.path.join(INPUTS, "inherit")
     have_src = os.path.isdir(srcdir)
 
@@ -344,8 +345,9 @@ def main():
         check_document_checks(name, jdoc)
         check_agreement(name, tv_path, json_path)
 
-    # --inherit must not change the document: the same tree scanned
-    # with and without it differs only in the time and the namespace.
+    # --no-inherit must not change the document: the same tree
+    # scanned with and without it differs only in the time and the
+    # namespace.
     inh = os.path.join(DOCS, "inherit.spdx.json")
     base = os.path.join(DOCS, "inherit-base.spdx.json")
     if os.path.isfile(inh) and os.path.isfile(base):
@@ -358,7 +360,7 @@ def main():
         (a.get("creationInfo") or {}).pop("created", None)
         (b.get("creationInfo") or {}).pop("created", None)
         record("inherit", "inherit-stable", a == b,
-               "--inherit changed the document")
+               "--no-inherit changed the document")
 
     for line in lines:
         print(line)

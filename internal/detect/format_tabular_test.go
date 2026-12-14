@@ -794,7 +794,7 @@ func TestShortenPath(t *testing.T) {
 // only when its count is not zero, in order, singular and plural. A
 // malformed SPDX line with no licence id counts as "with none"; an
 // unknown SPDX id counts as "with a licence". The inherit clause shows
-// only with the --inherit option and takes the inherit-only files out
+// only when inheritance is shown and takes the inherit-only files out
 // of "with none".
 func TestSummaryLineClauses(t *testing.T) {
 	cases := []struct {
@@ -1086,5 +1086,110 @@ func TestTabularNotesArePerRow(t *testing.T) {
 	}
 	if !strings.Contains(textRow, "cut short") {
 		t.Errorf("text row = %q, want the file-level \"cut short\" note", textRow)
+	}
+}
+
+// TestDisplayWidthFlag checks the width of a flag and of the other wide
+// clusters: a regional indicator pair is a grapheme cluster a terminal
+// draws two columns wide, where runewidth gives a regional indicator a
+// width of one and so counted the flag as one column, leaving the row
+// of a flag a column short of its cell.
+func TestDisplayWidthFlag(t *testing.T) {
+	cases := []struct {
+		s    string
+		want int
+	}{
+		{"🇯🇵", 2},
+		{"🇯🇵flag.md", 9},
+		{"👨\u200d👩\u200d👧\u200d👦", 2},
+		{"中文", 4},
+		{"cafe\u0301", 4},
+	}
+	for _, c := range cases {
+		if got := displayWidth(c.s); got != c.want {
+			t.Errorf("displayWidth(%q) = %d, want %d", c.s, got, c.want)
+		}
+	}
+}
+
+// TestPadRightPadLeftFlag checks the padding measures by displayWidth
+// and not by runewidth, so a flag cell is padded as two columns and a
+// string already at least w columns wide is left alone.
+func TestPadRightPadLeftFlag(t *testing.T) {
+	if got := padRight("🇯🇵", 4); got != "🇯🇵  " {
+		t.Errorf("padRight(flag, 4) = %q, want the flag and two spaces", got)
+	}
+	if got := padLeft("🇯🇵", 3); got != " 🇯🇵" {
+		t.Errorf("padLeft(flag, 3) = %q, want a space and the flag", got)
+	}
+	if got := padRight("🇯🇵flag.md", 2); got != "🇯🇵flag.md" {
+		t.Errorf("padRight(flag.md, 2) = %q, want it unchanged", got)
+	}
+	if got := padLeft("中文", 2); got != "中文" {
+		t.Errorf("padLeft(cjk, 2) = %q, want it unchanged", got)
+	}
+	for _, s := range []string{"🇯🇵", "🇯🇵flag.md", "中文", "abc"} {
+		for _, w := range []int{1, 4, 18, 47} {
+			if w < displayWidth(s) {
+				continue
+			}
+			if pr := padRight(s, w); displayWidth(pr) != w {
+				t.Errorf("padRight(%q, %d) = %q is %d columns wide, want %d", s, w, pr, displayWidth(pr), w)
+			}
+			if pl := padLeft(s, w); displayWidth(pl) != w {
+				t.Errorf("padLeft(%q, %d) = %q is %d columns wide, want %d", s, w, pl, displayWidth(pl), w)
+			}
+		}
+	}
+}
+
+// TestTabularFlagColumn checks a flag path and a plain path in one
+// table: the licence text of every row, and of the header, starts at
+// the same display column, so the flag does not push its row a column
+// right of every other row.
+func TestTabularFlagColumn(t *testing.T) {
+	results := []FileResult{
+		{Path: "🇯🇵flag.md", Detection: Detection{Expressions: []Expression{
+			{Text: "MIT", Licenses: []ExpressionID{{ID: "MIT", Known: true}}},
+		}}},
+		{Path: "plain.md", Detection: Detection{Expressions: []Expression{
+			{Text: "MIT", Licenses: []ExpressionID{{ID: "MIT", Known: true}}},
+		}}},
+	}
+	for _, opts := range []FormatOptions{{}, {Wide: true}, {CI: true}} {
+		f, err := NewFormatter("tabular", opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var buf bytes.Buffer
+		if err := f.Format(&buf, NewReport(results)); err != nil {
+			t.Fatal(err)
+		}
+		want, have := -1, ""
+		for _, line := range strings.Split(buf.String(), "\n") {
+			var token string
+			switch {
+			case strings.Contains(line, "Licence"):
+				token = "Licence"
+			case strings.Contains(line, "MIT"):
+				token = "MIT"
+			default:
+				continue
+			}
+			i := strings.Index(line, token)
+			if i < 0 {
+				continue
+			}
+			col := displayWidth(line[:i])
+			if want < 0 {
+				want = col
+				have = token
+			} else if col != want {
+				t.Errorf("%v: %q starts at display column %d, %q starts at %d:\n%s", opts, token, col, have, want, buf.String())
+			}
+		}
+		if want < 0 {
+			t.Fatalf("%v: no header or row with a licence id found:\n%s", opts, buf.String())
+		}
 	}
 }

@@ -149,3 +149,12 @@ func TestFormatterProperties(t *testing.T) {
 		checkFormatters(t, in)
 	}
 }
+
+// TestTableLayoutSeeds runs the table layout checks over every fixed seed
+// name and id, so an ordinary go test catches a ragged table the way the
+// FuzzTableLayout target does.
+func TestTableLayoutSeeds(t *testing.T) {
+	for _, seed := range tableLayoutSeeds() {
+		checkTableLayout(t, seed[0], seed[1])
+	}
+}

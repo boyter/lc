@@ -136,8 +136,8 @@ func TestLCHelp(t *testing.T) {
 	}
 	for _, want := range []string{
 		"Examples:",
-		"Show the licence each file inherits from its folder:",
-		"Inheritance (--inherit, always in JSON and CSV):",
+		"Show only what each file states:",
+		"Inheritance (shown by default in every format but SPDX, and",
 		"How to read the results:",
 	} {
 		if !strings.Contains(stdout, want) {
@@ -526,7 +526,7 @@ func TestLCUsageErrorsCarryErrorPrefix(t *testing.T) {
 // TestLCHelpFlagText checks the help lines of the flags carry the
 // wording they settled on: the Note column of --wide, the case-
 // insensitivity of -f, the SPDX-only note on the document flags, the
-// inherit scope of --inherit, the meaning of --max-size and the
+// no-inherit scope of the off switch, the meaning of --max-size and the
 // licence-named-files note on -i.
 func TestLCHelpFlagText(t *testing.T) {
 	stdout, stderr, code := runLC(t, t.TempDir(), "-h")
@@ -534,11 +534,11 @@ func TestLCHelpFlagText(t *testing.T) {
 		t.Fatalf("exit code = %d, stderr %q", code, stderr)
 	}
 	for _, want := range []string{
-		"print the 109-column table with a Note column (how a licence was found when not from its full text or an SPDX line, or with --inherit the licence file it came from), not the 79-column one",
+		"print the 109-column table with a Note column (how a licence was found when not from its full text or an SPDX line, or the licence file an inherited licence came from), not the 79-column one",
 		"(case-insensitive)",
 		"(licence-named files are always checked)",
 		"bytes read from each file; text past this is not checked (default 100000)",
-		"show the licence each file inherits from the nearest licence file in the folders scanned",
+		"show only the licences each file states, not those inherited from the nearest licence file in the folders scanned",
 		"name of the SPDX document [default: the package name] (spdx formats only)",
 		"name of the SPDX package [default: the base name of the package root] (spdx formats only)",
 		"namespace of the SPDX document [default: a random one] (spdx formats only)",
@@ -554,7 +554,7 @@ func TestLCHelpFlagText(t *testing.T) {
 // tables or only the SPDX formats use warn, one line each on stderr,
 // when they are given with a format they cannot change, and stay
 // silent for the format they do change: --wide and --ci are the tables
-// alone, --inherit the two tables, since JSON and CSV always carry the
+// alone, --no-inherit the two tables, since JSON and CSV always carry the
 // inherited licences and SPDX records only what each file shows.
 func TestLCFlagsThatDoNotApplyWarn(t *testing.T) {
 	root := newTestTree(t)
@@ -574,30 +574,30 @@ func TestLCFlagsThatDoNotApplyWarn(t *testing.T) {
 
 	// The SPDX formats.
 	for _, format := range []string{"spdx", "spdx-json"} {
-		_, stderr, code := runLC(t, root, "-f", format, "--inherit")
+		_, stderr, code := runLC(t, root, "-f", format, "--no-inherit")
 		if code != 0 {
 			t.Fatalf("-f %s: exit code = %d, want 0", format, code)
 		}
-		if want := fmt.Sprintf("lc: --inherit has no effect with -f %s (spdx records only what each file shows)\n", format); stderr != want {
+		if want := fmt.Sprintf("lc: --no-inherit has no effect with -f %s (spdx records only what each file shows)\n", format); stderr != want {
 			t.Errorf("-f %s: stderr = %q, want %q", format, stderr, want)
 		}
 	}
 
 	// JSON and CSV always carry inheritance.
 	for _, format := range []string{"json", "csv"} {
-		_, stderr, code := runLC(t, root, "-f", format, "--inherit")
+		_, stderr, code := runLC(t, root, "-f", format, "--no-inherit")
 		if code != 0 {
 			t.Fatalf("-f %s: exit code = %d, want 0", format, code)
 		}
-		if want := fmt.Sprintf("lc: --inherit has no effect with -f %s (inheritance is always in json and csv)\n", format); stderr != want {
+		if want := fmt.Sprintf("lc: --no-inherit has no effect with -f %s (inheritance is always in json and csv)\n", format); stderr != want {
 			t.Errorf("-f %s: stderr = %q, want %q", format, stderr, want)
 		}
 	}
 
-	// The two tables, where --inherit does change the output: no line
-	// for --inherit. The summary has no table rules and no Note column,
-	// so --wide and --ci still say nothing there.
-	stdout, stderr, code := runLC(t, root, "-f", "tabular", "--inherit", "--wide", "--ci")
+	// The two tables, where --no-inherit does change the output: no
+	// line for --no-inherit. The summary has no table rules and no Note
+	// column, so --wide and --ci still say nothing there.
+	stdout, stderr, code := runLC(t, root, "-f", "tabular", "--no-inherit", "--wide", "--ci")
 	if code != 0 {
 		t.Fatalf("-f tabular: exit code = %d, want 0", code)
 	}
@@ -607,7 +607,7 @@ func TestLCFlagsThatDoNotApplyWarn(t *testing.T) {
 	if !strings.Contains(stdout, "MIT") {
 		t.Errorf("-f tabular: stdout %q does not report the scan", stdout)
 	}
-	_, stderr, code = runLC(t, root, "-f", "summary", "--inherit")
+	_, stderr, code = runLC(t, root, "-f", "summary", "--no-inherit")
 	if code != 0 {
 		t.Fatalf("-f summary: exit code = %d, want 0", code)
 	}
@@ -617,7 +617,7 @@ func TestLCFlagsThatDoNotApplyWarn(t *testing.T) {
 
 	// A flag left off, or given its default, is not a flag asked for:
 	// nothing is warned about.
-	_, stderr, code = runLC(t, root, "-f", "json", "--wide=false", "--ci=false", "--inherit=false")
+	_, stderr, code = runLC(t, root, "-f", "json", "--wide=false", "--ci=false", "--no-inherit=false")
 	if code != 0 {
 		t.Fatalf("exit code = %d, want 0", code)
 	}
@@ -703,7 +703,7 @@ func TestLCBoolFlagBadValue(t *testing.T) {
 	root := newTestTree(t)
 
 	for _, name := range []string{
-		"binary", "no-ignore", "no-gitignore", "hidden", "inherit", "wide", "ci",
+		"binary", "no-ignore", "no-gitignore", "hidden", "no-inherit", "wide", "ci",
 		"help", "version",
 	} {
 		stdout, stderr, code := runLC(t, root, "--"+name+"=maybe")
@@ -1138,10 +1138,11 @@ func TestLCOutputDirectory(t *testing.T) {
 	}
 }
 
-// TestLCSummaryInheritClause checks -f summary honours --inherit: the
-// counts line carries the same "N inherited" clause as the tabular
-// table, the files that only inherited being counted as inherited
-// instead of as files with none.
+// TestLCSummaryInheritClause checks -f summary honours inheritance
+// being shown by default and hidden by --no-inherit: the counts line
+// carries the same "N inherited" clause as the tabular table, the files
+// that only inherited being counted as inherited instead of as files
+// with none.
 func TestLCSummaryInheritClause(t *testing.T) {
 	root := t.TempDir()
 	files := map[string]string{
@@ -1159,29 +1160,33 @@ func TestLCSummaryInheritClause(t *testing.T) {
 		}
 	}
 
+	// Inheritance is shown by default, so the counts line carries the
+	// inherited clause.
 	stdout, stderr, code := runLC(t, root, "-f", "summary")
 	if code != 0 || stderr != "" {
 		t.Fatalf("exit code = %d, stderr %q", code, stderr)
 	}
-	if !strings.Contains(stdout, "3 files checked: 1 with a licence, 2 with none") {
-		t.Errorf("summary without --inherit has no plain counts line:\n%s", stdout)
-	}
-	if strings.Contains(stdout, "inherited") {
-		t.Errorf("summary without --inherit carries an inherited clause:\n%s", stdout)
+	if !strings.Contains(stdout, "3 files checked: 1 with a licence, 0 with none, 2 inherited") {
+		t.Errorf("summary shows inheritance but lacks the inherited clause of the table:\n%s", stdout)
 	}
 
-	stdout, stderr, code = runLC(t, root, "-f", "summary", "--inherit")
+	stdout, stderr, code = runLC(t, root, "-f", "summary", "--no-inherit")
 	if code != 0 || stderr != "" {
 		t.Fatalf("exit code = %d, stderr %q", code, stderr)
 	}
-	if !strings.Contains(stdout, "3 files checked: 1 with a licence, 0 with none, 2 inherited") {
-		t.Errorf("summary with --inherit lacks the inherited clause of the table:\n%s", stdout)
+	if !strings.Contains(stdout, "3 files checked: 1 with a licence, 2 with none") {
+		t.Errorf("summary with --no-inherit has no plain counts line:\n%s", stdout)
+	}
+	if strings.Contains(stdout, "inherited") {
+		t.Errorf("summary with --no-inherit carries an inherited clause:\n%s", stdout)
 	}
 }
 
-// TestLCInheritFlag is the end-to-end check of --inherit: a root LICENSE
+// TestLCInheritFlag is the end-to-end check of inheritance in the
+// table, shown by default and hidden with --no-inherit: a root LICENSE
 // with real MIT text is identified, the plain files in it and below
-// inherit it, and the table shows it with --inherit and not without.
+// inherit it, and the table shows it by default and not with
+// --no-inherit.
 func TestLCInheritFlag(t *testing.T) {
 	root := t.TempDir()
 	files := map[string]string{
@@ -1200,19 +1205,19 @@ func TestLCInheritFlag(t *testing.T) {
 		}
 	}
 
-	// Without --inherit the table has no Inherited column.
-	stdout, stderr, code := runLC(t, root)
+	// With --no-inherit the table has no Inherited column.
+	stdout, stderr, code := runLC(t, root, "--no-inherit")
 	if code != 0 || stderr != "" {
 		t.Fatalf("exit code = %d, stderr %q", code, stderr)
 	}
 	if strings.Contains(stdout, "Inherited") {
-		t.Errorf("table without --inherit has an Inherited column: %q", stdout)
+		t.Errorf("table with --no-inherit has an Inherited column: %q", stdout)
 	}
 
-	// With --inherit the plain files show the inherited licence: the
+	// By default the plain files show the inherited licence: the
 	// narrow table gives the id in the Licence column with a blank
 	// confidence, the wide one the licence file path as the note.
-	stdout, stderr, code = runLC(t, root, "--inherit")
+	stdout, stderr, code = runLC(t, root)
 	if code != 0 || stderr != "" {
 		t.Fatalf("exit code = %d, stderr %q", code, stderr)
 	}
@@ -1234,7 +1239,7 @@ func TestLCInheritFlag(t *testing.T) {
 			}
 		}
 	}
-	stdout, stderr, code = runLC(t, root, "--inherit", "--wide")
+	stdout, stderr, code = runLC(t, root, "--wide")
 	if code != 0 || stderr != "" {
 		t.Fatalf("exit code = %d, stderr %q", code, stderr)
 	}
