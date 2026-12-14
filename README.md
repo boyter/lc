@@ -211,6 +211,20 @@ inherited id a row of its own with the confidence blank; `--wide` shows
 the path of the licence file in the Note column instead, shortened with
 `~` if it is too long for the column.
 
+The nearest licence file decides, and only it. A licence file in a
+subfolder usually marks a separate component, such as vendored code
+under its own terms, so the licence of the folders above does not also
+apply to it; dual licensing is something a project states (two licence
+files side by side, or `MIT OR Apache-2.0`), not something lc infers
+from nesting. When the nearest licence file is one lc cannot identify,
+the files below it inherit nothing, rather than the licence further up:
+that file may well say something else, and a guess could be wrong. Such a
+file shows as `unidentified` in the table; read it yourself. An empty
+licence-named file is not a licence file and does not count. Inheritance
+never looks above the folders you scan. A library caller who wants every
+licence up to the root can use `processor.Tree`: `Under(path).Links()`
+gives the whole chain, nearest first.
+
 ```
 $ lc --inherit
 ───────────────────────────────────────────────────────────────────────────────

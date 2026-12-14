@@ -159,7 +159,12 @@ block is still proposed.
 A file that states no licence may inherit the licence of the nearest
 identified licence file in its own folder or a parent folder, never above
 the directory being scanned. If the nearest licence file could not be
-identified, nothing is inherited rather than looking further up. Stated and
+identified, nothing is inherited rather than looking further up: a licence
+file nearer the file usually governs it alone (vendored code, a separate
+component), and one lc cannot read may say anything, so guessing the
+licence further up could give a wrong answer. A licence-named file with no
+words in it is not a licence file and never blocks. Dual licensing is
+reported only where it is stated, never inferred from nesting. Stated and
 inherited licences are always kept apart; the table shows inheritance only
 with `--inherit`, JSON and CSV always carry it.
 
