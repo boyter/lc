@@ -59,6 +59,46 @@ type (
 // Options.MaxSize is not set.
 const DefaultMaxSize = detect.DefaultMaxSize
 
+// FileKind is the kind lc gives a file from its name: it decides which
+// detection steps run on a file, and is what a caller asks for to tell a
+// licence file or a README from an ordinary file. See KindOf.
+type FileKind = detect.FileKind
+
+// The file kinds, as detect names them.
+const (
+	// KindOther is a file not named after a licence or a README: its
+	// SPDX lines are read, and its first comment block is checked for
+	// short notices and, when big enough, whole licence texts.
+	KindOther = detect.KindOther
+	// KindLicence is a file named after a licence whose extension can
+	// hold plain text, or has none: LICENSE, COPYING.txt, LICENSE.MIT,
+	// GPL-3.0. Its whole content is matched against the licence texts
+	// and the short notices.
+	KindLicence = detect.KindLicence
+	// KindLicenceSource is a file named after a licence that holds code
+	// or other non-text: license.go, bsd_socket.c. It is read like
+	// KindOther: SPDX lines and its first comment block.
+	KindLicenceSource = detect.KindLicenceSource
+	// KindReadme is a README file: it is read whole, for licence texts,
+	// short notices and licences named in prose ("License: MIT").
+	KindReadme = detect.KindReadme
+)
+
+// KindOf returns the kind of a file from its NAME ALONE: the last
+// element of the path, with the letter case ignored, so directories in
+// the path do not matter. It reads nothing, so it answers before or
+// without opening the file.
+//
+// This is the name rule only, not the content-aware answer: Detection.LicenceFile
+// is that, and it is stricter, because an empty or whitespace-only file
+// named LICENSE is KindLicence but is not a licence file. A caller
+// deciding what to store (every licence file and every README, whether
+// or not something was found) or what to mark unseen with Tree.MarkUnseen
+// asks KindOf.
+func KindOf(filename string) FileKind {
+	return detect.KindOf(filename)
+}
+
 // The methods a Match can be made by, one of the MatchType constants a
 // Match.Method holds.
 const (

@@ -12,17 +12,19 @@ import (
 type FileKind int
 
 const (
-	// KindOther is a file not named after a licence or a README. Only
-	// SPDX lines are read from it.
+	// KindOther is a file not named after a licence or a README. Its
+	// SPDX lines are read, and its first comment block is checked for
+	// short notices and, when big enough, whole licence texts.
 	KindOther FileKind = iota
 	// KindLicence is a file named after a licence whose extension holds
 	// plain text, or none: LICENSE, COPYING.txt, LICENSE.MIT, GPL-3.0.
 	// Its content is matched against the licence texts as well.
 	KindLicence
 	// KindLicenceSource is a file named after a licence that is not plain
-	// text: license.go, bsd_socket.c. Only SPDX lines are read from it.
+	// text: license.go, bsd_socket.c. It is read like KindOther.
 	KindLicenceSource
-	// KindReadme is a README file. Only SPDX lines are read from it.
+	// KindReadme is a README file. It is read whole, for licence texts,
+	// short notices and licences named in prose ("License: MIT").
 	KindReadme
 )
 

@@ -241,6 +241,45 @@ func TestChainLicenceReadmeAndSkipped(t *testing.T) {
 	}
 }
 
+// TestPublicKindOf is the table of the kind KindOf gives, over the
+// public surface only (plan 4.7): the kinds searchcode asks for to decide
+// what to store and what to mark unseen.
+func TestPublicKindOf(t *testing.T) {
+	tests := []struct {
+		name string
+		want processor.FileKind
+	}{
+		// Named after a licence, plain text or no extension.
+		{name: "LICENSE", want: processor.KindLicence},
+		{name: "COPYING.txt", want: processor.KindLicence},
+		{name: "LICENSE.MIT", want: processor.KindLicence},
+		{name: "COPYINGv2", want: processor.KindLicence},
+		// Named after a licence, but code: SPDX lines only.
+		{name: "license.go", want: processor.KindLicenceSource},
+		{name: "bsd_socket.c", want: processor.KindLicenceSource},
+		// READMEs.
+		{name: "README", want: processor.KindReadme},
+		{name: "readme.md", want: processor.KindReadme},
+		{name: "README-linux", want: processor.KindReadme},
+		// Nothing licence-like.
+		{name: "main.go", want: processor.KindOther},
+		// Holds "mit" inside another word, so not a licence name.
+		{name: "permits.txt", want: processor.KindOther},
+		{name: "", want: processor.KindOther},
+		// Only the last path element decides.
+		{name: "vendor/foo/LICENSE", want: processor.KindLicence},
+		{name: "docs/readme/README.rst", want: processor.KindReadme},
+		{name: "docs/permits.txt", want: processor.KindOther},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := processor.KindOf(tt.name); got != tt.want {
+				t.Errorf("KindOf(%q) = %v, want %v", tt.name, got, tt.want)
+			}
+		})
+	}
+}
+
 // TestSpdxDocumentNameDefault checks that a library caller with no
 // options still gets a named SPDX document (plan 4.7, TO-FIX fuzz2).
 func TestSpdxDocumentNameDefault(t *testing.T) {
