@@ -34,7 +34,11 @@ is put into one of four kinds (`internal/detect/filekind.go`):
 - **KindReadme**: a README in any plain-text form (`README`, `README.md`,
   `readme.txt`). The whole file is matched against the texts and the
   notices, then its names are read.
-- **KindOther**: everything else.
+- **KindOther**: everything else. A whole licence text in a file with
+  another name (`MITFULL.txt`, `docs/licensing.md`) is not matched as a
+  licence text, only its first comment block for notices: a document
+  quoting licences is far more often about them than under them, and
+  measured on 958 real projects, matching such files changed one answer.
 
 The name test itself looks for, in any letter case:
 
