@@ -3,10 +3,11 @@
 package detect
 
 import (
-	"fmt"
 	"io"
 	"strings"
-	"unicode/utf8"
+
+	"github.com/clipperhouse/uax29/v2/graphemes"
+	"github.com/mattn/go-runewidth"
 )
 
 const (
@@ -36,12 +37,6 @@ const (
 // With the Inherit option the rows of inherited licences carry the
 // path of the licence file the id was found in in the Note column,
 // shortened from the front with "~" as every path is.
-
-// wideFormat is the row format of the --wide table, both with and
-// without the Inherit option: the four columns and the one-column gaps
-// between them, the confidence last and right-aligned. Every width is
-// a fixed column of the table; none of them ever grows.
-const wideFormat = "%-*s %-*s %-*s %*s"
 
 // The fixed column widths of the tables. narrowLicenceWidth holds the
 // ids up to 18 characters whole - GPL-2.0-or-later, LGPL-2.1-or-later,
@@ -216,10 +211,13 @@ func (f *tabularFormatter) formatWide(w io.Writer, report Report) error {
 		return writeEmpty(w, f.rule(wideWidth), summaryLine(report.Results, f.options.Inherit), wideWidth)
 	}
 	rule := f.rule(wideWidth)
-	header := fmt.Sprintf(wideFormat, widePathWidth, "Path", wideLicenceWidth, "Licence", wideNoteWidth, "Note", confWidth, "Confidence")
+	// The cells are built by hand with display-width padding, not
+	// with wideFormat's %-ws, which count runes and so would pad a
+	// CJK or emoji cell short of its column.
+	header := padRight("Path", widePathWidth) + " " + padRight("Licence", wideLicenceWidth) + " " + padRight("Note", wideNoteWidth) + " " + padLeft("Confidence", confWidth)
 	lines := make([]string, 0, len(rows))
 	for _, r := range rows {
-		lines = append(lines, fmt.Sprintf(wideFormat, widePathWidth, shortenPath(r.path, widePathWidth), wideLicenceWidth, truncateEnd(r.licence, wideLicenceWidth), wideNoteWidth, truncateEnd(r.note, wideNoteWidth), confWidth, r.conf))
+		lines = append(lines, padRight(shortenPath(r.path, widePathWidth), widePathWidth)+" "+padRight(truncateEnd(r.licence, wideLicenceWidth), wideLicenceWidth)+" "+padRight(truncateEnd(r.note, wideNoteWidth), wideNoteWidth)+" "+padLeft(r.conf, confWidth))
 	}
 	return writeFramed(w, rule, header, lines, summaryLine(report.Results, f.options.Inherit), wideWidth)
 }
@@ -291,45 +289,62 @@ func writeEmpty(w io.Writer, rule, summary string, width int) error {
 	return err
 }
 
-// shortenPath returns p for a column w columns wide: when p is no
-// longer than that it is returned unchanged, otherwise its end is kept
-// and the front is replaced by "~", as scc shortens long names. The cut
-// falls after a "/" when the kept end holds one, so a whole path
-// component is kept where possible.
+// shortenPath returns p for a column w columns wide: when p fits the
+// column it is returned unchanged, otherwise its end is kept and the
+// front is replaced by "~", as scc shortens long names. Widths are
+// display columns, not runes: a CJK character is two columns wide and a
+// family emoji is two as well, so measuring by runes left wide names
+// breaking the table. The measurement walks grapheme clusters, never
+// runes, so a cut never falls inside a cluster and leaves a dangling
+// joiner (runewidth alone sums runes, and a zero-width-joiner sequence
+// sums to eight columns where it shows two). The cut falls after a "/"
+// when the kept end holds one, so a whole path component is kept where
+// possible.
 func shortenPath(p string, w int) string {
-	if utf8.RuneCountInString(p) <= w {
+	// A string of w bytes or fewer cannot hold more than w display
+	// columns, since every column takes at least one byte. This is the
+	// answer for nearly every path.
+	if len(p) <= w {
+		return p
+	}
+	if displayWidth(p) <= w {
 		return p
 	}
 	if w <= 1 {
 		return "~"
 	}
-	runes := []rune(p)
-	// Keep the last w-1 runes, then start the result at the start of a
-	// path component when one of those runes is a "/".
-	keep := runes[len(runes)-(w-1):]
-	if i := indexByteRune(keep, '/'); i >= 0 && i < len(keep)-1 {
-		keep = keep[i+1:]
+	// Drop grapheme clusters off the front until what is left fits in
+	// w-1 columns, leaving one column for the "~". One pass, as scc
+	// does its walk, here from the start.
+	target := w - 1
+	total := displayWidth(p)
+	dropped, offset := 0, 0
+	g := graphemes.FromString(p)
+	for total-dropped > target && g.Next() {
+		c := g.Value()
+		dropped += graphemeWidth(c)
+		offset += len(c)
 	}
-	return "~" + string(keep)
+	tail := p[offset:]
+	if i := strings.IndexByte(tail, '/'); i >= 0 && i < len(tail)-1 {
+		tail = tail[i+1:]
+	}
+	return "~" + tail
 }
 
-// indexByteRune returns the index of the first "/" in runes, or -1.
-func indexByteRune(runes []rune, c rune) int {
-	for i, r := range runes {
-		if r == c {
-			return i
-		}
-	}
-	return -1
-}
-
-// truncateEnd returns s for a column w columns wide: when s is no
-// longer than that it is returned unchanged, otherwise the first w-1
-// runes are kept and "~" is appended as the last character. The start
-// of a licence id is the informative part, so it is the end that is
-// cut, as paths are cut from the front.
+// truncateEnd returns s for a column w columns wide: when s fits the
+// column it is returned unchanged, otherwise clusters are dropped off
+// the end until what is left fits in w-1 display columns and "~" is
+// appended as the last character. The start of a licence id is the
+// informative part, so it is the end that is cut, as paths are cut from
+// the front. The cut is by display column and by grapheme cluster, as
+// shortenPath is, and never leaves a dangling combining mark or
+// joiner.
 func truncateEnd(s string, w int) string {
-	if utf8.RuneCountInString(s) <= w {
+	if len(s) <= w {
+		return s
+	}
+	if displayWidth(s) <= w {
 		return s
 	}
 	if w <= 0 {
@@ -338,24 +353,56 @@ func truncateEnd(s string, w int) string {
 	if w == 1 {
 		return "~"
 	}
-	runes := []rune(s)
-	return string(runes[:w-1]) + "~"
+	target := w - 1
+	off, used := 0, 0
+	for g := graphemes.FromString(s); g.Next(); {
+		cw := graphemeWidth(g.Value())
+		if used+cw > target {
+			break
+		}
+		used += cw
+		off += len(g.Value())
+	}
+	return s[:off] + "~"
 }
 
-// padRight pads s with spaces to w columns, rune counted.
+// displayWidth returns s in terminal display columns: the sum of the
+// width of each grapheme cluster, the width of a cluster being the
+// width of the first rune in it that has one. Runes are not enough:
+// zero-width joiners carry no width but join, and a CJK rune is two
+// columns where it is one rune.
+func displayWidth(s string) int {
+	width := 0
+	for g := graphemes.FromString(s); g.Next(); {
+		width += graphemeWidth(g.Value())
+	}
+	return width
+}
+
+// graphemeWidth is the width of one grapheme cluster, which runewidth
+// takes to be the width of the first rune in it that has one.
+func graphemeWidth(cluster string) int {
+	for _, r := range cluster {
+		if w := runewidth.RuneWidth(r); w > 0 {
+			return w
+		}
+	}
+	return 0
+}
+
+// padRight pads s with spaces to w display columns. runewidth's
+// FillRight measures display width; the %-ws of printf count runes and
+// left CJK and emoji cells ragged, so the table pads by hand. A string
+// that is already at least w columns wide is returned unchanged, as
+// FillRight does.
 func padRight(s string, w int) string {
-	if n := w - utf8.RuneCountInString(s); n > 0 {
-		return s + strings.Repeat(" ", n)
-	}
-	return s
+	return runewidth.FillRight(s, w)
 }
 
-// padLeft pads s with spaces to w columns on the left, rune counted.
+// padLeft pads s with spaces to w display columns on the left,
+// display-width counted, as padRight is.
 func padLeft(s string, w int) string {
-	if n := w - utf8.RuneCountInString(s); n > 0 {
-		return strings.Repeat(" ", n) + s
-	}
-	return s
+	return runewidth.FillLeft(s, w)
 }
 
 // expressionCells returns the Licence and the note cells for one SPDX

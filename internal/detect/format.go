@@ -338,10 +338,12 @@ func summaryLine(results []FileResult, inherit bool) string {
 }
 
 // wrapSummary splits a counts line at ", " boundaries into lines of at
-// most width runes, for a table narrower than the line: the closing
-// rule, the wrapped lines and the final rule hold every line inside
-// the table width. A clause longer than a whole line of its own, which
-// a count that fits an int cannot make, falls back to spaces.
+// most width display columns, for a table narrower than the line: the
+// closing rule, the wrapped lines and the final rule hold every line
+// inside the table width. The measure is display width, not runes, so
+// a line holding wide characters still ends inside the table, as the
+// rows do. A clause longer than a whole line of its own, which a count
+// that fits an int cannot make, falls back to spaces.
 func wrapSummary(line string, width int) []string {
 	var lines []string
 	cur := ""
@@ -352,7 +354,7 @@ func wrapSummary(line string, width int) []string {
 		}
 	}
 	for _, seg := range strings.Split(line, ", ") {
-		if utf8.RuneCountInString(seg) > width {
+		if displayWidth(seg) > width {
 			flush()
 			lines = append(lines, strings.Fields(seg)...)
 			continue
@@ -361,7 +363,7 @@ func wrapSummary(line string, width int) []string {
 			cur = seg
 			continue
 		}
-		if utf8.RuneCountInString(cur)+2+utf8.RuneCountInString(seg) <= width {
+		if displayWidth(cur)+2+displayWidth(seg) <= width {
 			cur += ", " + seg
 			continue
 		}

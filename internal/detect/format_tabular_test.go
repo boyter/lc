@@ -98,7 +98,7 @@ func TestTabularFormat(t *testing.T) {
 func checkNarrowWidth(t *testing.T, out string) {
 	t.Helper()
 	for i, line := range strings.Split(out, "\n") {
-		if w := len([]rune(line)); w > narrowWidth {
+		if w := tableLineWidth(line); w > narrowWidth {
 			t.Errorf("line %d is %d columns wide, want at most %d: %q", i+1, w, narrowWidth, line)
 		}
 	}
@@ -132,7 +132,7 @@ func checkExactTableWidth(t *testing.T, out string, width int) {
 	var rules []int
 	for i, line := range lines {
 		if line != "" && strings.Trim(line, "─-") == "" {
-			if w := len([]rune(line)); w != width {
+			if w := tableLineWidth(line); w != width {
 				t.Errorf("line %d rule is %d columns wide, want exactly %d: %q", i+1, w, width, line)
 			}
 			rules = append(rules, i)
@@ -146,7 +146,7 @@ func checkExactTableWidth(t *testing.T, out string, width int) {
 		if line == "" || strings.Trim(line, "─-") == "" {
 			continue
 		}
-		if w := len([]rune(line)); w != width {
+		if w := tableLineWidth(line); w != width {
 			t.Errorf("line %d is %d columns wide, want exactly %d: %q", i+1, w, width, line)
 		}
 	}
@@ -155,7 +155,7 @@ func checkExactTableWidth(t *testing.T, out string, width int) {
 		if line == "" {
 			t.Errorf("line %d is blank, want a counts line between the rules: %q", i+1, out)
 		}
-		if w := len([]rune(line)); w > width {
+		if w := tableLineWidth(line); w > width {
 			t.Errorf("counts line %d is %d columns wide, want at most %d: %q", i+1, w, width, line)
 		}
 	}
@@ -599,7 +599,7 @@ func TestTabularFormatWide(t *testing.T) {
 func checkWideWidth(t *testing.T, out string) {
 	t.Helper()
 	for i, line := range strings.Split(out, "\n") {
-		if w := len([]rune(line)); w > wideWidth {
+		if w := tableLineWidth(line); w > wideWidth {
 			t.Errorf("line %d is %d columns wide, want at most %d: %q", i+1, w, wideWidth, line)
 		}
 	}
