@@ -128,11 +128,11 @@ done
 # The unreadable file makes lc exit 1, and --max-size cuts big.txt.
 run_lc unreadable 1
 run_lc maxsize 0 --max-size 1000
-# --inherit over the same tree, to prove it changes no document: both
-# runs scan inputs/inherit, so only the flag differs, and inherit-base
-# holds the run without it.
-"$BUILD/lc" -f spdx --inherit -o "$WORK/docs/inherit.spdx" "$WORK/inputs/inherit"
-"$BUILD/lc" -f spdx-json --inherit -o "$WORK/docs/inherit.spdx.json" "$WORK/inputs/inherit"
+# --no-inherit over the same tree, to prove it changes no document:
+# both runs scan inputs/inherit, so only the flag differs, and
+# inherit-base holds the run without it.
+"$BUILD/lc" -f spdx --no-inherit -o "$WORK/docs/inherit.spdx" "$WORK/inputs/inherit"
+"$BUILD/lc" -f spdx-json --no-inherit -o "$WORK/docs/inherit.spdx.json" "$WORK/inputs/inherit"
 "$BUILD/lc" -f spdx -o "$WORK/docs/inherit-base.spdx" "$WORK/inputs/inherit"
 "$BUILD/lc" -f spdx-json -o "$WORK/docs/inherit-base.spdx.json" "$WORK/inputs/inherit"
 

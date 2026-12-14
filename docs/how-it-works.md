@@ -182,10 +182,11 @@ component), and one lc cannot read may say anything, so guessing the
 licence further up could give a wrong answer. A licence-named file with no
 words in it is not a licence file and never blocks. Dual licensing is
 reported only where it is stated, never inferred from nesting. Stated and
-inherited licences are always kept apart; the table shows inheritance only
-with `--inherit`, JSON and CSV always carry it. The `spdx` and `spdx-json`
-output does not change with `--inherit`: an SPDX document records only
-what each file itself shows.
+inherited licences are always kept apart; every format shows inheritance
+except the SPDX ones, and the tables hide it with `--no-inherit`, which
+JSON and CSV ignore. The `spdx` and `spdx-json` output does not change
+with `--no-inherit`: an SPDX document records only what each file itself
+shows.
 
 ## The lines of a match
 
@@ -238,14 +239,14 @@ column cut at the end with `~` and a path shortened from the front only
 if it is still too long for its column, every line ending at column
 109. `--ci` draws the
 rules with ASCII `-` in both widths, for logs that are not UTF-8.
-With `--inherit` every inherited licence gets its own row: the id in the
+Unless `--no-inherit` is given every inherited licence gets its own row: the id in the
 Licence column with the confidence blank, and the path of the licence
 file as the note in the wide table only. A file with SPDX expressions
 gets one row per distinct expression text. Unreadable, binary and
 not-regular files were not checked and get no row. The line at the end says how many files
 were checked and what became of them: how many have a licence and how
 many have none, with a clause for the licence files nothing was
-identified in, the files that only inherited one (`--inherit`), the files
+identified in, the files that only inherited one (unless `--no-inherit` hides them), the files
 cut short, the binary files skipped, the unreadable files and the not
 regular files. The line is wrapped at ", " boundaries inside the rules
 when it is wider than the table.

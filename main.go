@@ -132,16 +132,16 @@ func run() int {
 		"bytes read from each file; text past this is not checked",
 	)
 	cmdFlags.BoolVar(
-		&flags.Inherit,
-		"inherit",
+		&flags.NoInherit,
+		"no-inherit",
 		false,
-		"show the licence each file inherits from the nearest licence file in the folders scanned",
+		"show only the licences each file states, not those inherited from the nearest licence file in the folders scanned",
 	)
 	cmdFlags.BoolVar(
 		&flags.Wide,
 		"wide",
 		false,
-		"print the 109-column table with a Note column (how a licence was found when not from its full text or an SPDX line, or with --inherit the licence file it came from), not the 79-column one",
+		"print the 109-column table with a Note column (how a licence was found when not from its full text or an SPDX line, or the licence file an inherited licence came from), not the 79-column one",
 	)
 	cmdFlags.BoolVar(
 		&flags.CI,
@@ -253,8 +253,8 @@ const examples = `  Check the current directory:
   Show every licence in full, with notes:
     lc --wide
 
-  Show the licence each file inherits from its folder:
-    lc --inherit
+  Show only what each file states:
+    lc --no-inherit
 
   Output JSON or CSV with every id, line numbers and inheritance:
     lc -f json
@@ -278,9 +278,10 @@ const howToRead = `  - The table is for quick checks: fixed columns, long names 
     could not match.
   - Confidence is how closely the text matched; an
     SPDX-License-Identifier line is 100%.
-  - Inheritance (--inherit, always in JSON and CSV): a file with no
-    licence of its own takes the nearest licence file in its folder or
-    a parent (never above what was scanned). The nearest decides alone:
+  - Inheritance (shown by default in every format but SPDX, and
+    hidden in the tables with --no-inherit): a file with no licence of
+    its own takes the nearest licence file in its folder or a parent
+    (never above what was scanned). The nearest decides alone:
     a nested licence (e.g. vendored code) replaces the one above, it is
     not dual licensing. Under a licence file lc cannot identify nothing
     is inherited. Dual licensing is reported only where stated (two
@@ -303,9 +304,9 @@ type flagValues struct {
 	// Format and Output are the values of the --format and --output
 	// flags.
 	Format, Output string
-	// Inherit shows the licence each file inherits from its folder in
-	// the table, the value of the --inherit flag.
-	Inherit bool
+	// NoInherit hides the licence each file inherits from its folder
+	// in the tables, the value of the --no-inherit flag.
+	NoInherit bool
 	// Wide prints the fixed 109-column table, the value of the
 	// --wide flag.
 	Wide bool
@@ -355,14 +356,14 @@ func work(cmd *cobra.Command, args []string, options *processor.Options, flags *
 			warnNoEffect("ci", "only tabular")
 		}
 	}
-	// --inherit changes the two tables. JSON and CSV always carry the
-	// inherited licences, and SPDX says only what each file shows.
-	if flags.Inherit {
+	// --no-inherit changes the two tables. JSON and CSV always carry
+	// the inherited licences, and SPDX says only what each file shows.
+	if flags.NoInherit {
 		switch {
 		case strings.EqualFold(flags.Format, "json"), strings.EqualFold(flags.Format, "csv"):
-			warnNoEffect("inherit", "inheritance is always in json and csv")
+			warnNoEffect("no-inherit", "inheritance is always in json and csv")
 		case spdxFormat:
-			warnNoEffect("inherit", "spdx records only what each file shows")
+			warnNoEffect("no-inherit", "spdx records only what each file shows")
 		}
 	}
 	// The namespace of an SPDX document must be an absolute URI: a
@@ -386,7 +387,7 @@ func work(cmd *cobra.Command, args []string, options *processor.Options, flags *
 
 	// A bad format is rejected here, before anything is loaded or printed.
 	formatter, err := processor.NewFormatter(flags.Format, processor.FormatOptions{
-		Inherit:           flags.Inherit,
+		Inherit:           !flags.NoInherit,
 		Wide:              flags.Wide,
 		CI:                flags.CI,
 		DocumentName:      flags.DocumentName,

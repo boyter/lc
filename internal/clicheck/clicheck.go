@@ -3,8 +3,9 @@
 // Package clicheck holds the invariant checks the lc command line must
 // hold over any folder: every table line at the table width, one row
 // or more per checked file and nothing else, the counts adding up and
-// matching the rows, --inherit showing what the report says it shows,
-// column positions that never move between runs, and a clean exit with
+// matching the rows, the inherited licences shown showing what the
+// report says it shows, column positions that never move between runs,
+// and a clean exit with
 // nothing on stderr but the unreadable files. The root cli invariant
 // test and scripts/clicheck.sh both run these over a folder.
 package clicheck
@@ -42,8 +43,8 @@ const (
 )
 
 // Config is one of the six flag combinations the invariants are checked
-// over: the default, --wide, --inherit, --wide --inherit, --ci and
-// --ci --wide.
+// over: the default, --wide, --ci, --ci --wide, --no-inherit and
+// --wide --no-inherit.
 type Config struct {
 	// Name labels the combination in a violation message.
 	Name string
@@ -53,18 +54,19 @@ type Config struct {
 	Width int
 	// CI says the rules are ASCII "-" rather than the Unicode one.
 	CI bool
-	// Inherit says --inherit was passed, so invariant 4 applies.
+	// Inherit says inheritance is shown in this combination, which is
+	// the case unless --no-inherit was passed, so invariant 4 applies.
 	Inherit bool
 }
 
 // Configs is the six combinations, in the order they are run.
 var Configs = []Config{
-	{Name: "default"},
-	{Name: "--wide", Flags: []string{"--wide"}, Width: wideWidth},
-	{Name: "--inherit", Flags: []string{"--inherit"}, Inherit: true},
-	{Name: "--wide --inherit", Flags: []string{"--wide", "--inherit"}, Width: wideWidth, Inherit: true},
-	{Name: "--ci", Flags: []string{"--ci"}, CI: true},
-	{Name: "--ci --wide", Flags: []string{"--ci", "--wide"}, Width: wideWidth, CI: true},
+	{Name: "default", Inherit: true},
+	{Name: "--wide", Flags: []string{"--wide"}, Width: wideWidth, Inherit: true},
+	{Name: "--ci", Flags: []string{"--ci"}, CI: true, Inherit: true},
+	{Name: "--ci --wide", Flags: []string{"--ci", "--wide"}, Width: wideWidth, CI: true, Inherit: true},
+	{Name: "--no-inherit", Flags: []string{"--no-inherit"}},
+	{Name: "--wide --no-inherit", Flags: []string{"--wide", "--no-inherit"}, Width: wideWidth},
 }
 
 // Violation is one broken invariant on one run: the folder, the flag
@@ -245,7 +247,7 @@ func checkConfig(binary, dir string, c Config, files []csvFile) []Violation {
 		// The counts against the rows: a file whose rows are all
 		// blank is "with none", a file with an "unidentified" row is
 		// not identified, and a file with an id row is either "with a
-		// licence" or, with --inherit, an inheritor.
+		// licence" or, when inheritance is shown, an inheritor.
 		noneRows, idRows, unidentifiedRows := 0, 0, 0
 		for _, r := range files {
 			if !r.checked() {
@@ -294,11 +296,11 @@ func checkConfig(binary, dir string, c Config, files []csvFile) []Violation {
 		}
 	}
 
-	// Invariant 4, with --inherit: a file with no licence of its own
-	// shows the licence it inherits, and one that inherits nothing
-	// shows none.
+	// Invariant 4, when inheritance is shown: a file with no licence
+	// of its own shows the licence it inherits, and one that inherits
+	// nothing shows none.
 	if c.Inherit {
-		v = append(v, checkInherit(dir, files, byFile)...)
+		v = append(v, checkInherit(dir, c.Name, files, byFile)...)
 	}
 
 	// Invariant 5, first half: a second run of the same flags gives
@@ -342,8 +344,9 @@ func checkWidths(dir string, c Config, t *table) []Violation {
 	return v
 }
 
-// checkInherit is invariant 4.
-func checkInherit(dir string, files []csvFile, byFile map[string][]tableCell) []Violation {
+// checkInherit is invariant 4. name labels the flag combination the
+// violation was found in.
+func checkInherit(dir, name string, files []csvFile, byFile map[string][]tableCell) []Violation {
 	var v []Violation
 	for _, p := range files {
 		if !p.checked() || p.states() || p.licenceFile {
@@ -356,7 +359,7 @@ func checkInherit(dir string, files []csvFile, byFile map[string][]tableCell) []
 		if p.inherited == "" {
 			for _, r := range mine {
 				if r.licence != "" {
-					v = append(v, Violation{Dir: dir, Config: "--inherit", Rule: "4 inherit",
+					v = append(v, Violation{Dir: dir, Config: name, Rule: "4 inherit",
 						Msg: fmt.Sprintf("%s inherits nothing but its row shows %q", p.path, r.licence)})
 				}
 			}
@@ -374,7 +377,7 @@ func checkInherit(dir string, files []csvFile, byFile map[string][]tableCell) []
 			}
 		}
 		if !found {
-			v = append(v, Violation{Dir: dir, Config: "--inherit", Rule: "4 inherit",
+			v = append(v, Violation{Dir: dir, Config: name, Rule: "4 inherit",
 				Msg: fmt.Sprintf("%s inherits %q but no row shows that id with a blank confidence", p.path, p.inherited)})
 		}
 	}

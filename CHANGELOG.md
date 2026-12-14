@@ -11,6 +11,8 @@ GNU Affero General Public License v3.0 only. The Go module is
 `github.com/boyter/lc/v2`, so install with
 `go install github.com/boyter/lc/v2@latest`.
 
+Inherited licences are shown in the tables by default; `--no-inherit` shows only what each file states.
+
 ### Detection
 
 - Texts are matched by aligned span instead of keywords: the words of a
@@ -101,14 +103,15 @@ GNU Affero General Public License v3.0 only. The Go module is
   column widths that never move and no Note column; `--wide` gives a
   fixed 109-column table with the notes whole; `--ci` draws the rules
   with ASCII dashes. Long ids and notes are cut with `~` at the column
-  end, paths from the front. With `--inherit` each inherited licence
-  gets its own row.
+  end, paths from the front. Each inherited licence gets its own row,
+  unless `--no-inherit` is given.
 - `spdx` and `spdx-json` produce SPDX 2.3 documents naming the licence list
   their ids come from, and give every file an MD5, SHA-1 and SHA-256
   checksum (1.3 gave SHA-1 and SHA-256 only; 1.3.1 produced SPDX 2.1).
-- `-f summary` honours `--inherit`: its counts line carries the same
-  "N inherited" clause as the table, files that only inherited being
-  counted as inherited instead of as files with none.
+- `-f summary` honours inheritance like the table: its counts line
+  carries the same "N inherited" clause, files that only inherited being
+  counted as inherited instead of as files with none, and `--no-inherit`
+  leaves both out.
 - An SPDX expression with an exception is counted whole in the summary:
   `Apache-2.0 WITH LLVM-exception` no longer counts as plain Apache-2.0.
   A match lc found in text is recorded in the SPDX documents'
@@ -116,7 +119,7 @@ GNU Affero General Public License v3.0 only. The Go module is
 - An SPDX document names every file `lc` could not read: such files get
   no entry (no checksum is possible) and the document-level comment
   (`DocumentComment` in tag-value, `comment` in JSON) lists their paths,
-  sorted. `--inherit` changes no SPDX document: SPDX records only what
+  sorted. `--no-inherit` changes no SPDX document: SPDX records only what
   each file itself shows.
 - `check.sh` validates both SPDX formats with the official SPDX tools
   (`scripts/spdxcheck.sh`) when docker is present.
@@ -140,7 +143,7 @@ GNU Affero General Public License v3.0 only. The Go module is
 
 - Cobra replaces urfave/cli; short flag letters for the long flags are gone
   (`-c`, `-dg`, `-fs`, `-lf`, `-pbl`, `-xbl`, `-dn`, `-pn`, `-dns`).
-- `--ci`, `--hidden`, `--inherit`, `--wide` are new.
+- `--ci`, `--hidden`, `--no-inherit`, `--wide` are new.
 - Exit codes: 0 finished, 1 something could not be read or written or the
   scan was interrupted, 2 bad usage (plan 1.4). Every output failure
   exits 1: a missing `-o` folder, an `-o` naming a directory or an
@@ -158,7 +161,7 @@ GNU Affero General Public License v3.0 only. The Go module is
 - `--document-name`, `--document-namespace` or `--package-name` given
   with a non-SPDX format prints one line per flag on stderr saying it
   has no effect; the exit code is unchanged. So do `--wide` and `--ci`
-  given with any format but `tabular` (`only tabular`), and `--inherit`
+  given with any format but `tabular` (`only tabular`), and `--no-inherit`
   given with `json` or `csv`, where inheritance is always reported
   (`inheritance is always in json and csv`), and with the SPDX formats,
   which record only what each file shows (`spdx records only what each

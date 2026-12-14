@@ -198,7 +198,7 @@ func TestLCSPDXNamesUnreadableFiles(t *testing.T) {
 	}
 }
 
-// TestLCSPDXInheritDoesNotChangeDocument checks --inherit changes no
+// TestLCSPDXInheritDoesNotChangeDocument checks --no-inherit changes no
 // SPDX document: SPDX records only what each file itself shows, so the
 // documents of a run with and without the flag are the same but for
 // the time and the random namespace.
@@ -234,13 +234,13 @@ func TestLCSPDXInheritDoesNotChangeDocument(t *testing.T) {
 		}
 		// The flag does nothing here, so lc says so on stderr and
 		// leaves the exit code alone; the document must be the same.
-		warning := fmt.Sprintf("lc: --inherit has no effect with -f %s (spdx records only what each file shows)\n", format)
-		inherited, stderr, code := runLC(t, root, "-f", format, "--inherit")
+		warning := fmt.Sprintf("lc: --no-inherit has no effect with -f %s (spdx records only what each file shows)\n", format)
+		inherited, stderr, code := runLC(t, root, "-f", format, "--no-inherit")
 		if code != 0 || stderr != warning {
-			t.Fatalf("-f %s --inherit: exit code = %d, stderr %q, want %q", format, code, stderr, warning)
+			t.Fatalf("-f %s --no-inherit: exit code = %d, stderr %q, want %q", format, code, stderr, warning)
 		}
 		if strip(base) != strip(inherited) {
-			t.Errorf("-f %s: --inherit changed the document:\n%s\n---\n%s", format, base, inherited)
+			t.Errorf("-f %s: --no-inherit changed the document:\n%s\n---\n%s", format, base, inherited)
 		}
 	}
 }

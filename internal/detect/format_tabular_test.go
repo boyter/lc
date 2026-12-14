@@ -794,7 +794,7 @@ func TestShortenPath(t *testing.T) {
 // only when its count is not zero, in order, singular and plural. A
 // malformed SPDX line with no licence id counts as "with none"; an
 // unknown SPDX id counts as "with a licence". The inherit clause shows
-// only with the --inherit option and takes the inherit-only files out
+// only when inheritance is shown and takes the inherit-only files out
 // of "with none".
 func TestSummaryLineClauses(t *testing.T) {
 	cases := []struct {

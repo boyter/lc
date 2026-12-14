@@ -26,7 +26,6 @@ go install github.com/boyter/lc/v2@latest
 ### Usage
 
 ```
-$ lc --help
 Check directory/file for licenses and list what license(s) a file is under.
 Version 2.0.0 (beta) (commit <commit>, SPDX data 3.29.0)
 Ben Boyter <ben@boyter.org>
@@ -45,8 +44,8 @@ Examples:
   Show every licence in full, with notes:
     lc --wide
 
-  Show the licence each file inherits from its folder:
-    lc --inherit
+  Show only what each file states:
+    lc --no-inherit
 
   Output JSON or CSV with every id, line numbers and inheritance:
     lc -f json
@@ -69,9 +68,10 @@ How to read the results:
     could not match.
   - Confidence is how closely the text matched; an
     SPDX-License-Identifier line is 100%.
-  - Inheritance (--inherit, always in JSON and CSV): a file with no
-    licence of its own takes the nearest licence file in its folder or
-    a parent (never above what was scanned). The nearest decides alone:
+  - Inheritance (shown by default in every format but SPDX, and
+    hidden in the tables with --no-inherit): a file with no licence of
+    its own takes the nearest licence file in its folder or a parent
+    (never above what was scanned). The nearest decides alone:
     a nested licence (e.g. vendored code) replaces the one above, it is
     not dual licensing. Under a licence file lc cannot identify nothing
     is inherited. Dual licensing is reported only where stated (two
@@ -92,14 +92,14 @@ Flags:
   -h, --help                        help for lc
       --hidden                      include hidden files
   -i, --include-ext strings         limit to file extensions [comma separated list: e.g. go,java,js,c,cpp] (licence-named files are always checked)
-      --inherit                     show the licence each file inherits from the nearest licence file in the folders scanned
       --max-size int                bytes read from each file; text past this is not checked (default 100000)
       --no-gitignore                disables .gitignore file logic
       --no-ignore                   disables .ignore file logic
+      --no-inherit                  show only the licences each file states, not those inherited from the nearest licence file in the folders scanned
   -o, --output string               write results to a file
       --package-name string         name of the SPDX package [default: the base name of the package root] (spdx formats only)
   -v, --version                     version for lc
-      --wide                        print the 109-column table with a Note column (how a licence was found when not from its full text or an SPDX line, or with --inherit the licence file it came from), not the 79-column one
+      --wide                        print the 109-column table with a Note column (how a licence was found when not from its full text or an SPDX line, or the licence file an inherited licence came from), not the 79-column one
 ```
 
 With no arguments `lc` scans the current directory. `.git`, `.hg` and `.svn`
@@ -113,8 +113,8 @@ inside the tree) are listed as not regular files and never read.
 |---|---|
 | `-f`, `--format` | Output format: `tabular` (default), `json`, `csv`, `summary`, `spdx` or `spdx-json`. |
 | `-o`, `--output` | Write the results to a file instead of stdout (`-` means stdout). The file is written once, after the whole scan, and replaces what was there. |
-| `--inherit` | Show the licence each file inherits from the nearest identified licence file in its folder or a parent folder. The table gives each inherited id a row of its own with the confidence left blank; `--wide` puts the path of the licence file in the Note column. |
-| `--wide` | Print the fixed 109-column table, like `scc`'s wide table: fixed column widths, a long licence or note cut at the end with `~`, a path shortened from the front. The Note column says how a licence was found when it did not come from its full text or an `SPDX-License-Identifier:` line (`notice`, `notice in README`, `named in README`, `named`, `cut short`, `unknown licence`, `malformed`), or, with `--inherit`, the licence file the id came from. |
+| `--no-inherit` | Show only what each file states, and not the licence each file inherits from the nearest identified licence file in its folder or a parent folder. Without it the table gives each inherited id a row of its own with the confidence left blank, and `--wide` puts the path of the licence file in the Note column. |
+| `--wide` | Print the fixed 109-column table, like `scc`'s wide table: fixed column widths, a long licence or note cut at the end with `~`, a path shortened from the front. The Note column says how a licence was found when it did not come from its full text or an `SPDX-License-Identifier:` line (`notice`, `notice in README`, `named in README`, `named`, `cut short`, `unknown licence`, `malformed`), or the licence file an inherited licence came from. |
 | `--ci` | Draw the table rules with ASCII `-` instead of `─`, in both table widths, for logs that are not UTF-8. |
 | `-i`, `--include-ext` | Only check files with these extensions. Licence-named files are still checked. |
 | `--exclude-dir` | Directory names to skip. |
@@ -150,11 +150,11 @@ $ lc
 Path                                             Licence             Confidence
 ───────────────────────────────────────────────────────────────────────────────
 LICENSE                                          MIT                     100.0%
-README.md                                                                      
+README.md                                        MIT                           
 src/main.go                                      Apache-2.0              100.0%
 src/util.py                                      Apache-2.0               90.0%
 ───────────────────────────────────────────────────────────────────────────────
-4 files checked: 3 with a licence, 1 with none
+4 files checked: 3 with a licence, 0 with none, 1 inherited
 ───────────────────────────────────────────────────────────────────────────────
 ```
 
@@ -182,7 +182,7 @@ were not checked and get no row; the footer counts them. Then a counts
 line between the closing rule and the final rule: "N files checked: A
 with a licence, B with none", then one clause per count not zero, in
 order: the licence files nothing was identified in, the files that only
-inherited one (with `--inherit`), the files cut short, the binary files
+inherited one (shown unless `--no-inherit` is given), the files cut short, the binary files
 skipped, the unreadable files and the not regular files. The first two
 of those clauses are taken out of B, so A plus B plus them is N. The
 line is wrapped at ", " boundaries inside the rules when it is wider
@@ -253,14 +253,15 @@ Licence     Files
 Apache-2.0  2
 MIT         1
 
-4 files checked: 3 with a licence, 1 with none
+4 files checked: 3 with a licence, 0 with none, 1 inherited
 ```
 
-`--inherit` shows what the nearest licence file in a folder says, without
-mixing it into what the file itself states: the table gives each
-inherited id a row of its own with the confidence blank; `--wide` shows
-the path of the licence file in the Note column instead, shortened with
-`~` if it is too long for the column.
+Inheritance is shown by default: what the nearest licence file in a
+folder says, kept apart from what the file itself states, so the table
+gives each inherited id a row of its own with the confidence blank and
+`--wide` shows the path of the licence file in the Note column,
+shortened with `~` if it is too long for the column. `--no-inherit`
+shows only what each file states:
 
 The nearest licence file decides, and only it. A licence file in a
 subfolder usually marks a separate component, such as vendored code
@@ -277,16 +278,16 @@ licence up to the root can use `processor.Tree`: `Under(path).Links()`
 gives the whole chain, nearest first.
 
 ```
-$ lc --inherit
+$ lc --no-inherit
 ───────────────────────────────────────────────────────────────────────────────
 Path                                             Licence             Confidence
 ───────────────────────────────────────────────────────────────────────────────
 LICENSE                                          MIT                     100.0%
-README.md                                        MIT                             
+README.md                                                                      
 src/main.go                                      Apache-2.0              100.0%
 src/util.py                                      Apache-2.0               90.0%
 ───────────────────────────────────────────────────────────────────────────────
-4 files checked: 3 with a licence, 0 with none, 1 inherited
+4 files checked: 3 with a licence, 1 with none
 ───────────────────────────────────────────────────────────────────────────────
 ```
 
@@ -298,7 +299,7 @@ Note 32, Confidence 10, one-space gaps - every line ending at column
 for its column.
 
 ```
-$ lc --wide --inherit
+$ lc --wide
 ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
 Path                                 Licence                      Note                             Confidence
 ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -320,11 +321,11 @@ $ lc --ci
 Path                                             Licence             Confidence
 -------------------------------------------------------------------------------
 LICENSE                                          MIT                     100.0%
-README.md                                                                      
+README.md                                        MIT                           
 src/main.go                                      Apache-2.0              100.0%
 src/util.py                                      Apache-2.0               90.0%
 -------------------------------------------------------------------------------
-4 files checked: 3 with a licence, 1 with none
+4 files checked: 3 with a licence, 0 with none, 1 inherited
 -------------------------------------------------------------------------------
 ```
 
@@ -373,8 +374,9 @@ $ lc -f csv -o results.csv .
 ```
 
 `spdx` and `spdx-json` write an SPDX 2.3 document, in tag-value or JSON,
-with an MD5, SHA1 and SHA256 checksum of every file. `--inherit` does not
-change the SPDX output: SPDX records only what each file itself shows.
+with an MD5, SHA1 and SHA256 checksum of every file. `--no-inherit` does
+not change the SPDX output: SPDX records only what each file itself
+shows.
 Files `lc` could not read get no entry, and the document comment names
 them. The output is not reproducible between runs: the `Created:` field
 is the time of the run,
@@ -420,7 +422,7 @@ own statement, so it is concluded as written
 A flag the chosen format cannot change prints one line per flag on stderr
 and the run finishes with 0: `--document-name`, `--document-namespace` and
 `--package-name` outside the SPDX formats (`only spdx, spdx-json`),
-`--wide` and `--ci` outside `tabular` (`only tabular`), and `--inherit`
+`--wide` and `--ci` outside `tabular` (`only tabular`), and `--no-inherit`
 with `json` or `csv` (inheritance is always in both) and with the SPDX
 formats (SPDX records only what each file shows).
 

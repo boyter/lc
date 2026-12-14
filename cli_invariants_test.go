@@ -91,8 +91,8 @@ func newMessyTree(t *testing.T) (root string, unreadable string) {
 // internal/clicheck, the same the scripts/clicheck.sh script runs,
 // over the messy tree: every table line at the table width, one row or
 // more per checked file and nothing else, the counts adding up and
-// matching the rows, --inherit showing the licence each file inherits,
-// fixed column positions, and a clean exit.
+// matching the rows, the inherited licences shown showing the licence
+// each file inherits, fixed column positions, and a clean exit.
 func TestCLIInvariantsMessyTree(t *testing.T) {
 	root, _ := newMessyTree(t)
 
@@ -118,13 +118,14 @@ func messyRow(t *testing.T, stdout, path string) []string {
 // messy tree the way a person reads the table: the plain files under
 // the identified root LICENSE show MIT, the licence files with no
 // licence content inherit it too, and the file under the unidentified
-// non-empty licence file shows none.
+// non-empty licence file shows none. --no-inherit shows only what each
+// file states.
 func TestCLIInvariantsMessyTreeInherit(t *testing.T) {
-	// Without --inherit the plain files state nothing: blank rows.
+	// With --no-inherit the plain files state nothing: blank rows.
 	// The unreadable file, when there is one, is the only thing the
 	// run may report: exit 1 and its one stderr line.
 	root, unreadable := newMessyTree(t)
-	stdout, stderr, code := runLC(t, root)
+	stdout, stderr, code := runLC(t, root, "--no-inherit")
 	if unreadable == "" {
 		if code != 0 || stderr != "" {
 			t.Fatalf("exit code = %d, stderr %q, want a clean run", code, stderr)
@@ -139,7 +140,7 @@ func TestCLIInvariantsMessyTreeInherit(t *testing.T) {
 	}
 	for _, path := range []string{"a.go", "sub3/inherit.go", "sub2/license", "sub2/LICENSE.txt"} {
 		if fields := messyRow(t, stdout, path); len(fields) != 1 {
-			t.Errorf("row %q states a licence without --inherit: %v", path, fields)
+			t.Errorf("row %q states a licence with --no-inherit: %v", path, fields)
 		}
 	}
 	// The root LICENSE is identified as MIT.
@@ -147,10 +148,10 @@ func TestCLIInvariantsMessyTreeInherit(t *testing.T) {
 		t.Errorf("root LICENSE row does not show MIT: %v", fields)
 	}
 
-	// With --inherit the files under the identified root LICENSE show
+	// By default the files under the identified root LICENSE show
 	// MIT with a blank confidence: the confidence column is the
 	// rightmost 10 columns of both tables, all spaces when blank.
-	stdout, stderr, code = runLC(t, root, "--inherit")
+	stdout, stderr, code = runLC(t, root)
 	if unreadable == "" {
 		if code != 0 || stderr != "" {
 			t.Fatalf("exit code = %d, stderr %q, want a clean run", code, stderr)
@@ -172,7 +173,7 @@ func TestCLIInvariantsMessyTreeInherit(t *testing.T) {
 	}
 
 	// The wide table notes the licence file the id was found in.
-	stdout, _, _ = runLC(t, root, "--wide", "--inherit")
+	stdout, _, _ = runLC(t, root, "--wide")
 	fields := messyRow(t, stdout, "a.go")
 	joined := strings.Join(fields, " ")
 	if !strings.Contains(joined, "MIT") || !strings.Contains(joined, "LICENSE") {
