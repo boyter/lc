@@ -19,7 +19,10 @@
 //   - internal/detect/spdx_ids.go, the lists of SPDX licence
 //     and exception ids
 //     the detector reads, so those come from the same data as the
-//     database and are never pasted by hand again.
+//     database and are never pasted by hand again;
+//   - internal/detect/spdx_text_records.go, the ids whose texts are
+//     the same, by the record holding the text, which lets detection
+//     answer an SPDX line without loading the licence data.
 //
 // Everything the matcher needs is baked here with the same cleaning code
 // detection uses at run time (detect.MatchWords and
@@ -171,6 +174,13 @@ func run(root string) error {
 	}
 	fmt.Printf("wrote %s: %d licence ids, %d exception ids, SPDX %s\n",
 		idsPath, len(idSet(licenses)), len(exceptions), version)
+
+	recPath := filepath.Join(root, "internal", "detect", "spdx_text_records.go")
+	src = textRecordsSource(out)
+	if err := os.WriteFile(recPath, []byte(src), 0o644); err != nil {
+		return fmt.Errorf("writing %s: %w", recPath, err)
+	}
+	fmt.Printf("wrote %s: %d records\n", recPath, len(out))
 	return nil
 }
 

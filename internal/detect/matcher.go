@@ -1370,35 +1370,6 @@ func (m *licenceMatcher) onTextSpans(recs map[int]bool, words []string, start, e
 	return false
 }
 
-// oneRecord reports whether every id of the set is answered by one and
-// the same record of the database: the one licence text under more than
-// one name. Ids no record answers, or ids of different records, are not
-// one name.
-func (m *licenceMatcher) oneRecord(ids map[string]bool) bool {
-	var first string
-	for id := range ids {
-		if first == "" {
-			first = id
-			continue
-		}
-		a, b := m.idRecs[first], m.idRecs[id]
-		if len(a) == 0 || len(b) == 0 {
-			return false
-		}
-		found := false
-		for _, r := range a {
-			if slices.Contains(b, r) {
-				found = true
-				break
-			}
-		}
-		if !found {
-			return false
-		}
-	}
-	return true
-}
-
 // recsOfIDs returns the records whose answer holds any of the ids.
 func (m *licenceMatcher) recsOfIDs(ids map[string]bool) map[int]bool {
 	out := map[int]bool{}
@@ -2455,32 +2426,10 @@ func extraIsRivalText(rm runMeasure, span, b, a []string) bool {
 	return false
 }
 
-// runs measures the longest run of consecutive words of the span the
-// licence does not explain and of consecutive words of the licence missing
-// from the span. Harmless words do not count and do not break a run, and
-// neither does a word that is only a number: a list of years or numbers
-// is not a term either side failed to explain. A missing run at the end of
-// the licence, after the last word the file matched, that begins at a
-// heading is an appendix left off and does not count; with
-// forgiveCutOffEnd, any missing run at the end does not count. Other
-// cut-off endings are measured as they are.
-func (m *licenceMatcher) runs(rec, ti int, lw, span []string, meta []bool) (int, int) {
-	t := &m.recs[rec].texts[ti]
-	return m.runsWithFor(lw, t.harm, t.opt, t.head, span, meta, forgiveCutOffEnd)
-}
-
 // runsFor is runs with the sample's marks given instead of looked up,
 // for the header samples that have texts of their own.
 func (m *licenceMatcher) runsFor(lw []string, harm, opt, head []bool, span []string, meta []bool) (int, int) {
 	return m.runsWithFor(lw, harm, opt, head, span, meta, forgiveCutOffEnd)
-}
-
-// runsWith measures the runs with the end-of-licence forgiveness given
-// instead of the forgiveCutOffEnd constant, so both settings can be
-// tested.
-func (m *licenceMatcher) runsWith(rec, ti int, lw, span []string, meta []bool, forgiveTail bool) (int, int) {
-	t := &m.recs[rec].texts[ti]
-	return m.runsWithFor(lw, t.harm, t.opt, t.head, span, meta, forgiveTail)
 }
 
 // runsWithFor is runsWith with the sample's marks given instead of

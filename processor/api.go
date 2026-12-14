@@ -7,8 +7,11 @@
 // for single files.
 //
 // Everything here is safe to call from many goroutines at once. The
-// licence database loads once, lazily, when the first file needs it;
-// files that state an SPDX-License-Identifier line never pay for it.
+// licence database loads once, lazily, when the first file needs it:
+// a file that states no valid SPDX-License-Identifier line, or one
+// whose ids are all names of one and the same licence text, which
+// only the file's text can decide. Files whose SPDX ids name different
+// texts never pay for the load.
 //
 // The surface is deliberately small (plan 4.7): the detection engine
 // itself lives in internal/detect, which nothing outside this
@@ -116,6 +119,12 @@ const (
 // the file being scanned. A result or error wrapping it should be
 // reported as lc's fault.
 var ErrInternal = detect.ErrInternal
+
+// Version is the version of lc, as detect.Version names it: the string
+// "lc --version" shows and the SPDX documents name. Nothing sets it at
+// run or build time; the release build sets the commit, VersionString
+// shows both.
+const Version = detect.Version
 
 // Commit holds the commit the release binary was built from, set by the
 // release build with ldflags. It is empty in a source tree and in a

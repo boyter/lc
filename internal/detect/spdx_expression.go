@@ -12,9 +12,9 @@ import (
 type ExpressionID struct {
 	// ID is the id as SPDX spells it. Known ids carry SPDX's spelling no
 	// matter how they were written; unknown ids keep their own spelling.
-	ID string
+	ID string `json:"id"`
 	// Known is true when the id is in lc's table of SPDX ids.
-	Known bool
+	Known bool `json:"known"`
 }
 
 // Expression is one SPDX-License-Identifier expression.
@@ -24,17 +24,17 @@ type Expression struct {
 	// to keep the meaning (plus tightest, then WITH, then AND, then OR).
 	// When Malformed is true, Text is the original with white space
 	// collapsed instead.
-	Text string
+	Text string `json:"text"`
 	// Licenses holds the licence ids, once each, in order of appearance.
-	Licenses []ExpressionID
+	Licenses []ExpressionID `json:"licenses"`
 	// Exceptions holds the exception ids from WITH clauses, once each, in
 	// order of appearance.
-	Exceptions []ExpressionID
+	Exceptions []ExpressionID `json:"exceptions"`
 	// Malformed is true when the expression could not be parsed, or was
 	// too long or too deeply bracketed. The ids that could be read are
 	// still listed; in a malformed expression only known ids are listed,
 	// the other words are probably prose.
-	Malformed bool
+	Malformed bool `json:"malformed"`
 }
 
 // Limits on what one SPDX line may hold. Beyond either limit the result

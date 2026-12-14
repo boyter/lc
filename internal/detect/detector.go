@@ -12,7 +12,7 @@ type Match struct {
 	// LicenseIDs holds the SPDX ids of the licence. There are several when
 	// their texts are considered identical, for example "GPL-3.0" and
 	// "GPL-3.0-or-later".
-	LicenseIDs []string
+	LicenseIDs []string `json:"licenseIDs"`
 	// Exceptions holds the SPDX exception ids of a WITH expression found
 	// in the licence's own text: the file holds the licence and the
 	// exception, and the answer is the expression LicenceIDs WITH
@@ -20,19 +20,25 @@ type Match struct {
 	// Empty on every match but a text match whose licence the file also
 	// carries the exception's text for, be it found through a deprecated
 	// combined record or through the exception's own text (matcher_exception.go).
-	Exceptions []string
+	//
+	// The json tag mirrors the stable JSON shape (format_json.go): left
+	// out when the match carries none, as there it is omitted.
+	Exceptions []string `json:"exceptions,omitempty"`
 	// Score is the confidence of the match in percent, 0 to 100.
-	Score float64
+	Score float64 `json:"score"`
 	// Method is how the match was made, one of the MatchType constants.
-	Method string
+	Method string `json:"method"`
 	// StartLine and EndLine are the 1-based, inclusive lines of the
 	// file the match was found in: an SPDX line is its own line; a
 	// licence text or a notice, the first and last line of the span it
 	// was aligned onto; a licence named in prose, the words that name it.
 	// They are 0 for inherited matches, which come from another file. The lines are of the content Detect was given,
 	// which for a file cut by the size limit is the cut part.
-	StartLine int
-	EndLine   int
+	//
+	// The json tags mirror the stable JSON shape (format_json.go): left
+	// out when the lines are unknown, as there they are omitted.
+	StartLine int `json:"startLine,omitempty"`
+	EndLine   int `json:"endLine,omitempty"`
 }
 
 // Detection is everything detected in a single file.
@@ -40,26 +46,28 @@ type Detection struct {
 	// LicenceFile is true when KindOf says the file is a licence file
 	// (KindLicence) and it holds licence content: an empty or
 	// whitespace-only file is not a licence file, see Detect.
-	LicenceFile bool
+	LicenceFile bool `json:"licenceFile"`
 	// Matches holds what was found, empty when nothing matched.
-	Matches []Match
+	Matches []Match `json:"matches"`
 	// Expressions holds the parsed SPDX-License-Identifier expressions
 	// found in the file, one per line, in order. SPDX lines are read in
 	// every file, so this is filled whatever the kind. A WITH expression
 	// lc found in the licence texts is not an Expression: it is a Match
 	// carrying its exceptions in Match.Exceptions.
-	Expressions []Expression
+	Expressions []Expression `json:"expressions"`
 }
 
 // Detector runs licence detection on file contents. It is safe to use from
 // many goroutines at once.
 //
-// The licence database is not loaded until a file asks for it (plan 3.1),
-// which is the first file without a valid SPDX-License-Identifier line:
-// a scan of SPDX lines alone, or of files that state nothing, never pays
-// for the load. The load costs about 300 ms and about 100 MB once per
-// Detector. once guards that, so several workers loading together prepare
-// the data exactly once.
+// The licence database is not loaded until a file asks for it (plan 3.1):
+// the first file without a valid SPDX-License-Identifier line, or the
+// first whose valid lines name ids that are all names of one and the same
+// licence text, which spdx_text_records.go tells but only the file's text
+// can decide. A scan of SPDX lines whose ids name different texts, or of
+// files that state nothing, never pays for the load. The load costs about
+// 300 ms and about 100 MB once per Detector. once guards that, so several
+// workers loading together prepare the data exactly once.
 type Detector struct {
 	once    sync.Once
 	matcher *licenceMatcher
@@ -134,11 +142,13 @@ func (d *Detector) Detect(filename string, content []byte) Detection {
 	// valid lines are no certain answer when they are several names of
 	// one and the same licence text: a file may hold a licence whose
 	// own text shows sample notices under more than one of its names,
-	// and the names then say nothing about which. The texts decide
-	// that, and the lines stand in Expressions either way. Ids of
-	// different records are a file holding several licences, and every
-	// line is reported.
-	if valid && (!spdxAmbiguousNames(d, expressions) || d.matcher == nil) {
+	// and the names then say nothing about which. The generated
+	// spdx_text_records.go says which ids name one text, so this needs
+	// no licence data; when they do, the texts decide, and the lines
+	// stand in Expressions either way. Ids of different records are a
+	// file holding several licences, every line is reported, and the
+	// data never loads.
+	if valid && !spdxAmbiguousNames(expressions) {
 		return Detection{
 			LicenceFile: kind == KindLicence,
 			Matches:     ids,
@@ -189,9 +199,10 @@ func (d *Detector) Detect(filename string, content []byte) Detection {
 
 // spdxAmbiguousNames reports whether the valid expressions of a file
 // name several ids that are all names of one record of the licence
-// database, the one text under more than one id. The data answers: a
-// licence is named nowhere here.
-func spdxAmbiguousNames(d *Detector, expressions []Expression) bool {
+// database, the one text under more than one id. The generated
+// spdx_text_records.go answers: a licence is named nowhere here, and
+// the licence data does not load for the question.
+func spdxAmbiguousNames(expressions []Expression) bool {
 	seen := map[string]bool{}
 	for _, expr := range expressions {
 		if expr.Malformed {
@@ -206,12 +217,36 @@ func spdxAmbiguousNames(d *Detector, expressions []Expression) bool {
 	if len(seen) < 2 {
 		return false
 	}
-	d.prepare()
-	m := d.matcher
-	if m == nil {
-		return false
+	return oneRecordText(seen)
+}
+
+// oneRecordText reports whether every id of the set is answered by one
+// and the same record of the licence database, per spdx_text_records.go:
+// the one licence text under more than one name. Ids no record answers,
+// or ids of different records, are not one name.
+func oneRecordText(ids map[string]bool) bool {
+	var first string
+	for id := range ids {
+		if first == "" {
+			first = id
+			continue
+		}
+		a, b := spdxTextRecords[first], spdxTextRecords[id]
+		if len(a) == 0 || len(b) == 0 {
+			return false
+		}
+		found := false
+		for _, r := range a {
+			if slices.Contains(b, r) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
 	}
-	return m.oneRecord(seen)
+	return true
 }
 
 // spdxMatches turns SPDX expressions into matches, one match per known
