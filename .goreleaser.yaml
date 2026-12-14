@@ -5,6 +5,11 @@
 # into the binary through ldflags so `lc --version` can print it.
 version: 2
 
+before:
+  hooks:
+    # Copies licence_database.json into internal/detect, as the build needs.
+    - go generate ./...
+
 builds:
   - id: lc
     env:
@@ -24,9 +29,20 @@ builds:
 
 archives:
   - id: lc
-    builds:
+    ids:
       - lc
-    name_template: "lc_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    formats: [tar.gz]
+    # As scc does: names that match what uname reports, and zip for Windows.
+    name_template: >-
+      {{ .ProjectName }}_
+      {{- title .Os }}_
+      {{- if eq .Arch "amd64" }}x86_64
+      {{- else if eq .Arch "386" }}i386
+      {{- else }}{{ .Arch }}{{ end }}
+      {{- if .Arm }}v{{ .Arm }}{{ end }}
+    format_overrides:
+      - goos: windows
+        formats: [zip]
     # AGPL: every download carries the project licence and the licences of
     # the dependencies bundled in vendor/.
     files:
@@ -43,8 +59,17 @@ checksum:
 snapshot:
   version_template: "{{ incpatch .Version }}-snapshot"
 
+changelog:
+  sort: asc
+  filters:
+    exclude:
+      - "^docs:"
+      - "^test:"
+
 release:
   # A pushed tag makes a draft; Ben publishes it by hand after checking
   # (plan 4.4 step 5).
   draft: true
   name_template: "{{ .Tag }}"
+
+# yaml-language-server: $schema=https://goreleaser.com/static/schema.json
