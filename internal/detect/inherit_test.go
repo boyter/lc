@@ -381,6 +381,62 @@ func TestInheritScannedLicences(t *testing.T) {
 	_ = os.Stdout
 }
 
+// TestInheritEmptyLicenceFileDoesNotBlock checks the scc fixture over
+// files really read from disk: the 0-byte "license" in
+// scc/examples/language is not a licence file, so the files around it
+// inherit the MIT of the root LICENSE instead of inheriting nothing. A
+// whitespace-only COPYING is the same. A non-empty licence file that
+// matches nothing still blocks, as #34 decided on purpose.
+func TestInheritEmptyLicenceFileDoesNotBlock(t *testing.T) {
+	dir := t.TempDir()
+	scanFile(t, dir, "LICENSE", []byte(mitLicenceText))
+	scanFile(t, dir, "sub/empty/license", nil)
+	scanFile(t, dir, "sub/empty/a.txt", []byte("x\n"))
+	scanFile(t, dir, "sub/blank/COPYING", []byte(" \t\n"))
+	scanFile(t, dir, "sub/blank/a.txt", []byte("x\n"))
+	scanFile(t, dir, "sub/real/COPYING", []byte("This file is about cheese and has nothing to do with software.\n"))
+	scanFile(t, dir, "sub/real/a.txt", []byte("x\n"))
+
+	var results []FileResult
+	scanner := newTestScanner(t, dir)
+	if err := scanner.Scan(t.Context(), func(r FileResult) { results = append(results, r) }); err != nil {
+		t.Fatal(err)
+	}
+	report := NewReport(results)
+	byPath := make(map[string]FileResult, len(report.Results))
+	for _, r := range report.Results {
+		byPath[r.Path] = r
+	}
+
+	rootLicense := filepath.Join(dir, "LICENSE")
+	for _, rel := range []string{
+		filepath.Join("sub", "empty", "license"),
+		filepath.Join("sub", "empty", "a.txt"),
+		filepath.Join("sub", "blank", "COPYING"),
+		filepath.Join("sub", "blank", "a.txt"),
+	} {
+		path := filepath.Join(dir, rel)
+		r := byPath[path]
+		if r.LicenceFile && rel != "LICENSE" {
+			t.Errorf("%s is a licence file, want not: it holds no licence content", rel)
+		}
+		if in := inheritedOf(t, report, path); !slices.Equal(inheritPaths(in), []string{rootLicense}) {
+			t.Errorf("%s inherits %v, want [LICENSE] with its MIT", rel, inheritPaths(in))
+		}
+	}
+
+	// The non-empty unidentified licence file still blocks, and is still
+	// a licence file with nothing found in it.
+	realCopy := filepath.Join(dir, "sub", "real", "COPYING")
+	if r := byPath[realCopy]; !r.LicenceFile || len(r.Matches) != 0 {
+		t.Errorf("sub/real/COPYING = %+v, want a licence file with no matches", r)
+	}
+	if in := inheritedOf(t, report, filepath.Join(dir, "sub", "real", "a.txt")); len(in) != 0 {
+		t.Errorf("sub/real/a.txt inherits %v, want nothing: the unidentified COPYING blocks the MIT above",
+			inheritPaths(in))
+	}
+}
+
 // TestInheritUnknownSpdxFileDoesNotInherit checks the inheritance rule
 // for expressions: a file stating a licence, even one lc cannot name,
 // states something and inherits nothing, while a plain file in the same

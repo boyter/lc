@@ -38,7 +38,8 @@ type Match struct {
 // Detection is everything detected in a single file.
 type Detection struct {
 	// LicenceFile is true when KindOf says the file is a licence file
-	// (KindLicence).
+	// (KindLicence) and it holds licence content: an empty or
+	// whitespace-only file is not a licence file, see Detect.
 	LicenceFile bool
 	// Matches holds what was found, empty when nothing matched.
 	Matches []Match
@@ -107,6 +108,20 @@ func (d *Detector) Err() error {
 // callers such as Scanner decide how much to hand in.
 func (d *Detector) Detect(filename string, content []byte) Detection {
 	kind := KindOf(filename)
+	// A licence-named file with no licence content in it is not a
+	// licence file: one that is empty, holds only whitespace, or holds
+	// nothing the cleaner leaves as a word. scc ships a 0-byte test
+	// fixture named "license" that made every file in its folder inherit
+	// nothing: such a file can state no licence and hide none, so it is
+	// not "unidentified", is listed like any other file with nothing
+	// found, and does not stop inheritance. A file with licence text
+	// that matches nothing stays an unidentified licence file and still
+	// blocks inheritance. The check needs the content, so it sits here,
+	// where the name and the content meet, not in KindOf, which only
+	// sees the name.
+	if kind == KindLicence && LcCleanText(string(content)) == "" {
+		kind = KindOther
+	}
 	expressions, exprLines := (&SpdxDetector{}).spdxDetectWithLines(string(content))
 
 	// The ids of every expression, malformed ones included. These are

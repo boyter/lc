@@ -529,7 +529,8 @@ func checkMatches(t *testing.T, res []Match, what string, cap float64) {
 }
 
 // checkDetect checks everything Detector.Detect must hold for one file:
-// it answers in time, the kind it reports matches KindOf, the matches
+// it answers in time, the kind it reports matches KindOf and the
+// content, the matches
 // are sound, and the same call twice gives the same answer.
 func checkDetect(t *testing.T, d *Detector, filename string, content []byte) {
 	t.Helper()
@@ -546,9 +547,12 @@ func checkDetect(t *testing.T, d *Detector, filename string, content []byte) {
 			filename, len(content), elapsed, detectTimeBound)
 	}
 
-	if want := KindOf(filename) == KindLicence; got.LicenceFile != want {
-		t.Fatalf("Detect(%q, ...): LicenceFile = %v, KindOf says kind %v",
-			filename, got.LicenceFile, KindOf(filename))
+	// A licence-named file is a licence file only with licence content:
+	// an empty, whitespace-only or word-less file is not one (see
+	// Detector.Detect).
+	if want := KindOf(filename) == KindLicence && LcCleanText(string(content)) != ""; got.LicenceFile != want {
+		t.Fatalf("Detect(%q, %d bytes): LicenceFile = %v, kind %v with cleaned text %q says %v",
+			filename, len(content), got.LicenceFile, KindOf(filename), LcCleanText(string(content)), want)
 	}
 
 	checkMatches(t, got.Matches, fmt.Sprintf("Detect(%q)", filename), 0)

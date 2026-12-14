@@ -93,6 +93,27 @@ func TestDetectLicenceFileNoMatch(t *testing.T) {
 	}
 }
 
+// TestDetectEmptyLicenceFilesAreNoLicenceFiles checks the fix for the
+// scc fixture: a file named after a licence that holds no licence
+// content — empty, whitespace-only, or holding nothing the cleaner
+// leaves as a word — is not a licence file: it states nothing, is not
+// "unidentified", and does not stop inheritance. A licence file with
+// real text that matches nothing stays one: see
+// TestDetectLicenceFileNoMatch.
+func TestDetectEmptyLicenceFilesAreNoLicenceFiles(t *testing.T) {
+	for _, content := range []string{"", "  \t\n\r ", "!!! --- ???"} {
+		got := testDetector().Detect("license", []byte(content))
+		if got.LicenceFile {
+			t.Errorf("Detect(%q, %q): a licence-named file with no words is not a licence file",
+				"license", content)
+		}
+		if len(got.Matches) != 0 {
+			t.Errorf("Detect(%q, %q): expected no matches, got %+v",
+				"license", content, got.Matches)
+		}
+	}
+}
+
 func TestDetectPlainFile(t *testing.T) {
 	got := testDetector().Detect("plain.txt", []byte("just some words here, no licence at all\n"))
 
