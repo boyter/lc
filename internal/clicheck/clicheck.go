@@ -708,9 +708,11 @@ func pathMatches(cell, p string) bool {
 
 // safePathLike is the quoting the table puts on a path before printing
 // it, as detect.safePath does: strconv.Quote when the name is not valid
-// UTF-8 or holds a rune that fails strconv.IsPrint and is not an
-// allowed format character (any rune in unicode.Cf that is not in
-// unicode.Bidi_Control), and the name itself otherwise.
+// UTF-8, holds a rune that fails strconv.IsPrint and is not an allowed
+// format character (any rune in unicode.Cf that is not in
+// unicode.Bidi_Control), or would join the cell before it (its first
+// grapheme cluster attaches to what precedes it, so it is quoted and
+// the opening quote carries it), and the name itself otherwise.
 func safePathLike(p string) string {
 	if !utf8.ValidString(p) {
 		return strconv.Quote(p)
@@ -720,7 +722,18 @@ func safePathLike(p string) string {
 			return strconv.Quote(p)
 		}
 	}
+	if joinsPrevious(p) {
+		return strconv.Quote(p)
+	}
 	return p
+}
+
+// joinsPrevious is the local copy of detect.joinsPrevious: true when s
+// is not empty and the first grapheme cluster of "a"+s is longer than
+// "a", so the text of s would join the cell before it.
+func joinsPrevious(s string) bool {
+	g := graphemes.FromString("a" + s)
+	return g.Next() && len(g.Value()) > 1
 }
 
 // allowedFormatRune reports whether r is a format character that is

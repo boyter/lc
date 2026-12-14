@@ -31,6 +31,7 @@ TARGETS=(
 	FuzzAlign
 	FuzzMultipleLicences
 	FuzzFormatters
+	FuzzTableLayout
 )
 
 # Targets that share one loaded licence database (~100 MB). FuzzDetect

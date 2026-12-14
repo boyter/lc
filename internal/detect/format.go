@@ -13,6 +13,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/clipperhouse/uax29/v2/graphemes"
 )
 
 // Formatter writes a Report to an io.Writer in one output format.
@@ -169,10 +171,12 @@ func firstLicenseID(x Match) string {
 // matchDisplay returns a match as it is shown: the first licence id, and
 // after it, for a match carrying exceptions, " WITH " and each exception
 // in turn — the shape the SPDX-line path gives its WITH expressions. A
-// match with no exceptions shows exactly what it always showed.
+// match with no exceptions shows exactly what it always showed. The
+// result is quoted as safePath quotes a path, so a hostile licence id
+// cannot send control characters to the screen.
 func matchDisplay(x Match) string {
 	if len(x.Exceptions) == 0 {
-		return firstLicenseID(x)
+		return safePath(firstLicenseID(x))
 	}
 	var b strings.Builder
 	b.WriteString(firstLicenseID(x))
@@ -180,7 +184,7 @@ func matchDisplay(x Match) string {
 		b.WriteString(" WITH ")
 		b.WriteString(e)
 	}
-	return b.String()
+	return safePath(b.String())
 }
 
 // matchCell returns how a match goes into the CSV licenses column: the
@@ -227,11 +231,12 @@ func confidence(m Match) string {
 
 // safePath returns p for printing, quoted with strconv.Quote when it
 // holds a rune that fails strconv.IsPrint and is not an allowed format
-// character, or is not valid UTF-8, so a hostile file name cannot send
-// escape codes to the screen. Allowed format characters are any rune
-// in unicode.Cf that is not in unicode.Bidi_Control, so ZWJ, ZWNJ,
-// U+FEFF and emoji tag characters leave the name alone while bidi
-// overrides still force quoting.
+// character, is not valid UTF-8, or would join the cell before it, so
+// a hostile file name cannot send escape codes to the screen or run
+// its text into the padding of the previous cell. Allowed format
+// characters are any rune in unicode.Cf that is not in
+// unicode.Bidi_Control, so ZWJ, ZWNJ, U+FEFF and emoji tag characters
+// leave the name alone while bidi overrides still force quoting.
 func safePath(p string) string {
 	if !utf8.ValidString(p) {
 		return strconv.Quote(p)
@@ -241,7 +246,21 @@ func safePath(p string) string {
 			return strconv.Quote(p)
 		}
 	}
+	if joinsPrevious(p) {
+		return strconv.Quote(p)
+	}
 	return p
+}
+
+// joinsPrevious reports whether the text of s would join the cell
+// before it: true when s is not empty and the first grapheme cluster
+// of "a"+s is longer than "a", as it is for a leading combining mark,
+// joiner, emoji modifier or tag character. Such text would join the
+// cell before it and leave the row a column short, so it is quoted and
+// the opening quote carries it.
+func joinsPrevious(s string) bool {
+	g := graphemes.FromString("a" + s)
+	return g.Next() && len(g.Value()) > 1
 }
 
 // allowedFormatRune reports whether r is a format character that is

@@ -228,3 +228,16 @@ func FuzzFormatters(f *testing.F) {
 	}
 	f.Fuzz(func(t *testing.T, in []byte) { checkFormatters(t, in) })
 }
+
+// FuzzTableLayout writes the table over a report holding one odd file
+// name and one odd licence id and measures it (checkTableLayout in
+// testhelpers_test.go): the table must stay exactly 79 and 109 display
+// columns wide, with the licence cell of every row under the same column
+// as the header, and no control character may reach the screen. It loads
+// no licence data, so it is not a GUESS_TARGET in fuzz.sh.
+func FuzzTableLayout(f *testing.F) {
+	for _, seed := range tableLayoutSeeds() {
+		f.Add(seed[0], seed[1])
+	}
+	f.Fuzz(func(t *testing.T, path, id string) { checkTableLayout(t, path, id) })
+}

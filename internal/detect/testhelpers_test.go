@@ -17,7 +17,10 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode"
 	"unicode/utf8"
+
+	"github.com/mattn/go-runewidth"
 )
 
 // sharedMatcher loads the licence database at most once per test binary,
@@ -1149,5 +1152,308 @@ func multipleSeeds() []string {
 		"", "MIT", "\n", "MIT\n\nISC\n",
 		"SPDX-License-Identifier: MIT AND ISC\n",
 		strings.Repeat("MIT\n", 200),
+	}
+}
+
+// The table layout checks: the tabular formatter must keep the table
+// aligned and safe whatever a file name is, so a report holding one odd
+// name is written in both layouts and measured. Shared by the fuzz target
+// FuzzTableLayout and the property tests, as everything above is.
+
+// tableLayout is the fixed column layout of one of the two tables, as
+// format_tabular.go builds them: the total width in display columns, the
+// widths of the path and licence columns, and the gap between the
+// columns. The narrow table has no Note column and two-column gaps; the
+// wide one has its Note column of wideNoteWidth and single spaces.
+type tableLayout struct {
+	what             string
+	width, pathWidth int
+	licenceWidth     int
+	gap              string
+}
+
+// tableLayouts are the two layouts of the tabular formatter, keyed the
+// way FormatOptions is: the default 79-column table and the 109-column
+// --wide table with its Note column.
+func tableLayouts() []tableLayout {
+	return []tableLayout{
+		{what: "narrow", width: narrowWidth, pathWidth: narrowPathWidth,
+			licenceWidth: narrowLicenceWidth, gap: "  "},
+		{what: "wide", width: wideWidth, pathWidth: widePathWidth,
+			licenceWidth: wideLicenceWidth, gap: " "},
+	}
+}
+
+// tableSeedPaths are the file names held in internal/detect/testdata/unicode,
+// written out as literals so the seeds do not depend on the directory.
+var tableSeedPaths = []string{
+	"internal/detect/testdata/unicode/cafe\u0301 combining.md",
+	"internal/detect/testdata/unicode/\u00E9 composed.md",
+	"internal/detect/testdata/unicode/\u0431\u0431\u0431\u0431\u0431\u0431\u0431\u0431\u0431\u0431\u0431\u0431\u0431\u0431\u0431\u0431\u0431\u0431\u0431\u0431\u0431\u0431\u0431\u0431\u0431\u0431\u0431\u0431\u0431\u0431\u0431\u0431\u0431.md",
+	"internal/detect/testdata/unicode/\u046C\u046C\u046C\u046C\u046C\u046C\u046C\u046C\u046C\u046C\u046C\u046C\u046C\u046C\u046C\u046C\u046C\u046C\u046C\u046C\u046C\u046C\u046C\u046C\u046C\u046C\u046C\u046C\u046C\u046C\u046C\u046C\u046C\u046C\u046C\u046C\u046C\u046C\u046C\u046C\u046C\u046C\u046C.md",
+	"internal/detect/testdata/unicode/\u4E2D\u6587\u4E2D\u6587\u4E2D\u6587\u4E2D\u6587\u4E2D\u6587\u4E2D\u6587\u4E2D\u6587\u4E2D\u6587\u4E2D\u6587\u4E2D\u6587\u4E2D\u6587\u4E2D\u6587\u4E2D\u6587\u4E2D\u6587\u4E2D\u6587\u4E2D\u6587.md",
+	"internal/detect/testdata/unicode/\U0001F1EF\U0001F1F5flag.md",
+	"internal/detect/testdata/unicode/\U0001F468\u200D\U0001F469\u200D\U0001F467\u200D\U0001F466family.md",
+}
+
+// tableSeedNames are the further file names the table seeds are built
+// from: a lone regional indicator, a ZWJ family, a subdivision flag of
+// emoji tag characters, a combining mark and a ZWJ on their own, a name
+// that is not valid UTF-8, a tab, the empty name, and two names far too
+// wide for either column.
+var tableSeedNames = []string{
+	"\U0001F1EF",
+	"\U0001F468\u200D\U0001F469\u200D\U0001F467\u200D\U0001F466",
+	"\U0001F3F4\U000E0067\U000E0062\U000E0073\U000E0063\U000E0074\U000E007F",
+	"\u0301abc",
+	"\u200D",
+	"\u2764\uFE0F.md",
+	"\u4E2D",
+	strings.Repeat("\u4E2D\u6587", 60),
+	strings.Repeat("\U0001F1EF\U0001F1F5", 40),
+	"rlo\u202Eevil.txt",
+	"esc\x1b[31m.txt",
+	"\xff\xfe bad",
+	"tab\tname",
+	"",
+	strings.Repeat("a", 300),
+}
+
+// tableSeedIDs are the licence cells the table seeds carry: a short id,
+// no id at all, an id with an exception, one that is not ASCII, a flag,
+// and one wider than the licence column of both tables.
+var tableSeedIDs = []string{
+	"MIT",
+	"",
+	"GPL-2.0-only WITH Classpath-exception-2.0",
+	"\u4E2D\u6587-1.0",
+	"\U0001F1EF\U0001F1F5",
+	strings.Repeat("X", 80),
+}
+
+// tableLayoutSeeds returns every (path, id) pair the table target and the
+// property test run over: every seed name with every seed id, plus the
+// two ids the fuzzer found reaching the table raw, a NUL byte and an
+// invalid UTF-8 byte, the pair the fuzzer found merging into the cell
+// before it, and names and ids that start with a combining mark, a
+// joiner or an emoji modifier.
+func tableLayoutSeeds() [][2]string {
+	out := [][2]string{
+		{"0", "\x00"},
+		{"0", "\xd6"},
+		// The pair the fuzzer found before safePath quoted text that
+		// joins the cell before it, and pairs of a name and an id that
+		// each start with a combining mark, a joiner or an emoji
+		// modifier.
+		{"00000000000000000000000\x83000000000\U0001F1EF\U0001F1F500", "\u05A4"},
+		{"0", "\u0301"},
+		{"\u0301x", "MIT"},
+		{"0", "\u200D"},
+		{"0", "\U0001F3FB"},
+	}
+	for _, path := range append(append([]string{}, tableSeedPaths...), tableSeedNames...) {
+		for _, id := range tableSeedIDs {
+			out = append(out, [2]string{path, id})
+		}
+	}
+	return out
+}
+
+// checkTableLayout writes a report holding the file name path over both
+// table layouts and checks it: the output is valid UTF-8 with no control
+// character loose in it, every rule, the header and every row is exactly
+// the table width, the counts lines are no wider, and the licence cell
+// starts at the same column in every row. It also measures the helpers
+// the table builds its cells with on the name and on the id.
+func checkTableLayout(t *testing.T, path, id string) {
+	t.Helper()
+
+	results := []FileResult{
+		{Path: path, Detection: Detection{Matches: []Match{
+			{LicenseIDs: []string{"MIT"}, Score: 100, Method: MatchTypeSpdx},
+		}}},
+		{Path: "plain.md", Detection: Detection{Matches: []Match{
+			{LicenseIDs: []string{"MIT"}, Score: 100, Method: MatchTypeSpdx},
+		}}},
+	}
+	if id != "" {
+		results = append(results, FileResult{Path: "other/x.go", Detection: Detection{Matches: []Match{
+			{LicenseIDs: []string{id}, Score: 100, Method: MatchTypeSpdx},
+		}}})
+	}
+
+	// One report for both layouts. NewReport sorts the results by path,
+	// which is the order the rows come out in.
+	report := NewReport(results)
+	for _, layout := range tableLayouts() {
+		formatter, err := NewFormatter("tabular", FormatOptions{Wide: layout.what == "wide"})
+		if err != nil {
+			t.Fatalf("NewFormatter(%q, wide %v): %v", "tabular", layout.what == "wide", err)
+		}
+		var buf bytes.Buffer
+		if err := formatter.Format(&buf, report); err != nil {
+			t.Fatalf("%s table for %q: Format returned %v", layout.what, path, err)
+		}
+		checkTableOutput(t, layout, buf.String(), report.Results, path, id)
+	}
+
+	// The table shortens safePath(path) and shows the ids of the matches
+	// as they are, so both go through the helpers on their own.
+	checkFitHelpers(t, safePath(path))
+	if id != "" {
+		// The table only ever hands the width helpers text that went
+		// through safePath (matchDisplay does it), so that is the input
+		// to hold them to.
+		checkFitHelpers(t, safePath(id))
+	}
+}
+
+// checkTableOutput checks one layout's table of the report, line by line
+// as writeFramed writes it: the rule, the header, the rule, one line per
+// row, the rule, the counts line wrapped inside the rules, and the final
+// rule.
+func checkTableOutput(t *testing.T, layout tableLayout, out string, results []FileResult, path, id string) {
+	t.Helper()
+
+	what := fmt.Sprintf("%s table for %q with id %q", layout.what, path, id)
+
+	if !utf8.ValidString(out) {
+		t.Fatalf("%s: the output is not valid UTF-8:\n%q", what, firstLines(out, 5))
+	}
+	// A hostile name must arrive quoted, never raw: no C0 or C1 control
+	// may reach the screen. DEL (0x7f) is outside both ranges and the
+	// bidi controls are what safePath forces quoting for, so neither is
+	// counted here; a bidi control in the output would still be caught
+	// by checkFitHelpers quoting the name.
+	for pos, r := range out {
+		if isTableForbiddenRune(r) {
+			t.Fatalf("%s: the output holds the control %U at byte %d:\n%q",
+				what, r, pos, firstLines(out, 5))
+		}
+	}
+
+	lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
+	nRows := len(results)
+	// writeFramed: rule, header, rule, rows, rule, counts lines, rule.
+	if len(lines) < 6+nRows {
+		t.Fatalf("%s: %d lines for a table of %d rows:\n%s", what, len(lines), nRows, firstLines(out, 12))
+	}
+
+	rule := layoutRule(layout)
+	for _, i := range []int{0, 2, 3 + nRows, len(lines) - 1} {
+		if got := displayWidth(lines[i]); got != layout.width {
+			t.Fatalf("%s: line %d is a rule of %d display columns, want %d:\n%q",
+				what, i, got, layout.width, firstLines(lines[i], 2))
+		}
+		if lines[i] != rule {
+			t.Fatalf("%s: line %d is %q, want the rule %q", what, i, firstLines(lines[i], 1), rule)
+		}
+	}
+
+	header := lines[1]
+	if got := displayWidth(header); got != layout.width {
+		t.Fatalf("%s: the header is %d display columns, want %d:\n%q", what, got, layout.width, header)
+	}
+	// The column the licence cell has to start at: where "Licence" sits
+	// in the header, measured in display columns.
+	sep := layout.gap
+	hIdx := strings.Index(header, "Licence")
+	if hIdx < 0 {
+		t.Fatalf("%s: the header holds no Licence column:\n%q", what, header)
+	}
+	licenceCol := displayWidth(header[:hIdx])
+
+	for i, r := range results {
+		row := lines[3+i]
+		if got := displayWidth(row); got != layout.width {
+			t.Fatalf("%s: row %d (%q) is %d display columns, want %d:\n%q",
+				what, i, r.Path, got, layout.width, firstLines(row, 2))
+		}
+		// The row starts with the path cell, padded to its column, and
+		// then the gap: the licence cell begins after both.
+		cell := padRight(shortenPath(safePath(r.Path), layout.pathWidth), layout.pathWidth)
+		if !strings.HasPrefix(row, cell+sep) {
+			t.Fatalf("%s: row %d does not start with its path cell %q + %q:\n%q",
+				what, i, firstLines(cell, 2), sep, firstLines(row, 2))
+		}
+		if got := displayWidth(cell + sep); got != licenceCol {
+			t.Fatalf("%s: row %d (%q) puts its licence cell at column %d, the header at %d",
+				what, i, r.Path, got, licenceCol)
+		}
+	}
+
+	for i, line := range lines[4+nRows : len(lines)-1] {
+		if got := displayWidth(line); got > layout.width {
+			t.Fatalf("%s: counts line %d is %d display columns, over %d:\n%q",
+				what, i, got, layout.width, firstLines(line, 2))
+		}
+	}
+}
+
+// isTableForbiddenRune reports whether r is a control that may not reach
+// the terminal: a C0 or C1 control that is not the line feed. DEL is
+// outside both ranges and the bidi controls are excluded as well.
+func isTableForbiddenRune(r rune) bool {
+	if r == '\n' || r == '\u007F' || unicode.In(r, unicode.Bidi_Control) {
+		return false
+	}
+	return r < 0x20 || (r >= 0x80 && r <= 0x9F)
+}
+
+// layoutRule is the horizontal rule of the layout as the formatter writes
+// it: the box drawing character when the terminal measures it one column
+// wide, otherwise ASCII "-".
+func layoutRule(layout tableLayout) string {
+	if runewidth.RuneWidth('─') != 1 {
+		return strings.Repeat("-", layout.width)
+	}
+	return strings.Repeat("─", layout.width)
+}
+
+// checkFitHelpers measures the cell helpers on one string s over the
+// widths the tables use, and with w of 1, 2, 3, 10 and 47:
+//
+//   - shortenPath keeps a string inside w columns, gives s back unchanged
+//     when it already fits, and otherwise marks the kept end with "~" in
+//     front and keeps a suffix of s;
+//   - truncateEnd does the same cutting off the end, with the "~" last
+//     and a prefix of s kept;
+//   - padRight and padLeft make s exactly max(w, displayWidth(s)) wide.
+func checkFitHelpers(t *testing.T, s string) {
+	t.Helper()
+
+	for _, w := range []int{1, 2, 3, 10, 47} {
+		fits := displayWidth(s) <= w
+
+		got := shortenPath(s, w)
+		if width := displayWidth(got); width > w {
+			t.Fatalf("shortenPath(%q, %d) = %q at %d display columns, over %d", s, w, got, width, w)
+		}
+		if fits {
+			if got != s {
+				t.Fatalf("shortenPath(%q, %d) changed a string of %d columns to %q", s, w, displayWidth(s), got)
+			}
+		} else if !strings.HasPrefix(got, "~") || !strings.HasSuffix(s, got[1:]) {
+			t.Fatalf("shortenPath(%q, %d) = %q, want ~ followed by a suffix of %q", s, w, got, s)
+		}
+
+		got = truncateEnd(s, w)
+		if width := displayWidth(got); width > w {
+			t.Fatalf("truncateEnd(%q, %d) = %q at %d display columns, over %d", s, w, got, width, w)
+		}
+		if fits {
+			if got != s {
+				t.Fatalf("truncateEnd(%q, %d) changed a string of %d columns to %q", s, w, displayWidth(s), got)
+			}
+		} else if !strings.HasSuffix(got, "~") || !strings.HasPrefix(s, strings.TrimSuffix(got, "~")) {
+			t.Fatalf("truncateEnd(%q, %d) = %q, want a prefix of %q (spaces aside) and ~ last", s, w, got, s)
+		}
+
+		if width := displayWidth(padRight(s, w)); width != max(w, displayWidth(s)) {
+			t.Fatalf("padRight(%q, %d) is %d display columns, want %d", s, w, width, max(w, displayWidth(s)))
+		}
+		if width := displayWidth(padLeft(s, w)); width != max(w, displayWidth(s)) {
+			t.Fatalf("padLeft(%q, %d) is %d display columns, want %d", s, w, width, max(w, displayWidth(s)))
+		}
 	}
 }

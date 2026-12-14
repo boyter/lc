@@ -131,6 +131,8 @@ func TestSafePath(t *testing.T) {
 		"caf\u0065\u0301.md",
 		"zw\u200Cnj.txt",
 		"\U0001F3F4\U000E0067\U000E0062\U000E0073\U000E0063\U000E0074\U000E007Ftag.md",
+		"a\u0301bc",
+		"\U0001F44D\U0001F3FB.md",
 	} {
 		if got := safePath(p); got != p {
 			t.Errorf("safePath(%q) = %q, want unchanged", p, got)
@@ -146,6 +148,10 @@ func TestSafePath(t *testing.T) {
 		"rlo\u202Eevil.txt",
 		"iso\u2068late.txt",
 		"line\u2028sep.txt",
+		"\u0301abc",
+		"\u05A4",
+		"\u200Dx",
+		"\U0001F3FBhand",
 	} {
 		got := safePath(p)
 		if got == p {
@@ -233,5 +239,20 @@ func TestStates(t *testing.T) {
 		if got := states(c.r); got != c.want {
 			t.Errorf("states(%+v) = %v, want %v", c.r, got, c.want)
 		}
+	}
+}
+
+// TestMatchDisplayQuoting checks the licence cell the tables and the
+// summary print through matchDisplay: an id holding a control byte
+// arrives quoted, as safePath quotes a path, while a plain id with an
+// exception shows as "MIT WITH ..." unchanged.
+func TestMatchDisplayQuoting(t *testing.T) {
+	got := matchDisplay(Match{LicenseIDs: []string{"a\x00b"}})
+	if want := strconv.Quote("a\x00b"); got != want {
+		t.Errorf("matchDisplay of a NUL id = %q, want %q", got, want)
+	}
+	got = matchDisplay(Match{LicenseIDs: []string{"MIT"}, Exceptions: []string{"Classpath-exception-2.0"}})
+	if want := "MIT WITH Classpath-exception-2.0"; got != want {
+		t.Errorf("matchDisplay with an exception = %q, want %q", got, want)
 	}
 }
