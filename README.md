@@ -547,6 +547,7 @@ under: [GPL-3.0-only]
 ./check.sh        # formatting, vet, lint, tests, accuracy, SPDX output, cross builds
 ./race.sh         # race detector (by hand; minutes and several GB)
 ./fuzz.sh 60      # fuzz targets for 60s each (by hand)
+./scripts/clicheck.sh DIR...  # CLI table invariants over real folders (by hand)
 ./scripts/spdxcheck.sh   # validate the SPDX output with the official tools (needs docker)
 ./scripts/fetch_spdx.sh 3.29.0  # fetch and check a SPDX licence list release
 ./generate_database.sh   # rebuild the licence database from it

@@ -9,7 +9,9 @@
 #### **Running the checks**
 
 * Run `./check.sh` before pushing: formatting, vet, lint, tests, accuracy
-  and cross builds. It also validates the SPDX output (`-f spdx`,
+  and cross builds. The tests include the CLI invariant checks over a
+  generated messy tree; the same checks over any real folder run by hand
+  with `./scripts/clicheck.sh DIR...`. It also validates the SPDX output (`-f spdx`,
   `-f spdx-json`) with the official SPDX tools when docker is found —
   the tools run in a pinned Docker container, so nothing is installed on
   the host. Without docker the SPDX step prints
