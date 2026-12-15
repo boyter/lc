@@ -37,10 +37,12 @@ var csvHeader = []string{
 // empty where lc cannot say where the match sits. The expressions column lists
 // the SPDX expression texts, in order, joined with "; ". The
 // inherited_licenses column
-// lists every match of every inherited licence file, ids joined with
-// "|" and entries joined with "; ", and inherited_from lists the path
-// of each, repeated for a licence file with several matches, so both
-// columns hold the same number of entries.
+// lists the licences of the folder — one per licence, as
+// folderLicences merges the evidence of the folder's licence files, so
+// a licence stated twice there is listed once — ids joined with "|" and
+// entries joined with "; ", and inherited_from lists the path of the
+// licence file each kept match was found in, so both columns hold the
+// same number of entries.
 func (f *csvFormatter) Format(w io.Writer, report Report) error {
 	cw := csv.NewWriter(w)
 	if err := cw.Write(csvHeader); err != nil {
@@ -63,12 +65,15 @@ func (f *csvFormatter) Format(w io.Writer, report Report) error {
 			startLines = append(startLines, line(m.StartLine))
 			endLines = append(endLines, line(m.EndLine))
 		}
-		// One entry per match of the inherited licence files, with the
-		// path repeated for a file with several matches, so the two
-		// columns always hold the same number of entries.
-		inheritedLicenses := make([]string, 0, len(r.Inherited))
-		inheritedFrom := make([]string, 0, len(r.Inherited))
-		for _, in := range r.Inherited {
+		// One entry per licence of the folder, as folderLicences
+		// merges the evidence: a licence stated in two licence files
+		// is listed once, and the path repeated for a file with
+		// several matches never arises, so the two columns always hold
+		// the same number of entries.
+		licences := folderLicences(r.Inherited)
+		inheritedLicenses := make([]string, 0, len(licences))
+		inheritedFrom := make([]string, 0, len(licences))
+		for _, in := range licences {
 			for _, m := range in.Matches {
 				inheritedLicenses = append(inheritedLicenses, matchCell(m))
 				inheritedFrom = append(inheritedFrom, in.Path)

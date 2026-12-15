@@ -114,7 +114,7 @@ inside the tree) are listed as not regular files and never read.
 | `-f`, `--format` | Output format: `tabular` (default), `json`, `csv`, `summary`, `spdx` or `spdx-json`. |
 | `-o`, `--output` | Write the results to a file instead of stdout (`-` means stdout). The file is written once, after the whole scan, and replaces what was there. |
 | `--no-inherit` | Show only what each file states, and not the licence each file inherits from the nearest identified licence file in its folder or a parent folder. Without it the table gives each inherited id a row of its own with the confidence left blank, and `--wide` puts the path of the licence file in the Note column. |
-| `--wide` | Print the fixed 109-column table, like `scc`'s wide table: fixed column widths, a long licence or note cut at the end with `~`, a path shortened from the front. The Note column says how a licence was found when it did not come from its full text or an `SPDX-License-Identifier:` line (`notice`, `notice in README`, `named in README`, `named`, `cut short`, `unknown licence`, `malformed`), or the licence file an inherited licence came from. |
+| `--wide` | Print the fixed 109-column table, like `scc`'s wide table: fixed column widths, a long licence or note cut at the end with `~`, a path shortened from the front. The Note column says how a licence was found when it did not come from its full text or an `SPDX-License-Identifier:` line (`notice`, `notice in README`, `named in README`, `named`, `proprietary`, `cut short`, `unknown licence`, `malformed`), that a bare GNU text does not say whether a later version is allowed (`only or later not stated`), the whole id of a licence lc took from ScanCode's list (the Licence column shows its short key, `amazon-sl`, so the Note gives `LicenseRef-scancode-amazon-sl`), or the licence file an inherited licence came from. |
 | `--ci` | Draw the table rules with ASCII `-` instead of `─`, in both table widths, for logs that are not UTF-8. |
 | `-i`, `--include-ext` | Only check files with these extensions. Licence-named files are still checked. |
 | `--exclude-dir` | Directory names to skip. |
@@ -172,7 +172,9 @@ is cut at the end with `~` as its last character, so a long WITH
 expression shows as "GPL-2.0-only WITH~". The default table has no Note
 column: the notes, `notice`, `named`, `README`, `short`, `unknown`,
 `malformed` and the rest, are shown by `--wide` only. The table is for
-quick checks; `-f json` and `-f csv` carry every value whole.
+quick checks; `-f json` and `-f csv` carry every value whole, including
+the whole id of a licence lc took from ScanCode's list, which the tables
+show by its short key (`LicenseRef-scancode-amazon-sl` as `amazon-sl`).
 
 Every file is listed in `json` and `csv`, whether or not a licence was
 found, and so is the table: a file that was checked and holds nothing

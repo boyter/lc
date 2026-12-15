@@ -200,18 +200,36 @@ func TestGpl2SpanDoesNotSwallowGpl3(t *testing.T) {
 	gpl3Start := gpl2End + 2
 	content := string(gpl2) + "\n" + string(gpl3) + "\n" + string(byacc)
 	got := testDetector().Detect("LICENSE", []byte(content))
+	// One match per licence. A GNU text match carries both ids of the
+	// pair, so the count is of matches and not of the ids inside them,
+	// and one match may hold the ids of only one of the three.
 	var g2, g3, cc Match
 	n := 0
 	for _, x := range got.Matches {
+		h2, h3, hcc := false, false, false
 		for _, id := range x.LicenseIDs {
 			switch {
 			case strings.HasPrefix(id, "GPL-2.0"):
-				g2, n = x, n+1
+				g2, h2 = x, true
 			case strings.HasPrefix(id, "GPL-3.0"):
-				g3, n = x, n+1
+				g3, h3 = x, true
 			case strings.HasPrefix(id, "CC-BY-3.0"):
-				cc, n = x, n+1
+				cc, hcc = x, true
 			}
+		}
+		held := 0
+		for _, has := range []bool{h2, h3, hcc} {
+			if has {
+				held++
+			}
+		}
+		switch held {
+		case 1:
+			n++
+		case 0:
+			t.Errorf("a match holds none of GPL-2.0, GPL-3.0 and CC-BY-3.0: %+v", x)
+		default:
+			t.Errorf("one match holds two of GPL-2.0, GPL-3.0 and CC-BY-3.0: %+v", x)
 		}
 	}
 	if n != 3 {

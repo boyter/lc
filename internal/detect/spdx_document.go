@@ -648,9 +648,11 @@ func (m *spdxLicenseRefMapper) ref(id string) string {
 }
 
 // licenseInfoInFile is what a file states: every licence id from its
-// SPDX expressions, known or not, and the first id of each match, as
-// SPDX references, sorted and distinct. A DocumentRef id states nothing
-// lc can carry, so it is left out.
+// SPDX expressions, known or not, and the ids of each match, as SPDX
+// references, sorted and distinct. A match normally states its first id
+// only; a bare GNU pair (plan 5.2 item 1) states both, since the text
+// carries the licence and not the choice, and the document comment says
+// so. A DocumentRef id states nothing lc can carry, so it is left out.
 func (m *spdxLicenseRefMapper) licenseInfoInFile(r FileResult) []string {
 	var ids []string
 	add := func(id string) {
@@ -666,6 +668,11 @@ func (m *spdxLicenseRefMapper) licenseInfoInFile(r FileResult) []string {
 	}
 	for i := range r.Matches {
 		if len(r.Matches[i].LicenseIDs) > 0 {
+			if only, later, ok := onlyOrLaterPair(r.Matches[i]); ok {
+				add(only)
+				add(later)
+				continue
+			}
 			add(r.Matches[i].LicenseIDs[0])
 		}
 	}
@@ -704,17 +711,25 @@ func (m *spdxLicenseRefMapper) concluded(r FileResult) string {
 }
 
 // licenseComments records what lc found in the file's own text when a
-// match carries an exception: "lc found: BASE WITH EXC", one entry per
-// such match, joined with "; ". A text match never concludes a licence
-// — only a declared SPDX line does — so this is where the exception lc
-// matched in the text is written, as the LicenseComments field of
-// SPDX 2.3 (file element, tag-value and JSON alike). It is empty when
-// no match carries an exception, and those files keep their output
+// match carries an exception ("lc found: BASE WITH EXC") or is a bare GNU
+// pair ("lc found: GPL-2.0-only or GPL-2.0-or-later (only or later not
+// stated)"), one entry per such match, joined with "; ". A text match
+// never concludes a licence — only a declared SPDX line does — so this is
+// where the exception lc matched in the text and the choice a bare GNU
+// text does not state are written, as the LicenseComments field of SPDX
+// 2.3 (file element, tag-value and JSON alike). It is empty when no match
+// carries an exception or a bare pair, and those files keep their output
 // byte-identical.
 func (m *spdxLicenseRefMapper) licenseComments(r FileResult) string {
 	var out []string
 	for i := range r.Matches {
 		x := &r.Matches[i]
+		// A bare GNU pair states both of its ids and says the choice is
+		// not made; a match carrying exceptions also says what it
+		// carries, and no match lc makes today is both.
+		if only, later, ok := onlyOrLaterPair(*x); ok {
+			out = append(out, fmt.Sprintf("lc found: %s or %s (%s)", m.ref(only), m.ref(later), onlyOrLaterNote))
+		}
 		if len(x.Exceptions) == 0 || len(x.LicenseIDs) == 0 {
 			continue
 		}
@@ -776,7 +791,16 @@ func (m *spdxLicenseRefMapper) renderExpression(text string) string {
 }
 
 // extractedLicences returns one entry per LicenseRef the document uses,
-// sorted by licence id.
+// sorted by licence id, and only those: SPDX 2.3 asks for a
+// hasExtractedLicensingInfos entry for every reference an element uses,
+// and for none it does not.
+//
+// A reference lc carries itself — a licence lc holds that is not in the
+// SPDX licence list, under assets/database/licenseref — is declared with
+// its own name and whole text, and so is one lc reports from a rule and
+// carries no text for (licence_proprietary.go). Any other reference is an
+// id some file stated and lc could not name: its name is the id itself
+// and its text says what lc did with it.
 func (m *spdxLicenseRefMapper) extractedLicences() []spdxExtractedLicence {
 	ids := make([]string, 0, len(m.used))
 	for id := range m.used {
@@ -785,11 +809,37 @@ func (m *spdxLicenseRefMapper) extractedLicences() []spdxExtractedLicence {
 	slices.Sort(ids)
 	out := make([]spdxExtractedLicence, 0, len(ids))
 	for _, id := range ids {
-		out = append(out, spdxExtractedLicence{
+		e := spdxExtractedLicence{
 			LicenseID:     id,
 			ExtractedText: spdxExtractedText,
 			LicenseName:   m.used[id],
-		})
+		}
+		if info, ok := licenceRefInfoFor(id); ok {
+			e.ExtractedText = info.Text
+			e.LicenseName = info.Name
+		}
+		out = append(out, e)
 	}
 	return out
+}
+
+// licenceRefInfoFor returns the name and the text the SPDX document
+// declares for one reference lc itself accounts for: the licences lc
+// carries from outside the SPDX licence list first, then the ids lc
+// reports from a rule and holds no text for. False for a reference
+// neither covers, which is one a file stated and lc could not name.
+func licenceRefInfoFor(id string) (licenceRefInfo, bool) {
+	if info, ok := licenceRefInfos[id]; ok {
+		return info, true
+	}
+	info, ok := proprietaryLicenseRefInfos[id]
+	return info, ok
+}
+
+// licenceRefInfo is the name and the whole text of a licence lc carries
+// that is not in the SPDX licence list, baked into licenseref_data.go by
+// the database builder, for the SPDX document to declare.
+type licenceRefInfo struct {
+	Name string
+	Text string
 }

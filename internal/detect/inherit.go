@@ -191,3 +191,148 @@ func parentDir(p string) (string, bool) {
 	}
 	return dir, true
 }
+
+// licenceKey is what makes two matches one and the same licence: the
+// same ids and the same exceptions, in the same order, which is how the
+// database hands them round for one record.
+type licenceKey struct {
+	ids        string
+	exceptions string
+}
+
+func keyOf(m Match) licenceKey {
+	return licenceKey{
+		ids:        strings.Join(m.LicenseIDs, "|"),
+		exceptions: strings.Join(m.Exceptions, "|"),
+	}
+}
+
+// inheritedGroup is one licence in a folder: the strongest match of the
+// licence across the folder's evidence and the path of the file it was
+// found in.
+type inheritedGroup struct {
+	path  string
+	match Match
+}
+
+// folderLicences is the one rule that turns the evidence of a folder —
+// the []Inherited of the licence files there, as computeInherited gives
+// it — into the licences of that folder: one entry per licence, each
+// with a single match, and the path of the file the kept match came
+// from. The CSV's inherited_licenses and inherited_from, the table's
+// inherited rows and Chain.Effective all go through it, so the command
+// line and the library cannot answer a folder differently (plan 5.2
+// item 3).
+//
+// Two rules shape the answer:
+//
+//   - matches that carry the same ids and exceptions are one licence.
+//     The strongest one of them is kept — an SPDX line first, then a
+//     full text, then a vector or ambiguous match, then a notice or a
+//     licence named in prose and anything else; ties go to the higher
+//     score and then to the lower path — and inherited_from names the
+//     path of the kept one.
+//   - a bare GNU pair (plan 5.2 item 1: one match carrying both
+//     [X-only, X-or-later] because the text states neither) folds into
+//     the id another file of the same folder states for the same
+//     licence: the folder answers the stated id alone. When the folder
+//     states both X-only and X-or-later there is nothing to choose
+//     between, and all three stay as they are.
+//
+// Every other licence passes through, in the order the evidence
+// arrives. JSON's inherited keeps every file and every match: this
+// function answers what the folder's licence is, not what is in it.
+func folderLicences(inherited []Inherited) []Inherited {
+	var order []licenceKey
+	groups := make(map[licenceKey]*inheritedGroup)
+	for _, in := range inherited {
+		for _, m := range in.Matches {
+			key := keyOf(m)
+			g, ok := groups[key]
+			if !ok {
+				g = &inheritedGroup{}
+				groups[key] = g
+				order = append(order, key)
+			}
+			candidate := m
+			// The lines were found in the licence file, which says
+			// nothing about the file inheriting them (the same clearing
+			// identifiedLicences does).
+			candidate.StartLine, candidate.EndLine = 0, 0
+			if g.path == "" || strongerEvidence(candidate, in.Path, g.match, g.path) {
+				g.path, g.match = in.Path, candidate
+			}
+		}
+	}
+	// How many files state the clause of one licence, by the base of
+	// the -only and -or-later ids: none, one, or both.
+	stated := make(map[string]int)
+	for _, key := range order {
+		if base, ok := statedBase(groups[key].match); ok {
+			stated[base]++
+		}
+	}
+	var out []Inherited
+	for _, key := range order {
+		g := groups[key]
+		if base := onlyOrLaterBase(g.match); base != "" && stated[base] == 1 {
+			// The bare pair, and the folder states the choice for it:
+			// the stated id is the folder's answer and the pair adds
+			// nothing to it.
+			continue
+		}
+		out = append(out, Inherited{Path: g.path, Matches: []Match{g.match}})
+	}
+	return out
+}
+
+// statedBase returns the base of the -only or -or-later id when the
+// match states the clause on one id of its own, and false for any other
+// set of ids: a stated licence answers exactly what it says.
+func statedBase(m Match) (string, bool) {
+	if len(m.LicenseIDs) != 1 {
+		return "", false
+	}
+	id := m.LicenseIDs[0]
+	var base string
+	switch {
+	case strings.HasSuffix(id, onlyIDSuffix), strings.HasSuffix(id, orLaterIDSuffix):
+		base = strings.TrimSuffix(strings.TrimSuffix(id, onlyIDSuffix), orLaterIDSuffix)
+	default:
+		return "", false
+	}
+	if base == "" {
+		return "", false
+	}
+	return base, true
+}
+
+// strongerEvidence reports whether the match found in path is the
+// stronger of the two for one and the same licence: first by the method,
+// an SPDX line over a full text over a vector or an ambiguous match over
+// a notice and everything else; then by the higher score; then by the
+// lower path, so the answer never depends on the order the evidence was
+// listed in.
+func strongerEvidence(a Match, aPath string, b Match, bPath string) bool {
+	rank := func(m Match) int {
+		switch m.Method {
+		case MatchTypeSpdx:
+			return 0
+		case MatchTypeText:
+			return 1
+		case MatchTypeVector, MatchTypeAmbiguous:
+			return 2
+		case MatchTypeNotice, MatchTypeReadmeNotice, MatchTypeReadmeName:
+			return 3
+		default:
+			return 4
+		}
+	}
+	if ra, rb := rank(a), rank(b); ra != rb {
+		return ra < rb
+	}
+	if a.Score != b.Score {
+		return a.Score > b.Score
+	}
+	return strings.Compare(aPath, bPath) < 0
+}

@@ -3,8 +3,6 @@
 package detect
 
 import (
-	"fmt"
-	"regexp"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -89,32 +87,12 @@ const (
 	MatchTypeReadmeNotice = "Notice in README"
 	MatchTypeReadmeName   = "Named in README"
 	MatchTypeNamed        = "Named"
-)
-
-// Lifted from https://github.com/go-enry/go-license-detector/blob/580c5627556917dee649cdb2b179cb42d6c56a60/licensedb/internal/investigation.go#L29
-// SPDX-License-Identifier: Apache-2.0
-var (
-	// Base names of guessable license files. "notice" is the NOTICE file
-	// an Apache project ships, which holds the copyright and licence
-	// notices of the project. A licence word with a version glued onto
-	// it, "COPYINGv2" for one, is not in this list: licenseFileRe needs
-	// a dash, a dot or a space either side, and gluedSuffixRe in
-	// filekind.go covers those names.
-	licenseFileNames = []string{
-		"li[cs]en[cs]e(s?)",
-		"legal",
-		"copy(left|right|ing)",
-		"unlicense",
-		"notice(s?)",
-		"(?:agpl|l?gpl)([-_ v]?)(\\d\\.?\\d)?",
-		"bsd",
-		"mit",
-		"apache",
-	}
-
-	licenseFileRe = regexp.MustCompile(
-		fmt.Sprintf("^(|.*[-_. ])(%s)(|[-_. ].*)$",
-			strings.Join(licenseFileNames, "|")))
+	// MatchTypeProprietary is the one match of a file lc names without
+	// finding a licence in it: a licence-named file that reserves all
+	// rights in its own words and grants nothing (plan 5.2, item 4,
+	// licence_proprietary.go). It is not a licence, and never shares a
+	// file with another match.
+	MatchTypeProprietary = "Proprietary"
 )
 
 // IsLicenceFile reports whether filename is a licence file: KindOf says

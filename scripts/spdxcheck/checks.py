@@ -31,7 +31,7 @@ EXCEPTIONS_FILE = "/opt/exception_ids.txt"
 STRICT = {
     "unknown-id", "with-exception", "expressions", "empty", "unreadable",
     "binary", "weird-names", "maxsize", "inherit", "inherit-base",
-    "library", "testdata",
+    "library", "licenseref", "testdata",
 }
 
 lines = []
@@ -147,6 +147,34 @@ def info_value_ok(value):
         return False
     # A licence id: the SPDX validators check it against the list.
     return True
+
+
+def check_extracted(name, jdoc):
+    """Every LicenseRef- the document uses is declared with a name and a
+    text, as SPDX 2.3 asks of a hasExtractedLicensingInfos entry, and no
+    reference it does not use is declared (plan 5.2, item 5)."""
+    used = set()
+    for f in doc_files(jdoc):
+        for v in f.get("licenseInfoInFiles", []):
+            if v.lower().startswith("licenseref-"):
+                used.add(v)
+    for v in package_of(jdoc).get("licenseInfoFromFiles", []):
+        if v.lower().startswith("licenseref-"):
+            used.add(v)
+    declared = {}
+    for e in jdoc.get("hasExtractedLicensingInfos") or []:
+        declared[e.get("licenseId", "")] = e
+    undeclared = sorted(used - set(declared))
+    spare = sorted(set(declared) - used)
+    record(name, "extracted-used", not undeclared,
+           "used and not declared: %s" % undeclared[:3])
+    record(name, "extracted-no-spare", not spare,
+           "declared and not used: %s" % spare[:3])
+    empty = sorted(i for i, e in declared.items()
+                   if not (e.get("name") or "").strip()
+                   or not (e.get("extractedText") or "").strip())
+    record(name, "extracted-full", not empty,
+           "declared without a name or a text: %s" % empty[:3])
 
 
 def check_document_checks(name, jdoc):
@@ -343,6 +371,7 @@ def main():
         with open(json_path) as f:
             jdoc = json.load(f)
         check_document_checks(name, jdoc)
+        check_extracted(name, jdoc)
         check_agreement(name, tv_path, json_path)
 
     # --no-inherit must not change the document: the same tree

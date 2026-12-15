@@ -398,7 +398,7 @@ func (t *Tree) effectiveFallback(index *treeIndex, path string) []Match {
 	if detect.States(own.Detection) {
 		return cloneMatches(own.Matches)
 	}
-	inherited := results[0].Inherited
+	inherited := detect.MergeInherited(results[0].Inherited)
 	if len(inherited) == 0 {
 		return nil
 	}
@@ -529,18 +529,12 @@ func (t *Tree) buildIndex() *treeIndex {
 		for d := dir; ; {
 			if files := index.licence[d]; len(files) > 0 {
 				di.decided = d
-				for _, p := range files {
-					if m := t.files[p].Matches; len(m) > 0 {
-						di.matches = append(di.matches, inheritedMatches(m)...)
-					}
-				}
+				di.matches = append(di.matches, folderAnswer(files, t.files)...)
 				break
 			}
 			if files := index.readmeStating[d]; len(files) > 0 {
 				di.decided = d
-				for _, p := range files {
-					di.matches = append(di.matches, inheritedMatches(t.files[p].Matches)...)
-				}
+				di.matches = append(di.matches, folderAnswer(files, t.files)...)
 				break
 			}
 			parent, ok := slashParent(d)
@@ -552,6 +546,27 @@ func (t *Tree) buildIndex() *treeIndex {
 		index.inheritAnswers[dir] = di
 	}
 	return index
+}
+
+// folderAnswer returns the matches of the folder's files as one list of
+// licences, the licences of the folder: one match per licence, the
+// strongest evidence kept, by the rule detect's folderLicences gives the
+// CSV, the table and every other answer (plan 5.2 item 3). The lines are
+// cleared, as inheritedMatches does.
+func folderAnswer(paths []string, files map[string]Detection) []Match {
+	inherited := make([]detect.Inherited, 0, len(paths))
+	for _, p := range paths {
+		matches := inheritedMatches(files[p].Matches)
+		if len(matches) == 0 {
+			continue
+		}
+		inherited = append(inherited, detect.Inherited{Path: p, Matches: matches})
+	}
+	var out []Match
+	for _, in := range detect.MergeInherited(inherited) {
+		out = append(out, in.Matches...)
+	}
+	return out
 }
 
 // inheritedMatches copies matches for an inheritance answer, with the

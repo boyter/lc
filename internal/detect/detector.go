@@ -195,7 +195,21 @@ func (d *Detector) DetectCut(filename string, content []byte, truncated bool) De
 	}
 
 	if len(license) == 0 {
-		return Detection{LicenceFile: kind == KindLicence, Matches: ids, Expressions: expressions}
+		detection := Detection{LicenceFile: kind == KindLicence, Matches: ids, Expressions: expressions}
+		// Nothing else at all was found for this file: no licence text,
+		// no notice, no name and no SPDX line, since ids and expressions
+		// both come from a line. A licence file that holds a proprietary
+		// statement then says what it is (plan 5.2, item 4), and that is
+		// its whole answer: lc found no licence in it, and one was never
+		// claimed. Nothing here runs on any other kind of file, where
+		// "all rights reserved" is the ordinary copyright line of a BSD
+		// or MIT notice.
+		if kind == KindLicence && len(ids) == 0 && len(expressions) == 0 {
+			if m, ok := proprietaryStatement(string(content)); ok {
+				detection.Matches = []Match{m}
+			}
+		}
+		return detection
 	}
 
 	matches := make([]Match, 0, len(license))

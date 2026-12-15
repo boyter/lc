@@ -26,11 +26,15 @@ Inherited licences are shown in the tables by default; `--no-inherit` shows only
   exceptions, where 1.3.1 carried a hand-copied list of an unrecorded
   version. `scripts/fetch_spdx.sh VERSION` downloads, checks and copies in
   a release (plan 4.1).
-- A licence is reported as one id. A bare text says neither "only" nor "or
-  later", so it answers the `-only` id, which claims fewer rights. A
-  `-or-later` id answers only when the file itself grants a later version
-  in its own prose, of the same family and the same version: "GPL version 3
-  or any later version" no longer turns an AGPL-3.0 file into
+- A bare text says neither "only" nor "or later", so a text match for one
+  of those licences reports both ids, `-only` first: a `COPYING` holding
+  the GPL v2 text is `GPL-2.0-only` and `GPL-2.0-or-later`, shown as
+  `GPL-2.0` in the table with "only or later not stated" in the `--wide`
+  Note column (plan 5.2). One id answers when the file says which it is:
+  a file that grants a later version in its own prose, of the same family
+  and the same version, answers `-or-later` alone, and a notice or an
+  SPDX line keeps reporting exactly what it states, so "GPL version 3 or
+  any later version" no longer turns an AGPL-3.0 file into
   `AGPL-3.0-or-later` (plan 2.5).
 - Ids whose texts are one and the same answer the base id, the shortest:
   `MPL-2.0` no longer comes with `MPL-2.0-no-copyleft-exception`, and
@@ -69,6 +73,25 @@ Inherited licences are shown in the tables by default; `--no-inherit` shows only
   notice beside them: when the texts leave a large part of the file
   unexplained, a notice that names its own licence stands beside them
   instead of being refused as a guess at the text.
+- The Amazon Software License is the first licence lc carries that is not
+  in the SPDX licence list: its text, taken verbatim from Amazon's own
+  copy, answers `LicenseRef-scancode-amazon-sl`. Such licences live in
+  `assets/database/licenseref`, one JSON file each, apart from the SPDX
+  download, and are built into the database like any other
+  (plan 5.2, item 5).
+- A licence file lc could not identify is not left blank when one paragraph
+  of it reserves all rights and grants nothing: "all rights reserved"
+  beside "proprietary", "confidential", "may not be copied" and the rest
+  answers `LicenseRef-scancode-proprietary-license`, at 100 and marked
+  `Proprietary`, on the lines of that paragraph. Only licence-named files
+  are looked at, and only when nothing else was found, so no BSD or MIT
+  file changes. A licence file that only reserves rights is proprietary
+  too: at most fifty words, no word for a grant, "all rights reserved" on
+  its own answers the same id, because that indicates there is one to look
+  for. Over searchcode's ~470 repositories, of 905 licence files
+  36 had nothing found and the rule names none of them: `dataset/nuclide/
+  LICENSE` keeps its reservation and its "proprietary rights" in different
+  paragraphs (plan 5.2, item 4).
 - `SPDX-License-Identifier:` lines are parsed as full SPDX expressions,
   with `AND`, `OR`, `WITH`, `+` and parentheses (plan 2.3).
 - Licence exceptions are found in texts and reported as `BASE WITH
@@ -90,8 +113,23 @@ Inherited licences are shown in the tables by default; `--no-inherit` shows only
 
 ### Output
 
-- One id per licence per file, as above; a file no longer lists
-  `GPL-2.0-only` and `GPL-2.0-or-later` side by side.
+- One row per licence per file, as above: a bare GNU text is one row
+  showing `GPL-2.0`, not two rows, one per id. `json`, `csv` and the
+  library carry both ids. So do the SPDX documents, which now list both
+  ids in `LicenseInfoInFile` and in the package's
+  `PackageLicenseInfoFromFiles`, with a `LicenseComments` of "lc found:
+  GPL-2.0-only or GPL-2.0-or-later (only or later not stated)". Any other
+  match states its first id only, and nothing lc concludes changes: only a
+  declared `SPDX-License-Identifier:` line concludes a licence
+  (plan 5.2 item 1).
+- A folder answers one licence per licence: a `LICENSE` holding the
+  Apache-2.0 text and a `NOTICE` naming it are Apache-2.0 once in
+  `inherited_licenses` / `inherited_from`, in the table's inherited rows
+  and in `Chain.Effective`, keeping the strongest evidence — an SPDX
+  line, then a full text, then a notice. A bare GNU pair folds into the
+  id the same folder states, so Drupal's bare GPL v2 `LICENSE.txt` beside
+  a `COPYRIGHT.txt` saying "any later version" is `GPL-2.0-or-later`
+  (plan 5.2, item 3). JSON's `inherited` still carries every file.
 - Every file is listed in `json`, `csv` and the table, found or not: a
   file that was checked and holds nothing gets a row with the licence and
   confidence blank. 1.3.1 listed only files with a result and printed a
@@ -121,10 +159,27 @@ Inherited licences are shown in the tables by default; `--no-inherit` shows only
   (`DocumentComment` in tag-value, `comment` in JSON) lists their paths,
   sorted. `--no-inherit` changes no SPDX document: SPDX records only what
   each file itself shows.
+- Every `LicenseRef-` id an SPDX document uses is declared with its name
+  and its whole text, as SPDX 2.3 requires of a
+  `hasExtractedLicensingInfos` entry (`LicenseID`, `ExtractedText` and
+  `LicenseName` in tag-value): a licence lc carries itself is declared
+  with the licence's own name and text, and an id a file stated and lc
+  could not name with what lc did with it. No reference the document does
+  not use is declared. `scripts/spdxcheck.sh` checks all three
+  (plan 5.2, item 5).
 - `check.sh` validates both SPDX formats with the official SPDX tools
   (`scripts/spdxcheck.sh`) when docker is present.
 - A match says how it was made: `Text`, `SPDX`, `Notice`, `notice in
-  README`, `named in README` or `named`.
+  README`, `named in README`, `named` or `Proprietary`.
+- The table and the summary show ScanCode's short key for a licence lc
+  took from ScanCode's list — `amazon-sl` and `proprietary-license`, not
+  `LicenseRef-scancode-amazon-sl`, which names a service and not a
+  licence — in every row, an inherited one included, and the `--wide`
+  Note column gives the whole id (`LicenseRef-scancode-amazon-sl`) and
+  `proprietary` for a proprietary match. `json`, `csv`, SPDX and the
+  library keep the full id, and a `LicenseRef-` id from nowhere near
+  ScanCode's list is shown as it is (plan 5.2, "Display of LicenseRef
+  ids").
 - Every match carries the lines it was found on: `start_line` and
   `end_line` in JSON, two columns of the same names in CSV, 1-based and
   inclusive. An SPDX line is its own line; a licence text or a notice,

@@ -17,6 +17,43 @@ disk, and `--sha256 HEX` checks the tarball against a checksum.
 The checks live in `scripts/spdxverify`, a Go program the script runs on
 the staged extraction, so they can be tested.
 
+## The licences that are not in the SPDX list
+
+`licenseref/` holds the licences lc carries that are **not** in
+[spdx/license-list-data](https://github.com/spdx/license-list-data), one
+JSON file each, in the shape an SPDX licence file has plus one field of
+lc's own:
+
+    {
+      "licenseId": "LicenseRef-scancode-amazon-sl",
+      "name": "Amazon Software License",
+      "isDeprecatedLicenseId": false,
+      "licenseText": "...the whole licence, verbatim...",
+      "sourceUrl": "https://github.com/aws-amplify/aws-sdk-android/blob/main/LICENSE.AMAZON.txt"
+    }
+
+`sourceUrl` names where the text was taken from; a licence lc carries
+itself has to say. `loadLicenseRefs` in `licenseref.go` reads them and
+refuses the build on anything it cannot carry: an id that is not a
+`LicenseRef-` reference, no name, no text, no source, a licence marked
+deprecated (SPDX retires none of lc's own), or one id in two files. An
+empty folder is no licences and no error.
+
+They are kept apart from `licenses/` on purpose: that folder is a release
+and `scripts/fetch_spdx.sh` replaces it whole, so a refresh of the SPDX
+data never touches these. They are read as licence records like any other
+and baked into the database the same way, and their ids join the id list
+the generator writes, so `SPDX-License-Identifier: LicenseRef-...` is read
+as a known id.
+
+An SPDX document has to declare every `LicenseRef-` reference it uses with
+a name and a text, so the builder also writes
+`internal/detect/licenseref_data.go`, holding each one's name and whole
+text for the SPDX writers (`spdxLicenseRefMapper.extractedLicences`) to
+declare.
+
+Adding a licence is a new file here, then `./generate_database.sh`.
+
 ## Building
 
 `build_database.go` builds the data lc matches with, from the licence
@@ -32,7 +69,9 @@ version in `spdx-version`, the extra MIT and BSD-3-Clause samples in
 - `processor/spdx_ids.go`, the SPDX licence and exception id lists the
   detector reads and `lc --version`'s SPDX version. Those used to be
   pasted into the source by hand; they are generated now, from the same
-  release the texts come from.
+  release the texts come from;
+- `internal/detect/licenseref_data.go`, the name and whole text of every
+  licence under `licenseref/`, for the SPDX documents to declare.
 
 It stops at the first error it meets, so a half built database is never
 left behind.

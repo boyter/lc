@@ -886,19 +886,21 @@ func variantOf(answer []string) licenceVariant {
 	return licenceVariant{}
 }
 
-// idOf returns the id to answer with for a variant record and a file: the
-// later one when the file itself grants a later version, and the -only
-// one otherwise. A licence text cannot say which of the two it is, and
-// the -only id claims fewer rights, so it is the answer until the file
-// says otherwise.
-func (v licenceVariant) idOf(grantsLater bool) string {
+// idsOf returns the ids to answer with for a variant record and a file.
+// A licence text cannot say which of the two it is, so a file whose own
+// prose does not grant a later version carries BOTH ids, the -only one
+// first: the text says the licence and not whether a later version is
+// allowed, and every id of it is a claim the file makes. A file that
+// does state the grant answers the -or-later id alone, and a record with
+// no pair answers nothing, leaving the record's answer standing.
+func (v licenceVariant) idsOf(grantsLater bool) []string {
 	if !v.onlySet() {
-		return ""
+		return nil
 	}
 	if grantsLater {
-		return v.later
+		return []string{v.later}
 	}
-	return v.only
+	return []string{v.only, v.later}
 }
 
 // onlySet reports whether this is a pair of ids at all.
@@ -2657,12 +2659,15 @@ func markCovered(covered []bool, restIdx []int, a match) {
 const grantLook = 25
 
 // chooseVersion gives every accepted licence that holds the -only and
-// -or-later pair of one licence the one id it is reported as. The licence
-// text says neither, so the file's own words decide: a grant of a later
-// version anywhere that is not licence text. covered holds every span a
-// licence was aligned onto, which is the licence text and, at its end,
-// the "how to apply" appendix whose sample notice offers any later
-// version in every file of that licence and says nothing about this one.
+// -or-later pair of one licence the ids it is reported as. The licence
+// text says neither, so a text answer carries both ids unless the file's
+// own words state the grant: a grant of a later version anywhere that is
+// not licence text, which answers the -or-later id alone. covered holds
+// every span a licence was aligned onto, which is the licence text and,
+// at its end, the "how to apply" appendix whose sample notice offers any
+// later version in every file of that licence and says nothing about this
+// one. Only a text answer is touched: a match made from a header sample
+// (hi >= 0) reports the id its header came from, as emit sets it.
 func (m *licenceMatcher) chooseVersion(accs []match, words []string, covered []bool) {
 	needed := false
 	for i := range accs {
@@ -2683,7 +2688,7 @@ func (m *licenceMatcher) chooseVersion(accs []match, words []string, covered []b
 			continue
 		}
 		texts := m.recs[accs[i].rec].texts
-		accs[i].ids = []string{v.idOf(grantsLater(texts, words, covered, v.only))}
+		accs[i].ids = v.idsOf(grantsLater(texts, words, covered, v.only))
 	}
 }
 

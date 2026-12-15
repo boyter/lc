@@ -40,23 +40,43 @@ is put into one of four kinds (`internal/detect/filekind.go`):
   quoting licences is far more often about them than under them, and
   measured on 958 real projects, matching such files changed one answer.
 
-The name test itself looks for, in any letter case:
+The name test itself asks three questions of the name, in any letter
+case, with the name split into words at the dash, dot, underscore and
+space. A name answers to any one of them and is a licence name:
 
-    "li[cs]en[cs]e(s?)", "legal", "copy(left|right|ing)", "unlicense",
-    "notice(s?)", "(?:agpl|l?gpl)([-_ v]?)(\\d\\.?\\d)?", "bsd", "mit", "apache"
+- One of its words, anywhere, is a licence FILE word: "license",
+  "licence" or either plural, "copying", "copyright", "copyleft",
+  "unlicense" or "legal". `LICENSE`, `LICENSE-MIT`, `MIT-LICENSE`,
+  `COPYING.LESSER`, `COMM-LICENSE`, `LOGO_LICENSE.md`,
+  `hppc-LICENSE-ASL.txt` and `MIT and GPL2 licenses.md` all count.
+- It starts with "notice" or "notices": `NOTICE`, `NOTICE.txt`,
+  `NOTICES.md`. So does a third-party notices file in any of its
+  spellings — `third-party-notices`, `thirdpartynotices`,
+  `third_party_notices` — with any extension. A notice held behind
+  another word, `important-notices.txt`, does not count.
+- It starts with a licence word or an SPDX licence id — "mit", "bsd",
+  "apache", "gpl", "lgpl", "agpl" — optionally after a first word
+  "gnu": `gpl-3.0.txt`, `LGPL-2.1.txt`, `apache-2.0.txt`, `MIT.txt`,
+  `BSD-grpc.txt`, `GNU-AGPL-3.0.txt`.
 
-A licence word with a version glued straight onto it also counts, with no
-dash or dot between: `COPYINGv2`, `LICENSEv3`, `COPYING2`. The suffix has
-to start with a "v" and a digit or with a digit, and the licence word has
-to be at the start of the name, so `permits.txt` is not a licence file
-because it holds "mit".
+A licence word with a version glued straight onto it, no dash or dot
+between, also counts: `COPYINGv2`, `LICENSEv3`, `COPYING2`. The glued
+suffix has to start with a "v" and a digit or with a digit, and the
+licence word has to be at the start of the name, so `permits.txt` is not
+a licence file because it holds "mit".
 
-A name like `licence` or `copying` is highly likely to hold a licence but
-says nothing about which, and it may hold several (`COPYING` files that
-bundle MIT and others). Names with more than two dots are allowed, so
-`LICENSE-2.0.1.txt` counts; for such names the licence word must be at the
-start of the name, which keeps out the Java names the old two-dot rule was
-there for.
+What no rule reaches: a licence word held as the extension or behind
+another word — `Dockerfile.apache` (apache is only its extension),
+`org.apache.commons.lang.txt`, `foo-mit-bar.txt`, `flock_bsd.go` — and
+"notices" that is not the first word. A name like `licence` or `copying`
+is highly likely to hold a licence but says nothing about which, and it
+may hold several (`COPYING` files that bundle MIT and others).
+
+Which of the two licence kinds a licence name becomes is decided by its
+extension alone, as it always has been: `LICENSE.apache` and
+`LICENSE.MIT` hold plain text and are matched against the licence texts,
+while `bsd_socket.c`, `apache-config.php` and `license.go` are sources
+whose first comment block is checked for notices.
 
 ## What runs on each file
 
@@ -87,6 +107,25 @@ project is released under the MIT license"), and is short enough to be a
 notice of one licence rather than a page about them, answers with that
 licence at a reduced confidence, marked `named`. A file that only names
 licences in the long run is left alone.
+
+A licence file nothing was found in is not always unidentified. When one
+paragraph of it reserves all rights and grants nothing — "all rights
+reserved" beside "proprietary", "confidential", "unauthorized copying",
+"may not be copied / reproduced / distributed / used", "without the prior
+written permission" and the rest — it answers `LicenseRef-scancode-proprietary-
+license`, ScanCode's id, at 100, marked `Proprietary`, on the lines of that
+paragraph (plan 5.2, item 4). Both halves have to sit in the one paragraph:
+"may not be used" is the Apache-2.0 endorsement clause and "All Rights
+Reserved" the CMU copyright line, and a file-wide test called a cut Net-SNMP
+text proprietary. A file too short to hold both halves — at most fifty words,
+holding nothing but the reservation and no word for a grant — matches on the
+reservation alone: a licence file that only reserves rights is proprietary,
+"that indicates there is one to look for" (Ben, 2026-12-15). The rule runs on licence-named files only, and only when
+no licence, notice, name or SPDX line was found, because "all rights
+reserved" sits in the copyright line of nearly every BSD and MIT file, where
+the licence is found all the same. lc carries no text for the id, there
+being no licence to carry, so the SPDX writers declare it as "Proprietary
+license" with a text saying what lc found.
 
 Everything a notice finds is marked as such: `notice`, `notice in
 README`, `named in README` or `named`. The leftovers rule and the
@@ -139,12 +178,17 @@ rules that refuse to guess:
 
 The same care goes into naming a licence:
 
-- A licence text says neither "only" nor "or later", so a bare GNU text
-  answers the `-only` id. `-or-later` answers only when the file's own
-  prose grants a later version of the licence lc found: the same family
-  (Lesser, Affero, Free Documentation or plain GPL) and the same version.
-  "GPL version 3 or any later version" in an AGPL-3.0 file does not make it
-  `AGPL-3.0-or-later`.
+- A licence text says neither "only" nor "or later", so a text match for
+  one of those licences carries BOTH ids, `-only` first:
+  `["GPL-2.0-only", "GPL-2.0-or-later"]`. The table shows the version with
+  no suffix, `GPL-2.0`, and the `--wide` Note column says "only or later
+  not stated". One id answers when the file says which it is: a file whose
+  own prose grants a later version of the licence lc found — the same
+  family (Lesser, Affero, Free Documentation or plain GPL) and the same
+  version — answers `-or-later` alone, and so does a notice or an SPDX
+  line, which keeps reporting exactly what it states. "GPL version 3 or any
+  later version" in an AGPL-3.0 file does not make it
+  `AGPL-3.0-or-later`: the grant has to be of the licence found.
 - A licence whose template marks most of its text optional — the LGPL v3
   text carries the whole GPL v3 inside one optional block — is also baked
   as the part before that block, so a `COPYING.LESSER` file holding only
@@ -187,6 +231,19 @@ except the SPDX ones, and the tables hide it with `--no-inherit`, which
 JSON and CSV ignore. The `spdx` and `spdx-json` output does not change
 with `--no-inherit`: an SPDX document records only what each file itself
 shows.
+
+A folder answers one licence per licence, however many of its licence
+files state it: matches carrying the same ids and exceptions are one
+licence, and the strongest evidence is the one kept — an SPDX line, then a
+full text, then a vector or ambiguous match, then a notice — so a LICENSE
+holding the Apache-2.0 text and a NOTICE naming it are Apache-2.0 once,
+with the path of the kept evidence in `inherited_from`. A bare GNU pair
+folds into the id another file of the same folder states: the folder then
+answers the stated id alone, which is what makes Drupal — a bare GPL v2
+LICENSE.txt and a COPYRIGHT.txt saying "any later version" —
+GPL-2.0-or-later, while a folder that states both ids has nothing to
+choose between and keeps all three. Every piece of the evidence stays in
+JSON's `inherited`.
 
 ## The lines of a match
 
