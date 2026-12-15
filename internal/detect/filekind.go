@@ -47,20 +47,35 @@ var (
 	// README.md, readme.txt, README-linux.
 	readmeNameRe = regexp.MustCompile(`^readme(?:[-_. ].*)?$`)
 
-	// licenceWords are the licence name words shared by the three regexps
-	// below, from the same list licenseFileRe is built from.
+	// licenceWords are the licence name words shared by the regexps
+	// below. They name the licence a file holds: license, legal,
+	// copying/copyright/copyleft, unlicense, GPL, LGPL, AGPL, BSD, MIT
+	// and Apache. The list is the same one that used to be in
+	// licenseFileRe in common.go, lifted from
+	// https://github.com/go-enry/go-license-detector/blob/580c5627556917dee649cdb2b179cb42d6c56a60/licensedb/internal/investigation.go#L29
+	// (SPDX-License-Identifier: Apache-2.0). NOTICE(S) is not in it:
+	// notices are handled by isLicenceName's first-word rule.
 	licenceWords = `li[cs]en[cs]e(s?)|legal|copy(left|right|ing)|unlicense|l?gpl|agpl|bsd|mit|apache`
+
+	// licenceStems are the licence words that name a licence FILE rather
+	// than the licence it holds: the LICENSE, LICENCE(S), COPYING,
+	// COPYRIGHT, COPYLEFT, UNLICENSE and LEGAL family.
+	// copy(left|right|ing) covers copying, copyright and copyleft.
+	// NOTICE(S) is not one of them: a notice counts as a licence name
+	// only as the first word of the name, or as third-party notices,
+	// which isLicenceName states.
+	licenceStems = `li[cs]en[cs]e(s?)|legal|copy(left|right|ing)|unlicense`
 
 	// licenceWordRe matches a word that is itself a licence name, used
 	// for extensions such as LICENSE.MIT or COPYING.LESSER. "lessor" and
 	// "lesser" cover COPYING.LESSER, which is no SPDX id.
 	licenceWordRe = regexp.MustCompile(`^(?:` + licenceWords + `|lessor|lesser)(?:[-_.0-9].*)?$`)
 
-	// licenceStartRe matches the start of a name that begins with a
-	// licence word. Names with more than two dots, such as
-	// org.apache.commons.lang.txt, must start with one, or a package
-	// name mentioning a licence word would count.
-	licenceStartRe = regexp.MustCompile(`^(?:` + licenceWords + `)`)
+	// licenceStemWordRe matches a word that is on its own a licence
+	// stem: LICENSE, LICENCE, COPYING, COPYRIGHT, COPYLEFT, UNLICENSE,
+	// LEGAL. A word holding more than the stem, "licencehandler" or
+	// "copies", is not one.
+	licenceStemWordRe = regexp.MustCompile(`^(?:` + licenceStems + `)$`)
 
 	// gluedSuffixRe matches a licence word with a version glued straight
 	// onto it, no dash or dot between: COPYINGv2, LICENSEv3, COPYING2,
@@ -110,15 +125,11 @@ func KindOf(filename string) FileKind {
 		return KindReadme
 	}
 
-	if !licenseFileRe.MatchString(name) && !gluedSuffixRe.MatchString(name) {
-		return KindOther
-	}
-
-	// The old rule that a name with more than two dots is never a licence
-	// file existed for Java names such as org.apache.commons.lang.txt.
-	// Such names may be licences, as long as the licence word is at the
-	// start, which is what LICENSE-2.0.1.txt needs.
-	if strings.Count(name, ".") > 2 && !licenceStartRe.MatchString(base) {
+	// A file is a licence file when its name is a licence name: one of
+	// the three rules isLicenceName states. Dockerfile.apache,
+	// important-notices.txt and permits.txt hold no licence name and
+	// are KindOther.
+	if !isLicenceName(name, base) {
 		return KindOther
 	}
 
@@ -174,6 +185,84 @@ var codeExtensions = map[string]bool{
 	"gz": true, "tar": true, "key": true, "pem": true, "crt": true,
 	"class": true, "jar": true, "o": true, "so": true, "dll": true,
 	"exe": true, "map": true, "snap": true, "tmpl": true,
+}
+
+// isLicenceName reports whether a file name, already lower case, is a
+// licence name, under any of three rules (plan 5.2 item 2):
+//
+//   - a licence stem (LICENSE, LICENCE(S), COPYING, COPYRIGHT,
+//     COPYLEFT, UNLICENSE, LEGAL) is one of its words, anywhere:
+//     LICENSE, LICENSE-MIT, MIT-LICENSE, COPYING.LESSER, COMM-LICENSE,
+//     LOGO_LICENSE.md, hppc-LICENSE-ASL.txt, "MIT and GPL2 licenses.md".
+//     A version glued onto a licence word, COPYINGv2 or LICENSE2, is
+//     gluedSuffixRe's rule.
+//   - NOTICE or NOTICES is the first word, as in NOTICE, NOTICE.txt or
+//     NOTICES.md, or the name is third-party notices in any of its
+//     spellings: third-party-notices, thirdpartynotices,
+//     third_party_notices.
+//   - the first word is a licence word or an SPDX licence id isLicenceWord
+//     accepts (mit, bsd, apache, gpl, lgpl, agpl), optionally after a
+//     first word "gnu": BSD-grpc.txt, MIT-jsontestsuite.txt,
+//     GNU-AGPL-3.0.txt, gpl-3.0.txt, LGPL-2.1.txt, apache-2.0.txt,
+//     MIT.txt.
+//
+// base is the name without its last extension, for the third-party
+// notices check. Names holding a licence word under none of the rules,
+// Dockerfile.apache, important-notices.txt, permits.txt,
+// org.apache.commons.lang.txt, foo-mit-bar.txt, are not licence names.
+func isLicenceName(name, base string) bool {
+	if gluedSuffixRe.MatchString(name) {
+		return true
+	}
+	words := splitNameWords(name)
+	if len(words) == 0 {
+		return false
+	}
+	for _, w := range words {
+		if licenceStemWordRe.MatchString(w) {
+			return true
+		}
+	}
+	if words[0] == "notice" || words[0] == "notices" {
+		return true
+	}
+	if stripNameSeparators(base) == "thirdpartynotices" {
+		return true
+	}
+	i := 0
+	if words[0] == "gnu" {
+		i = 1
+	}
+	return i < len(words) && isLicenceWord(words[i])
+}
+
+// splitNameWords splits a file name into its words at the dash, dot,
+// underscore and space the licence file names are built from, in either
+// spelling, "MIT-LICENSE" and "MIT and GPL2 licenses.md".
+func splitNameWords(name string) []string {
+	return strings.FieldsFunc(name, isNameSeparatorRune)
+}
+
+// isNameSeparatorRune reports whether r separates two words of a file
+// name: the dash, dot, underscore and space.
+func isNameSeparatorRune(r rune) bool {
+	switch r {
+	case '-', '_', '.', ' ':
+		return true
+	}
+	return false
+}
+
+// stripNameSeparators removes the word separators from s, so that
+// third-party-notices, thirdpartynotices and third_party_notices all
+// come out the same.
+func stripNameSeparators(s string) string {
+	return strings.Map(func(r rune) rune {
+		if isNameSeparatorRune(r) {
+			return -1
+		}
+		return r
+	}, s)
 }
 
 // isAllDigits reports whether s is made of digits only, at least one of

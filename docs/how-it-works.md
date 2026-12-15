@@ -40,23 +40,43 @@ is put into one of four kinds (`internal/detect/filekind.go`):
   quoting licences is far more often about them than under them, and
   measured on 958 real projects, matching such files changed one answer.
 
-The name test itself looks for, in any letter case:
+The name test itself asks three questions of the name, in any letter
+case, with the name split into words at the dash, dot, underscore and
+space. A name answers to any one of them and is a licence name:
 
-    "li[cs]en[cs]e(s?)", "legal", "copy(left|right|ing)", "unlicense",
-    "notice(s?)", "(?:agpl|l?gpl)([-_ v]?)(\\d\\.?\\d)?", "bsd", "mit", "apache"
+- One of its words, anywhere, is a licence FILE word: "license",
+  "licence" or either plural, "copying", "copyright", "copyleft",
+  "unlicense" or "legal". `LICENSE`, `LICENSE-MIT`, `MIT-LICENSE`,
+  `COPYING.LESSER`, `COMM-LICENSE`, `LOGO_LICENSE.md`,
+  `hppc-LICENSE-ASL.txt` and `MIT and GPL2 licenses.md` all count.
+- It starts with "notice" or "notices": `NOTICE`, `NOTICE.txt`,
+  `NOTICES.md`. So does a third-party notices file in any of its
+  spellings — `third-party-notices`, `thirdpartynotices`,
+  `third_party_notices` — with any extension. A notice held behind
+  another word, `important-notices.txt`, does not count.
+- It starts with a licence word or an SPDX licence id — "mit", "bsd",
+  "apache", "gpl", "lgpl", "agpl" — optionally after a first word
+  "gnu": `gpl-3.0.txt`, `LGPL-2.1.txt`, `apache-2.0.txt`, `MIT.txt`,
+  `BSD-grpc.txt`, `GNU-AGPL-3.0.txt`.
 
-A licence word with a version glued straight onto it also counts, with no
-dash or dot between: `COPYINGv2`, `LICENSEv3`, `COPYING2`. The suffix has
-to start with a "v" and a digit or with a digit, and the licence word has
-to be at the start of the name, so `permits.txt` is not a licence file
-because it holds "mit".
+A licence word with a version glued straight onto it, no dash or dot
+between, also counts: `COPYINGv2`, `LICENSEv3`, `COPYING2`. The glued
+suffix has to start with a "v" and a digit or with a digit, and the
+licence word has to be at the start of the name, so `permits.txt` is not
+a licence file because it holds "mit".
 
-A name like `licence` or `copying` is highly likely to hold a licence but
-says nothing about which, and it may hold several (`COPYING` files that
-bundle MIT and others). Names with more than two dots are allowed, so
-`LICENSE-2.0.1.txt` counts; for such names the licence word must be at the
-start of the name, which keeps out the Java names the old two-dot rule was
-there for.
+What no rule reaches: a licence word held as the extension or behind
+another word — `Dockerfile.apache` (apache is only its extension),
+`org.apache.commons.lang.txt`, `foo-mit-bar.txt`, `flock_bsd.go` — and
+"notices" that is not the first word. A name like `licence` or `copying`
+is highly likely to hold a licence but says nothing about which, and it
+may hold several (`COPYING` files that bundle MIT and others).
+
+Which of the two licence kinds a licence name becomes is decided by its
+extension alone, as it always has been: `LICENSE.apache` and
+`LICENSE.MIT` hold plain text and are matched against the licence texts,
+while `bsd_socket.c`, `apache-config.php` and `license.go` are sources
+whose first comment block is checked for notices.
 
 ## What runs on each file
 
