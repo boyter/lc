@@ -15,6 +15,16 @@ func ComputeInherited(results []FileResult) {
 	computeInherited(results)
 }
 
+// MergeInherited is folderLicences: the licences of a folder, one entry
+// per licence, each with its one kept match and the path of the licence
+// file it was kept from. It is the rule the CSV's inherited columns,
+// the table's inherited rows and Tree.Effective all use, so the library
+// and the command line cannot answer a folder differently (plan 5.2
+// item 3).
+func MergeInherited(inherited []Inherited) []Inherited {
+	return folderLicences(inherited)
+}
+
 // IsReadmeName is isReadmeName: whether path names a README in one of
 // its plain-text forms.
 func IsReadmeName(path string) bool {

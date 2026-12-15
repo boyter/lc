@@ -113,6 +113,14 @@ Inherited licences are shown in the tables by default; `--no-inherit` shows only
 - One row per licence per file, as above: a bare GNU text is one row
   showing `GPL-2.0`, not two rows, one per id. `json`, `csv` and the
   library carry both ids.
+- A folder answers one licence per licence: a `LICENSE` holding the
+  Apache-2.0 text and a `NOTICE` naming it are Apache-2.0 once in
+  `inherited_licenses` / `inherited_from`, in the table's inherited rows
+  and in `Chain.Effective`, keeping the strongest evidence — an SPDX
+  line, then a full text, then a notice. A bare GNU pair folds into the
+  id the same folder states, so Drupal's bare GPL v2 `LICENSE.txt` beside
+  a `COPYRIGHT.txt` saying "any later version" is `GPL-2.0-or-later`
+  (plan 5.2, item 3). JSON's `inherited` still carries every file.
 - Every file is listed in `json`, `csv` and the table, found or not: a
   file that was checked and holds nothing gets a row with the licence and
   confidence blank. 1.3.1 listed only files with a result and printed a

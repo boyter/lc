@@ -229,6 +229,19 @@ JSON and CSV ignore. The `spdx` and `spdx-json` output does not change
 with `--no-inherit`: an SPDX document records only what each file itself
 shows.
 
+A folder answers one licence per licence, however many of its licence
+files state it: matches carrying the same ids and exceptions are one
+licence, and the strongest evidence is the one kept — an SPDX line, then a
+full text, then a vector or ambiguous match, then a notice — so a LICENSE
+holding the Apache-2.0 text and a NOTICE naming it are Apache-2.0 once,
+with the path of the kept evidence in `inherited_from`. A bare GNU pair
+folds into the id another file of the same folder states: the folder then
+answers the stated id alone, which is what makes Drupal — a bare GPL v2
+LICENSE.txt and a COPYRIGHT.txt saying "any later version" —
+GPL-2.0-or-later, while a folder that states both ids has nothing to
+choose between and keeps all three. Every piece of the evidence stays in
+JSON's `inherited`.
+
 ## The lines of a match
 
 Every match in the JSON and CSV output carries the 1-based, inclusive
