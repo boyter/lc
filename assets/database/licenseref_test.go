@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -155,4 +156,45 @@ func mustJSON(t *testing.T, src srcLicenceRef) []byte {
 		t.Fatal(err)
 	}
 	return data
+}
+
+// TestRuleOnlyLicenseRefIDs checks the ids of the rules lc has and holds
+// no text for: they are known ids like any other, sorted into the list of
+// the ids lc knows beside those of the licences, and each has to be an
+// SPDX reference id. The proprietary statement rule (plan 5.2, item 4) is
+// one of them.
+func TestRuleOnlyLicenseRefIDs(t *testing.T) {
+	if !slices.Contains(ruleOnlyLicenseRefIDs, "LicenseRef-scancode-proprietary-license") {
+		t.Errorf("the proprietary id is not listed: %v", ruleOnlyLicenseRefIDs)
+	}
+	if err := checkRuleOnlyLicenseRefs(ruleOnlyLicenseRefIDs); err != nil {
+		t.Errorf("the listed ids are not usable: %v", err)
+	}
+	if err := checkRuleOnlyLicenseRefs([]string{"MIT"}); err == nil {
+		t.Error("want an error for an id that is not an SPDX reference")
+	}
+	if err := checkRuleOnlyLicenseRefs([]string{"LicenseRef-a", "LicenseRef-a"}); err == nil {
+		t.Error("want an error for an id listed twice")
+	}
+
+	licenses := []licenceRecord{{licenseIds: []string{"MIT"}, texts: []string{"x"}}}
+	ids := licenceIDs(licenses, ruleOnlyLicenseRefIDs)
+	if !slices.Contains(ids, "MIT") || !slices.Contains(ids, "LicenseRef-scancode-proprietary-license") {
+		t.Errorf("ids = %v, want the licence and the rule's id", ids)
+	}
+	if !slices.IsSorted(ids) {
+		t.Errorf("ids are not sorted: %v", ids)
+	}
+	// An id of both a record and a rule is listed once.
+	if got := licenceIDs(licenses, []string{"MIT"}); !slices.Equal(got, []string{"MIT"}) {
+		t.Errorf("ids = %v, want MIT once", got)
+	}
+	// And the generated file the repository carries holds it.
+	generated, err := os.ReadFile(filepath.Join("..", "..", "internal", "detect", "spdx_ids.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(generated), `"LicenseRef-scancode-proprietary-license"`) {
+		t.Error("internal/detect/spdx_ids.go does not hold the proprietary id: run ./generate_database.sh")
+	}
 }

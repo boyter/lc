@@ -32,6 +32,39 @@ import (
 // the SPDX licence list must have: an SPDX reference id.
 const licenceRefPrefix = "LicenseRef-"
 
+// ruleOnlyLicenseRefIDs are the LicenseRef- ids lc reports without
+// carrying any text for, and so has no file under assets/database/
+// licenseref: an id of a rule of lc's own rather than of a licence it
+// holds. Each one is a known id, so an SPDX line naming it is read as
+// known, and the SPDX writers declare it with the name and text the rule
+// gives it (licence_proprietary.go and spdx_document.go in the detect
+// package), not with a licence text.
+//
+// A licence with a text of its own goes in assets/database/licenseref,
+// never here.
+var ruleOnlyLicenseRefIDs = []string{
+	// Plan 5.2, item 4: a licence-named file that reserves all rights
+	// and grants nothing.
+	"LicenseRef-scancode-proprietary-license",
+}
+
+// checkRuleOnlyLicenseRefs reports the first rule-only id that is not an
+// SPDX reference id, or is held twice.
+func checkRuleOnlyLicenseRefs(ids []string) error {
+	seen := map[string]bool{}
+	for _, id := range ids {
+		if !strings.HasPrefix(id, licenceRefPrefix) {
+			return fmt.Errorf("%s is not a %s id: an id lc reports without a text is still an SPDX reference",
+				id, licenceRefPrefix)
+		}
+		if seen[id] {
+			return fmt.Errorf("%s is listed twice", id)
+		}
+		seen[id] = true
+	}
+	return nil
+}
+
 // srcLicenceRef is one JSON file under assets/database/licenseref: an
 // SPDX licence file as far as lc reads it, and the sourceUrl naming
 // where the text came from, which SPDX's own shape has no room for.

@@ -79,6 +79,16 @@ Inherited licences are shown in the tables by default; `--no-inherit` shows only
   `assets/database/licenseref`, one JSON file each, apart from the SPDX
   download, and are built into the database like any other
   (plan 5.2, item 5).
+- A licence file lc could not identify is not left blank when one paragraph
+  of it reserves all rights and grants nothing: "all rights reserved"
+  beside "proprietary", "confidential", "may not be copied" and the rest
+  answers `LicenseRef-scancode-proprietary-license`, at 100 and marked
+  `Proprietary`, on the lines of that paragraph. Only licence-named files
+  are looked at, and only when nothing else was found, so no BSD or MIT
+  file changes. Over searchcode's ~470 repositories, of 905 licence files
+  36 had nothing found and the rule names none of them: `dataset/nuclide/
+  LICENSE` keeps its reservation and its "proprietary rights" in different
+  paragraphs (plan 5.2, item 4).
 - `SPDX-License-Identifier:` lines are parsed as full SPDX expressions,
   with `AND`, `OR`, `WITH`, `+` and parentheses (plan 2.3).
 - Licence exceptions are found in texts and reported as `BASE WITH

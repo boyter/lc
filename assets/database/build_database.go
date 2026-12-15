@@ -152,6 +152,12 @@ func run(root string) error {
 	licenses = append(licenses, refs...)
 	fmt.Println("load licences:", time.Since(t0), "of which", len(refs), "not in the SPDX list")
 
+	// The ids of the rules lc has and no licence text for, known ids
+	// with no place in the database (id_list.go).
+	if err := checkRuleOnlyLicenseRefs(ruleOnlyLicenseRefIDs); err != nil {
+		return err
+	}
+
 	exceptions, err := loadExceptions(filepath.Join(dir, "spdx-exceptions"))
 	if err != nil {
 		return err
@@ -175,12 +181,12 @@ func run(root string) error {
 		excIDs = append(excIDs, e.LicenseExceptionId)
 	}
 	idsPath := filepath.Join(root, "internal", "detect", "spdx_ids.go")
-	src := idListSource(version, licenses, excIDs)
+	src := idListSource(version, licenses, excIDs, ruleOnlyLicenseRefIDs...)
 	if err := os.WriteFile(idsPath, []byte(src), 0o644); err != nil {
 		return fmt.Errorf("writing %s: %w", idsPath, err)
 	}
 	fmt.Printf("wrote %s: %d licence ids, %d exception ids, SPDX %s\n",
-		idsPath, len(idSet(licenses)), len(exceptions), version)
+		idsPath, len(licenceIDs(licenses, ruleOnlyLicenseRefIDs)), len(exceptions), version)
 
 	refPath := filepath.Join(root, "internal", "detect", "licenseref_data.go")
 	src = licenceRefSource(refs)

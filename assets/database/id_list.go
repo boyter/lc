@@ -9,12 +9,18 @@ package main
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 )
 
 // idListSource returns internal/detect/spdx_ids.go: the SPDX
 // data version, the licence ids and the exception ids, in that order.
-func idListSource(version string, licenses []licenceRecord, exceptions []string) string {
+//
+// ruleIDs are the ids of rules lc has and no licence text for, which are
+// not in the records (ruleOnlyLicenseRefIDs): they are known ids like
+// any other, so an SPDX line naming one is read as known, but they get
+// no place in the licence database.
+func idListSource(version string, licenses []licenceRecord, exceptions []string, ruleIDs ...string) string {
 	var b strings.Builder
 	b.WriteString(`// SPDX-License-Identifier: AGPL-3.0-only
 
@@ -36,7 +42,7 @@ package detect
 
 	b.WriteString(idListDecl("spdxLicenseIds",
 		"// spdxLicenseIds are the licence ids lc knows: every id of the SPDX\n// licence list, deprecated ones included, as a file may name an id SPDX has\n// retired and lc reports what it was given, in SPDX's spelling, and the\n// LicenseRef- ids of the licences lc carries from outside that list\n// (assets/database/licenseref).",
-		idSet(licenses)))
+		licenceIDs(licenses, ruleIDs)))
 	b.WriteString("\n")
 	b.WriteString(idListDecl("spdxExceptionIds",
 		"// spdxExceptionIds are the SPDX exception ids lc knows, deprecated ones\n// included, as above.",
@@ -56,4 +62,15 @@ func idListDecl(name, doc string, ids []string) string {
 	}
 	b.WriteString("}\n")
 	return b.String()
+}
+
+// licenceIDs returns every licence id of the records together with the
+// ids of the rules that have no text of their own, sorted and without
+// repeats: one list of the ids lc knows, whatever kind of licence each
+// is.
+func licenceIDs(licenses []licenceRecord, ruleIDs []string) []string {
+	ids := idSet(licenses)
+	ids = append(ids, ruleIDs...)
+	sort.Strings(ids)
+	return dedupeStrings(ids)
 }

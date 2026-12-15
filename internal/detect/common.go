@@ -87,6 +87,12 @@ const (
 	MatchTypeReadmeNotice = "Notice in README"
 	MatchTypeReadmeName   = "Named in README"
 	MatchTypeNamed        = "Named"
+	// MatchTypeProprietary is the one match of a file lc names without
+	// finding a licence in it: a licence-named file that reserves all
+	// rights in its own words and grants nothing (plan 5.2, item 4,
+	// licence_proprietary.go). It is not a licence, and never shares a
+	// file with another match.
+	MatchTypeProprietary = "Proprietary"
 )
 
 // IsLicenceFile reports whether filename is a licence file: KindOf says

@@ -782,9 +782,10 @@ func (m *spdxLicenseRefMapper) renderExpression(text string) string {
 //
 // A reference lc carries itself — a licence lc holds that is not in the
 // SPDX licence list, under assets/database/licenseref — is declared with
-// its own name and whole text. Any other reference is an id some file
-// stated and lc could not name: its name is the id itself and its text
-// says what lc did with it.
+// its own name and whole text, and so is one lc reports from a rule and
+// carries no text for (licence_proprietary.go). Any other reference is an
+// id some file stated and lc could not name: its name is the id itself
+// and its text says what lc did with it.
 func (m *spdxLicenseRefMapper) extractedLicences() []spdxExtractedLicence {
 	ids := make([]string, 0, len(m.used))
 	for id := range m.used {
@@ -798,13 +799,26 @@ func (m *spdxLicenseRefMapper) extractedLicences() []spdxExtractedLicence {
 			ExtractedText: spdxExtractedText,
 			LicenseName:   m.used[id],
 		}
-		if info, ok := licenceRefInfos[id]; ok {
+		if info, ok := licenceRefInfoFor(id); ok {
 			e.ExtractedText = info.Text
 			e.LicenseName = info.Name
 		}
 		out = append(out, e)
 	}
 	return out
+}
+
+// licenceRefInfoFor returns the name and the text the SPDX document
+// declares for one reference lc itself accounts for: the licences lc
+// carries from outside the SPDX licence list first, then the ids lc
+// reports from a rule and holds no text for. False for a reference
+// neither covers, which is one a file stated and lc could not name.
+func licenceRefInfoFor(id string) (licenceRefInfo, bool) {
+	if info, ok := licenceRefInfos[id]; ok {
+		return info, true
+	}
+	info, ok := proprietaryLicenseRefInfos[id]
+	return info, ok
 }
 
 // licenceRefInfo is the name and the whole text of a licence lc carries

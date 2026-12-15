@@ -430,6 +430,7 @@ var spdxLicenseIds = []string{
 	"LiLiQ-Rplus-1.1",
 	"Libpng",
 	"LicenseRef-scancode-amazon-sl",
+	"LicenseRef-scancode-proprietary-license",
 	"Linux-OpenIB",
 	"Linux-man-pages-1-para",
 	"Linux-man-pages-copyleft",

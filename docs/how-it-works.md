@@ -108,6 +108,22 @@ notice of one licence rather than a page about them, answers with that
 licence at a reduced confidence, marked `named`. A file that only names
 licences in the long run is left alone.
 
+A licence file nothing was found in is not always unidentified. When one
+paragraph of it reserves all rights and grants nothing — "all rights
+reserved" beside "proprietary", "confidential", "unauthorized copying",
+"may not be copied / reproduced / distributed / used", "without the prior
+written permission" and the rest — it answers `LicenseRef-scancode-proprietary-
+license`, ScanCode's id, at 100, marked `Proprietary`, on the lines of that
+paragraph (plan 5.2, item 4). Both halves have to sit in the one paragraph:
+"may not be used" is the Apache-2.0 endorsement clause and "All Rights
+Reserved" the CMU copyright line, and a file-wide test called a cut Net-SNMP
+text proprietary. The rule runs on licence-named files only, and only when
+no licence, notice, name or SPDX line was found, because "all rights
+reserved" sits in the copyright line of nearly every BSD and MIT file, where
+the licence is found all the same. lc carries no text for the id, there
+being no licence to carry, so the SPDX writers declare it as "Proprietary
+license" with a text saying what lc found.
+
 Everything a notice finds is marked as such: `notice`, `notice in
 README`, `named in README` or `named`. The leftovers rule and the
 whole-sentence veto apply to notices as they do to texts: a notice inside
