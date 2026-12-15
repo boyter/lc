@@ -97,7 +97,7 @@ go run ./scripts/spdxcheck/gen library "$WORK"
 # inputs were used: the copied inputs above, then the edge cases, the
 # max-size run and the library caller.
 echo "spdxcheck: inputs used: ${inputs_used[*]} unknown-id with-exception \
-expressions empty binary weird-names inherit unreadable maxsize library"
+expressions empty binary weird-names inherit licenseref unreadable maxsize library"
 
 # run_lc NAME [lc flags...] : both formats of one input. An input may
 # list files lc cannot read, so its exit code is checked, not ignored.
@@ -122,7 +122,7 @@ for name in "${inputs_used[@]}"; do
   run_lc "$name" 0
 done
 for name in unknown-id with-exception expressions empty \
-            binary weird-names inherit; do
+            binary weird-names inherit licenseref; do
   run_lc "$name" 0
 done
 # The unreadable file makes lc exit 1, and --max-size cuts big.txt.

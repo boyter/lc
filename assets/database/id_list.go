@@ -35,7 +35,7 @@ package detect
 	fmt.Fprintf(&b, "const spdxLicenceDataVersion = %q\n\n", version)
 
 	b.WriteString(idListDecl("spdxLicenseIds",
-		"// spdxLicenseIds are the SPDX licence ids lc knows, deprecated ones\n// included: a file may name an id SPDX has retired, and lc reports what it\n// was given, in SPDX's spelling.",
+		"// spdxLicenseIds are the licence ids lc knows: every id of the SPDX\n// licence list, deprecated ones included, as a file may name an id SPDX has\n// retired and lc reports what it was given, in SPDX's spelling, and the\n// LicenseRef- ids of the licences lc carries from outside that list\n// (assets/database/licenseref).",
 		idSet(licenses)))
 	b.WriteString("\n")
 	b.WriteString(idListDecl("spdxExceptionIds",

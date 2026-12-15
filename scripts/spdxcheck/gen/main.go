@@ -109,6 +109,10 @@ func writeInputs(workdir, databasePath string) error {
 	if err != nil {
 		return err
 	}
+	amazonSL, err := readAmazonSL()
+	if err != nil {
+		return err
+	}
 
 	type file struct {
 		dir  string
@@ -141,6 +145,10 @@ func writeInputs(workdir, databasePath string) error {
 		// A file cut by --max-size: an SPDX line up front, then more
 		// than 100,000 bytes so the default would truncate it too.
 		{"maxsize", "big.txt", append([]byte("SPDX-License-Identifier: MIT\n"), bytes('x', 200000)...), 0o644},
+		// A licence lc carries itself, outside the SPDX licence list:
+		// the SPDX writers declare its LicenseRef- id with the name and
+		// whole text (plan 5.2, item 5).
+		{"licenseref", "LICENSE", amazonSL, 0o644},
 		// A tree for the inheritance runs: a licence at the root,
 		// files below.
 		{"inherit", "LICENSE", []byte(mitText), 0o644},
@@ -161,6 +169,31 @@ func writeInputs(workdir, databasePath string) error {
 		return err
 	}
 	return nil
+}
+
+// licenceRefPath is the licence lc carries itself that is not in the
+// SPDX licence list, read here so the SPDX documents check the same text
+// lc carries.
+const licenceRefPath = "assets/database/licenseref/LicenseRef-scancode-amazon-sl.json"
+
+// readAmazonSL returns the text of that licence, from the JSON file the
+// database builder reads.
+func readAmazonSL() ([]byte, error) {
+	data, err := os.ReadFile(licenceRefPath)
+	if err != nil {
+		return nil, fmt.Errorf("reading the licence lc carries itself, %s: %w", licenceRefPath, err)
+	}
+	var lic struct {
+		LicenseID   string `json:"licenseId"`
+		LicenseText string `json:"licenseText"`
+	}
+	if err := json.Unmarshal(data, &lic); err != nil {
+		return nil, fmt.Errorf("parsing %s: %w", licenceRefPath, err)
+	}
+	if lic.LicenseID != "LicenseRef-scancode-amazon-sl" || lic.LicenseText == "" {
+		return nil, fmt.Errorf("%s holds no Amazon Software License", licenceRefPath)
+	}
+	return []byte(lic.LicenseText), nil
 }
 
 // findWords returns the words of one licence text and of one exception

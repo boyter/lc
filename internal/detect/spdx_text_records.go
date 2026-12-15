@@ -411,6 +411,7 @@ var spdxTextRecords = map[string][]int{
 	"LiLiQ-R-1.1":                          {365},
 	"LiLiQ-Rplus-1.1":                      {366},
 	"Libpng":                               {367},
+	"LicenseRef-scancode-amazon-sl":        {693},
 	"Linux-OpenIB":                         {368},
 	"Linux-man-pages-1-para":               {369},
 	"Linux-man-pages-copyleft":             {372},

@@ -14,9 +14,11 @@ package detect
 // names it.
 const spdxLicenceDataVersion = "3.29.0"
 
-// spdxLicenseIds are the SPDX licence ids lc knows, deprecated ones
-// included: a file may name an id SPDX has retired, and lc reports what it
-// was given, in SPDX's spelling.
+// spdxLicenseIds are the licence ids lc knows: every id of the SPDX
+// licence list, deprecated ones included, as a file may name an id SPDX has
+// retired and lc reports what it was given, in SPDX's spelling, and the
+// LicenseRef- ids of the licences lc carries from outside that list
+// (assets/database/licenseref).
 var spdxLicenseIds = []string{
 	"0BSD",
 	"3D-Slicer-1.0",
@@ -427,6 +429,7 @@ var spdxLicenseIds = []string{
 	"LiLiQ-R-1.1",
 	"LiLiQ-Rplus-1.1",
 	"Libpng",
+	"LicenseRef-scancode-amazon-sl",
 	"Linux-OpenIB",
 	"Linux-man-pages-1-para",
 	"Linux-man-pages-copyleft",

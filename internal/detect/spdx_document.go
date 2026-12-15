@@ -776,7 +776,15 @@ func (m *spdxLicenseRefMapper) renderExpression(text string) string {
 }
 
 // extractedLicences returns one entry per LicenseRef the document uses,
-// sorted by licence id.
+// sorted by licence id, and only those: SPDX 2.3 asks for a
+// hasExtractedLicensingInfos entry for every reference an element uses,
+// and for none it does not.
+//
+// A reference lc carries itself — a licence lc holds that is not in the
+// SPDX licence list, under assets/database/licenseref — is declared with
+// its own name and whole text. Any other reference is an id some file
+// stated and lc could not name: its name is the id itself and its text
+// says what lc did with it.
 func (m *spdxLicenseRefMapper) extractedLicences() []spdxExtractedLicence {
 	ids := make([]string, 0, len(m.used))
 	for id := range m.used {
@@ -785,11 +793,24 @@ func (m *spdxLicenseRefMapper) extractedLicences() []spdxExtractedLicence {
 	slices.Sort(ids)
 	out := make([]spdxExtractedLicence, 0, len(ids))
 	for _, id := range ids {
-		out = append(out, spdxExtractedLicence{
+		e := spdxExtractedLicence{
 			LicenseID:     id,
 			ExtractedText: spdxExtractedText,
 			LicenseName:   m.used[id],
-		})
+		}
+		if info, ok := licenceRefInfos[id]; ok {
+			e.ExtractedText = info.Text
+			e.LicenseName = info.Name
+		}
+		out = append(out, e)
 	}
 	return out
+}
+
+// licenceRefInfo is the name and the whole text of a licence lc carries
+// that is not in the SPDX licence list, baked into licenseref_data.go by
+// the database builder, for the SPDX document to declare.
+type licenceRefInfo struct {
+	Name string
+	Text string
 }

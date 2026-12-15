@@ -69,6 +69,12 @@ Inherited licences are shown in the tables by default; `--no-inherit` shows only
   notice beside them: when the texts leave a large part of the file
   unexplained, a notice that names its own licence stands beside them
   instead of being refused as a guess at the text.
+- The Amazon Software License is the first licence lc carries that is not
+  in the SPDX licence list: its text, taken verbatim from Amazon's own
+  copy, answers `LicenseRef-scancode-amazon-sl`. Such licences live in
+  `assets/database/licenseref`, one JSON file each, apart from the SPDX
+  download, and are built into the database like any other
+  (plan 5.2, item 5).
 - `SPDX-License-Identifier:` lines are parsed as full SPDX expressions,
   with `AND`, `OR`, `WITH`, `+` and parentheses (plan 2.3).
 - Licence exceptions are found in texts and reported as `BASE WITH
@@ -121,6 +127,14 @@ Inherited licences are shown in the tables by default; `--no-inherit` shows only
   (`DocumentComment` in tag-value, `comment` in JSON) lists their paths,
   sorted. `--no-inherit` changes no SPDX document: SPDX records only what
   each file itself shows.
+- Every `LicenseRef-` id an SPDX document uses is declared with its name
+  and its whole text, as SPDX 2.3 requires of a
+  `hasExtractedLicensingInfos` entry (`LicenseID`, `ExtractedText` and
+  `LicenseName` in tag-value): a licence lc carries itself is declared
+  with the licence's own name and text, and an id a file stated and lc
+  could not name with what lc did with it. No reference the document does
+  not use is declared. `scripts/spdxcheck.sh` checks all three
+  (plan 5.2, item 5).
 - `check.sh` validates both SPDX formats with the official SPDX tools
   (`scripts/spdxcheck.sh`) when docker is present.
 - A match says how it was made: `Text`, `SPDX`, `Notice`, `notice in
