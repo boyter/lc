@@ -648,9 +648,11 @@ func (m *spdxLicenseRefMapper) ref(id string) string {
 }
 
 // licenseInfoInFile is what a file states: every licence id from its
-// SPDX expressions, known or not, and the first id of each match, as
-// SPDX references, sorted and distinct. A DocumentRef id states nothing
-// lc can carry, so it is left out.
+// SPDX expressions, known or not, and the ids of each match, as SPDX
+// references, sorted and distinct. A match normally states its first id
+// only; a bare GNU pair (plan 5.2 item 1) states both, since the text
+// carries the licence and not the choice, and the document comment says
+// so. A DocumentRef id states nothing lc can carry, so it is left out.
 func (m *spdxLicenseRefMapper) licenseInfoInFile(r FileResult) []string {
 	var ids []string
 	add := func(id string) {
@@ -666,6 +668,11 @@ func (m *spdxLicenseRefMapper) licenseInfoInFile(r FileResult) []string {
 	}
 	for i := range r.Matches {
 		if len(r.Matches[i].LicenseIDs) > 0 {
+			if only, later, ok := onlyOrLaterPair(r.Matches[i]); ok {
+				add(only)
+				add(later)
+				continue
+			}
 			add(r.Matches[i].LicenseIDs[0])
 		}
 	}
@@ -704,17 +711,25 @@ func (m *spdxLicenseRefMapper) concluded(r FileResult) string {
 }
 
 // licenseComments records what lc found in the file's own text when a
-// match carries an exception: "lc found: BASE WITH EXC", one entry per
-// such match, joined with "; ". A text match never concludes a licence
-// — only a declared SPDX line does — so this is where the exception lc
-// matched in the text is written, as the LicenseComments field of
-// SPDX 2.3 (file element, tag-value and JSON alike). It is empty when
-// no match carries an exception, and those files keep their output
+// match carries an exception ("lc found: BASE WITH EXC") or is a bare GNU
+// pair ("lc found: GPL-2.0-only or GPL-2.0-or-later (only or later not
+// stated)"), one entry per such match, joined with "; ". A text match
+// never concludes a licence — only a declared SPDX line does — so this is
+// where the exception lc matched in the text and the choice a bare GNU
+// text does not state are written, as the LicenseComments field of SPDX
+// 2.3 (file element, tag-value and JSON alike). It is empty when no match
+// carries an exception or a bare pair, and those files keep their output
 // byte-identical.
 func (m *spdxLicenseRefMapper) licenseComments(r FileResult) string {
 	var out []string
 	for i := range r.Matches {
 		x := &r.Matches[i]
+		// A bare GNU pair states both of its ids and says the choice is
+		// not made; a match carrying exceptions also says what it
+		// carries, and no match lc makes today is both.
+		if only, later, ok := onlyOrLaterPair(*x); ok {
+			out = append(out, fmt.Sprintf("lc found: %s or %s (%s)", m.ref(only), m.ref(later), onlyOrLaterNote))
+		}
 		if len(x.Exceptions) == 0 || len(x.LicenseIDs) == 0 {
 			continue
 		}

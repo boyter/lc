@@ -149,6 +149,11 @@ func writeInputs(workdir, databasePath string) error {
 		// the SPDX writers declare its LicenseRef- id with the name and
 		// whole text (plan 5.2, item 5).
 		{"licenseref", "LICENSE", amazonSL, 0o644},
+		// A bare GNU licence text, which names the licence and not
+		// whether a later version is allowed: both ids go into
+		// LicenseInfoInFile and the package's info-from-files, and the
+		// comment says the choice is not stated (plan 5.2 item 1).
+		{"gnu-pair", "LICENSE", []byte(strings.Join(gpl2, "\n") + "\n"), 0o644},
 		// A tree for the inheritance runs: a licence at the root,
 		// files below.
 		{"inherit", "LICENSE", []byte(mitText), 0o644},

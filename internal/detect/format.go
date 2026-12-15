@@ -168,24 +168,60 @@ func firstLicenseID(x Match) string {
 	return "Unknown"
 }
 
-// onlyOrLaterBase returns the id with the suffix off when a match's ids
-// are exactly the -only and -or-later pair of one licence, and "" for
+// onlyOrLaterPair returns the -only and the -or-later id of a match whose
+// ids are exactly that pair of one licence, -only first, and false for
 // any other set of ids. Such a match is a licence text that says neither
-// (plan 5.2 item 1): the table shows the base, "GPL-2.0", and the Note
-// column says the choice is not stated. A match of one id, or of a pair
-// with anything else beside it, shows its ids as they are.
-func onlyOrLaterBase(x Match) string {
+// (plan 5.2 item 1): the table shows the base, "GPL-2.0", the Note column
+// says the choice is not stated, and the SPDX writers carry both ids and
+// say so in their comment. A match of one id, or of a pair with anything
+// else beside it, is not one.
+func onlyOrLaterPair(x Match) (only, later string, ok bool) {
 	if len(x.LicenseIDs) != 2 {
-		return ""
+		return "", "", false
 	}
 	v := variantOf(x.LicenseIDs)
 	if !v.onlySet() {
-		return ""
+		return "", "", false
 	}
 	if !slices.Contains(x.LicenseIDs, v.only) || !slices.Contains(x.LicenseIDs, v.later) {
+		return "", "", false
+	}
+	return v.only, v.later, true
+}
+
+// onlyOrLaterBase returns the id with the suffix off when a match's ids
+// are exactly the -only and -or-later pair of one licence, and "" for
+// any other set of ids. The table shows the base, "GPL-2.0", of such a
+// match; a match of one id, or of a pair with anything else beside it,
+// shows its ids as they are.
+func onlyOrLaterBase(x Match) string {
+	only, _, ok := onlyOrLaterPair(x)
+	if !ok {
 		return ""
 	}
-	return strings.TrimSuffix(v.only, onlyIDSuffix)
+	return strings.TrimSuffix(only, onlyIDSuffix)
+}
+
+// scancodeLicenseRefPrefix marks the ids lc takes from ScanCode's
+// licence list: lc carries no text of its own for them and their full id
+// names a service, not a licence, so the tables show ScanCode's short
+// key for them ("amazon-sl") and the wide Note column gives the whole id
+// (plan 5.2, "Display of LicenseRef ids"). JSON, CSV, SPDX and the
+// library keep the full id.
+const scancodeLicenseRefPrefix = "LicenseRef-scancode-"
+
+// scancodeKey returns ScanCode's short key of an id lc took from its
+// list — "amazon-sl" for "LicenseRef-scancode-amazon-sl" — and false for
+// any other id, which is shown as it is.
+func scancodeKey(id string) (string, bool) {
+	if !strings.HasPrefix(id, scancodeLicenseRefPrefix) {
+		return "", false
+	}
+	key := strings.TrimPrefix(id, scancodeLicenseRefPrefix)
+	if key == "" {
+		return "", false
+	}
+	return key, true
 }
 
 // onlyOrLaterNote is the note a match carrying both ids of a pair earns
@@ -193,16 +229,19 @@ func onlyOrLaterBase(x Match) string {
 const onlyOrLaterNote = "only or later not stated"
 
 // matchDisplay returns a match as it is shown: the licence id, the base
-// of an only/or-later pair, and after it, for a match carrying
-// exceptions, " WITH " and each exception in turn — the shape the
-// SPDX-line path gives its WITH expressions. A match with no exceptions
-// and no such pair shows exactly what it always showed. The result is
-// quoted as safePath quotes a path, so a hostile licence id cannot send
-// control characters to the screen.
+// of an only/or-later pair, ScanCode's short key of a
+// "LicenseRef-scancode-" id and nothing else, and after it, for a match
+// carrying exceptions, " WITH " and each exception in turn — the shape
+// the SPDX-line path gives its WITH expressions. A match with no
+// exceptions and none of those shows exactly what it always showed. The
+// result is quoted as safePath quotes a path, so a hostile licence id
+// cannot send control characters to the screen.
 func matchDisplay(x Match) string {
 	id := firstLicenseID(x)
 	if base := onlyOrLaterBase(x); base != "" {
 		id = base
+	} else if key, ok := scancodeKey(id); ok {
+		id = key
 	}
 	if len(x.Exceptions) == 0 {
 		return safePath(id)
@@ -237,8 +276,9 @@ func matchCell(m Match) string {
 // matchNote is the Note cell a match method earns on its own: the short
 // notices of plan 2.6 say how the licence was found, and the table
 // prints them in words. A match carrying both ids of an only/or-later
-// pair says so as well, and joinUnique drops a repeat when the row earns
-// two of them.
+// pair says so, a match whose id lc took from ScanCode's list gives that
+// whole id — the Licence column shows only its short key — and joinUnique
+// drops a repeat when the row earns two of them.
 func matchNote(m Match) string {
 	var notes []string
 	switch m.Method {
@@ -250,9 +290,15 @@ func matchNote(m Match) string {
 		notes = append(notes, "named in README")
 	case MatchTypeNamed:
 		notes = append(notes, "named")
+	case MatchTypeProprietary:
+		notes = append(notes, "proprietary")
 	}
 	if onlyOrLaterBase(m) != "" {
 		notes = append(notes, onlyOrLaterNote)
+	}
+	// The whole id, which the Licence column shows by its short key.
+	if id := firstLicenseID(m); strings.HasPrefix(id, scancodeLicenseRefPrefix) {
+		notes = append(notes, id)
 	}
 	return joinUnique(notes)
 }

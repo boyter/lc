@@ -112,7 +112,13 @@ Inherited licences are shown in the tables by default; `--no-inherit` shows only
 
 - One row per licence per file, as above: a bare GNU text is one row
   showing `GPL-2.0`, not two rows, one per id. `json`, `csv` and the
-  library carry both ids.
+  library carry both ids. So do the SPDX documents, which now list both
+  ids in `LicenseInfoInFile` and in the package's
+  `PackageLicenseInfoFromFiles`, with a `LicenseComments` of "lc found:
+  GPL-2.0-only or GPL-2.0-or-later (only or later not stated)". Any other
+  match states its first id only, and nothing lc concludes changes: only a
+  declared `SPDX-License-Identifier:` line concludes a licence
+  (plan 5.2 item 1).
 - A folder answers one licence per licence: a `LICENSE` holding the
   Apache-2.0 text and a `NOTICE` naming it are Apache-2.0 once in
   `inherited_licenses` / `inherited_from`, in the table's inherited rows
@@ -161,7 +167,16 @@ Inherited licences are shown in the tables by default; `--no-inherit` shows only
 - `check.sh` validates both SPDX formats with the official SPDX tools
   (`scripts/spdxcheck.sh`) when docker is present.
 - A match says how it was made: `Text`, `SPDX`, `Notice`, `notice in
-  README`, `named in README` or `named`.
+  README`, `named in README`, `named` or `Proprietary`.
+- The table and the summary show ScanCode's short key for a licence lc
+  took from ScanCode's list — `amazon-sl` and `proprietary-license`, not
+  `LicenseRef-scancode-amazon-sl`, which names a service and not a
+  licence — in every row, an inherited one included, and the `--wide`
+  Note column gives the whole id (`LicenseRef-scancode-amazon-sl`) and
+  `proprietary` for a proprietary match. `json`, `csv`, SPDX and the
+  library keep the full id, and a `LicenseRef-` id from nowhere near
+  ScanCode's list is shown as it is (plan 5.2, "Display of LicenseRef
+  ids").
 - Every match carries the lines it was found on: `start_line` and
   `end_line` in JSON, two columns of the same names in CSV, 1-based and
   inclusive. An SPDX line is its own line; a licence text or a notice,
