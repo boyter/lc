@@ -117,7 +117,10 @@ license`, ScanCode's id, at 100, marked `Proprietary`, on the lines of that
 paragraph (plan 5.2, item 4). Both halves have to sit in the one paragraph:
 "may not be used" is the Apache-2.0 endorsement clause and "All Rights
 Reserved" the CMU copyright line, and a file-wide test called a cut Net-SNMP
-text proprietary. The rule runs on licence-named files only, and only when
+text proprietary. A file too short to hold both halves — at most fifty words,
+holding nothing but the reservation and no word for a grant — matches on the
+reservation alone: a licence file that only reserves rights is proprietary,
+"that indicates there is one to look for" (Ben, 2026-12-15). The rule runs on licence-named files only, and only when
 no licence, notice, name or SPDX line was found, because "all rights
 reserved" sits in the copyright line of nearly every BSD and MIT file, where
 the licence is found all the same. lc carries no text for the id, there

@@ -69,9 +69,16 @@ func TestProprietaryStatementLines(t *testing.T) {
 // different paragraphs — from being called proprietary (assets/accuracy,
 // the changed/cut cases). It is also why nothing in ./dataset is named by
 // the rule: dataset/nuclide/LICENSE keeps its two halves apart too.
+//
+// The text is deliberately more than shortProprietaryWords words long and
+// holds no grant word, so the short rule (Ben's decision of 2026-12-15: a
+// licence file that only reserves rights is proprietary) cannot fire on
+// it, and only the paragraph rule decides. The filler "acme" words say
+// nothing and match nothing.
 func TestProprietaryStatementIsOneParagraph(t *testing.T) {
 	content := "Copyright (c) 2015 Acme Inc. All rights reserved.\n\n" +
-		"Acme owns all intellectual property and other proprietary rights in this work.\n"
+		"Acme owns all intellectual property and other proprietary rights in this work.\n\n" +
+		strings.Repeat("acme ", shortProprietaryWords) + "\n"
 	got := testDetector().Detect("LICENSE", []byte(content))
 	if len(got.Matches) != 0 {
 		t.Errorf("got %+v, want nothing: the halves are in different paragraphs", got.Matches)
@@ -94,14 +101,34 @@ func TestProprietaryStatementOnlyInALicenceFile(t *testing.T) {
 	}
 }
 
-// TestProprietaryStatementNeedsBothHalves checks a statement has to
-// reserve all rights and say something proprietary: a reservation alone
-// is what every BSD and MIT copyright line says too.
+// TestProprietaryStatementNeedsBothHalves checks the paragraph rule: a
+// statement in it has to hold the reservation and the proprietary wording
+// together. This test changed on purpose, on Ben's decision of 2026-12-15:
+// a licence file that only reserves rights IS proprietary — "that
+// indicates there is one to look for" — so a bare "All rights reserved."
+// now matches, by the short rule rather than the paragraph rule. The
+// remaining cases still test the paragraph rule's need for both halves:
+// each is longer than shortProprietaryWords words or holds a grant word,
+// so the short rule cannot fire and only the paragraph rule decides.
 func TestProprietaryStatementNeedsBothHalves(t *testing.T) {
+	// A reservation on its own in a licence file: the match, per the
+	// decision above.
+	got := testDetector().Detect("LICENSE", []byte("All rights reserved.\n"))
+	if len(got.Matches) != 1 || got.Matches[0].LicenseIDs[0] != proprietaryLicenseRefID {
+		t.Errorf("%q: got %+v, want the proprietary match: a reservation alone is proprietary",
+			"All rights reserved.", got.Matches)
+	}
+
 	for _, content := range []string{
-		"All rights reserved.\n",
-		"Copyright (c) 2020 Acme Corp.\n",
-		"This software is proprietary and confidential.\n",
+		// No reservation and no wording, and longer than the short
+		// rule's word limit: only the paragraph rule decides.
+		"Copyright (c) 2020 Acme Corp. " + strings.Repeat("acme ", shortProprietaryWords+1) + "\n",
+		// The wording without the reservation, and longer than the
+		// word limit: only the paragraph rule decides.
+		"This software is proprietary and confidential. " + strings.Repeat("acme ", shortProprietaryWords+1) + "\n",
+		// The wording without the reservation. It holds the grant word
+		// "permission", so the short rule leaves it alone and only
+		// the paragraph rule decides.
 		"May not be copied without the prior written permission of Acme Corp.\n",
 	} {
 		got := testDetector().Detect("LICENSE", []byte(content))
@@ -244,5 +271,114 @@ func TestSPDXDeclaresTheProprietaryReference(t *testing.T) {
 		decoded.Extracted[0].LicenseName != proprietaryLicenseRefName ||
 		decoded.Extracted[0].ExtractedText != proprietaryLicenseRefText {
 		t.Errorf("hasExtractedLicensingInfos = %+v", decoded.Extracted)
+	}
+}
+
+// shortProprietaryText is the shortest proprietary statement there is: a
+// copyright line reserving all rights and nothing else at all, which is
+// the common case in the repositories searchcode scanned.
+const shortProprietaryText = "Copyright (c) 2020 Acme Corp. All rights reserved.\n"
+
+// TestShortProprietaryFileIsTheAnswer checks a licence file that only
+// reserves all rights, and so grants nothing, answers the reference id
+// without holding any proprietary wording (plan 5.2, item 4).
+func TestShortProprietaryFileIsTheAnswer(t *testing.T) {
+	for _, name := range []string{"LICENSE", "license.md"} {
+		if KindOf(name) != KindLicence {
+			t.Fatalf("%s should be a licence file", name)
+		}
+		got := testDetector().Detect(name, []byte(shortProprietaryText))
+		if len(got.Matches) != 1 {
+			t.Fatalf("%s: want one match, got %d: %+v", name, len(got.Matches), got.Matches)
+		}
+		m := got.Matches[0]
+		if !slices.Equal(m.LicenseIDs, []string{proprietaryLicenseRefID}) {
+			t.Errorf("%s: LicenseIDs = %v, want [%s]", name, m.LicenseIDs, proprietaryLicenseRefID)
+		}
+		if m.Method != MatchTypeProprietary {
+			t.Errorf("%s: Method = %q, want %q", name, m.Method, MatchTypeProprietary)
+		}
+		if m.Score != 100 {
+			t.Errorf("%s: Score = %v, want 100", name, m.Score)
+		}
+		if m.StartLine != 1 || m.EndLine != 1 {
+			t.Errorf("%s: lines = %d-%d, want 1-1", name, m.StartLine, m.EndLine)
+		}
+	}
+}
+
+// TestShortProprietaryFileOnlyInALicenceFile checks the same reservation
+// in a README or a source file finds nothing, for the reason the paragraph
+// rule is not run on them either.
+func TestShortProprietaryFileOnlyInALicenceFile(t *testing.T) {
+	for _, name := range []string{"README.md", "main.go"} {
+		if KindOf(name) == KindLicence {
+			t.Fatalf("%s is a licence file, so it is not a case of this test", name)
+		}
+		got := testDetector().Detect(name, []byte(shortProprietaryText))
+		if len(got.Matches) != 0 || len(got.Expressions) != 0 {
+			t.Errorf("%s: got %+v, want nothing", name, got)
+		}
+	}
+}
+
+// TestShortProprietaryFileGrantsNothing checks a file that reserves all
+// rights and then grants permission to use the file is not called
+// proprietary: it holds a word for a grant.
+func TestShortProprietaryFileGrantsNothing(t *testing.T) {
+	content := shortProprietaryText + "Permission is hereby granted to use this file.\n"
+	got := testDetector().Detect("LICENSE", []byte(content))
+	if len(got.Matches) != 0 {
+		t.Errorf("%q: got %+v, want nothing", content, got.Matches)
+	}
+}
+
+// TestShortProprietaryFileHasAWordLimit checks a long file holding the
+// reservation and no grant word is not called proprietary: it is more
+// than a short statement, so it is a licence text lc did not match rather
+// than a reservation.
+func TestShortProprietaryFileHasAWordLimit(t *testing.T) {
+	// 60 words: the reservation, then wording that no grant word covers.
+	words := []string{"Copyright", "(c)", "2020", "Acme", "Corp.", "All", "rights", "reserved."}
+	for len(words) < 60 {
+		words = append(words, "acme")
+	}
+	content := strings.Join(words, " ") + "\n"
+	if n := len(strings.Fields(strings.ToLower(content))); n != 60 {
+		t.Fatalf("the text holds %d words, want 60", n)
+	}
+	for _, phrase := range proprietaryGrantWords {
+		if strings.Contains(strings.ToLower(content), phrase) {
+			t.Fatalf("the text holds the grant word %q, so the test proves nothing", phrase)
+		}
+	}
+	got := testDetector().Detect("LICENSE", []byte(content))
+	if len(got.Matches) != 0 {
+		t.Errorf("got %+v, want nothing: the file is longer than %d words", got.Matches, shortProprietaryWords)
+	}
+}
+
+// TestShortProprietaryFileLines checks the match carries the file's first
+// and last non-blank line, blank lines and a trailing newline being not
+// part of the statement.
+func TestShortProprietaryFileLines(t *testing.T) {
+	content := "\n\n" + strings.TrimSuffix(shortProprietaryText, "\n") + "\n\nNot part of the file.\n\n\n"
+	got := testDetector().Detect("LICENSE", []byte(content))
+	if len(got.Matches) != 1 {
+		t.Fatalf("want one match, got %d: %+v", len(got.Matches), got.Matches)
+	}
+	m := got.Matches[0]
+	if m.StartLine != 3 || m.EndLine != 5 {
+		t.Errorf("lines = %d-%d, want 3-5: the first and last non-blank lines", m.StartLine, m.EndLine)
+	}
+
+	two := shortProprietaryText + "\n\nThis work is withheld from you.\n"
+	got = testDetector().Detect("LICENSE", []byte(two))
+	if len(got.Matches) != 1 {
+		t.Fatalf("want one match, got %d: %+v", len(got.Matches), got.Matches)
+	}
+	m = got.Matches[0]
+	if m.StartLine != 1 || m.EndLine != 4 {
+		t.Errorf("lines = %d-%d, want 1-4", m.StartLine, m.EndLine)
 	}
 }

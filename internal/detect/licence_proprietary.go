@@ -76,6 +76,9 @@ var proprietaryPhrases = []string{
 // carries the first and the last line of it, and the first such paragraph
 // wins.
 //
+// A file too short to hold a statement and a wording both, but holding
+// nothing but the reservation, is answered by shortProprietaryFile.
+//
 // The paragraph, and not the whole file, is the statement because the
 // wordings are common inside licence texts that lc simply failed to
 // identify: "may not be used" is the Apache-2.0 endorsement clause and
@@ -111,7 +114,92 @@ func proprietaryStatement(content string) (Match, bool) {
 		}
 		i = j - 1
 	}
-	return Match{}, false
+	return shortProprietaryFile(lines)
+}
+
+// shortProprietaryWords is the most words a whole file may hold and still
+// be answered as a proprietary statement without proprietary wording.
+const shortProprietaryWords = 50
+
+// proprietaryGrantWords are the wordings that say something was granted,
+// which a reservation of rights does not. A file holding any of them is
+// not a statement that grants nothing, so it is left as unidentified
+// rather than called proprietary.
+var proprietaryGrantWords = []string{
+	"permission",
+	"permitted",
+	"granted",
+	"grant",
+	"licensed under",
+	"license to",
+	"licence to",
+	"you may",
+	"free software",
+	"open source",
+	"public domain",
+	"redistribution",
+	"redistribute",
+}
+
+// shortProprietaryFile answers a file that only reserves rights: the whole
+// text, lower-cased with the whitespace collapsed, holds "all rights
+// reserved", is at most shortProprietaryWords words long and grants
+// nothing.
+//
+// A licence file that only reserves rights grants nothing, so the code
+// under it is proprietary: "Copyright (c) 2020 Acme Corp. All rights
+// reserved." on its own is the whole of that file's answer, and no
+// paragraph rule can reach it, because there is no proprietary wording to
+// find in it (plan 5.2, item 4). The word limit and the grant words are
+// what keeps a cut or an unknown licence text from being called
+// proprietary: a real licence, however short, and any licence text lc
+// merely failed to match, is longer than fifty words or grants something.
+//
+// The match carries the file's first and last non-blank line, since the
+// statement is the file.
+func shortProprietaryFile(lines []string) (Match, bool) {
+	first, last := -1, -1
+	words := 0
+	var builder strings.Builder
+	for i, line := range lines {
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
+		}
+		if first == -1 {
+			first = i
+		}
+		last = i
+		if builder.Len() > 0 {
+			builder.WriteByte(' ')
+		}
+		for _, f := range fields {
+			builder.WriteString(strings.ToLower(f))
+			builder.WriteByte(' ')
+			words++
+		}
+	}
+	if first == -1 {
+		return Match{}, false
+	}
+	text := builder.String()
+	if !strings.Contains(text, allRightsReservedPhrase) || words > shortProprietaryWords {
+		return Match{}, false
+	}
+	for _, word := range proprietaryGrantWords {
+		if strings.Contains(text, word) {
+			return Match{}, false
+		}
+	}
+	// The lines are 1-based and inclusive, and the statement is the
+	// whole file down to its last line with text in it.
+	return Match{
+		LicenseIDs: []string{proprietaryLicenseRefID},
+		Score:      100,
+		Method:     MatchTypeProprietary,
+		StartLine:  first + 1,
+		EndLine:    last + 1,
+	}, true
 }
 
 // holdsProprietaryStatement reports whether one text reserves all rights

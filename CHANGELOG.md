@@ -85,7 +85,10 @@ Inherited licences are shown in the tables by default; `--no-inherit` shows only
   answers `LicenseRef-scancode-proprietary-license`, at 100 and marked
   `Proprietary`, on the lines of that paragraph. Only licence-named files
   are looked at, and only when nothing else was found, so no BSD or MIT
-  file changes. Over searchcode's ~470 repositories, of 905 licence files
+  file changes. A licence file that only reserves rights is proprietary
+  too: at most fifty words, no word for a grant, "all rights reserved" on
+  its own answers the same id, because that indicates there is one to look
+  for. Over searchcode's ~470 repositories, of 905 licence files
   36 had nothing found and the rule names none of them: `dataset/nuclide/
   LICENSE` keeps its reservation and its "proprietary rights" in different
   paragraphs (plan 5.2, item 4).
