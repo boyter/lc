@@ -21,11 +21,11 @@ func variantRecords(m *licenceMatcher) []int {
 	return out
 }
 
-// TestBareTextAnswersOneID checks a bare licence text answers with exactly
-// one id, the -only one. The text says neither only nor or-later, so the
-// record holds both ids for it and lc must choose; it claims fewer rights,
-// so -only is the answer until the file says otherwise.
-func TestBareTextAnswersOneID(t *testing.T) {
+// TestBareTextAnswersBothIDs checks a bare licence text answers with both
+// ids of the pair, the -only one first: the text says neither only nor
+// or-later, so both are claims the file makes, and which one it is can
+// only be settled by another file or a human.
+func TestBareTextAnswersBothIDs(t *testing.T) {
 	m := sharedMatcher()
 	recs := variantRecords(m)
 	if len(recs) == 0 {
@@ -44,21 +44,19 @@ func TestBareTextAnswersOneID(t *testing.T) {
 			t.Errorf("%v: bare text gave %d matches, want one", m.recs[i].ids, len(got))
 			continue
 		}
-		if len(got[0].LicenseIds) != 1 {
-			t.Errorf("%v: bare text gave %v, want one id", m.recs[i].ids, got[0].LicenseIds)
-			continue
-		}
-		if got[0].LicenseIds[0] != m.recs[i].variant.only {
-			t.Errorf("%v: bare text gave %s, want %s",
-				m.recs[i].ids, got[0].LicenseIds[0], m.recs[i].variant.only)
+		want := []string{m.recs[i].variant.only, m.recs[i].variant.later}
+		if !slices.Equal(got[0].LicenseIds, want) {
+			t.Errorf("%v: bare text gave %v, want %v",
+				m.recs[i].ids, got[0].LicenseIds, want)
 		}
 	}
 }
 
 // TestOwnGrantAnswersOrLater checks a file that grants a later version in
-// its own words, ahead of the licence text, answers the -or-later id, and
-// that a file holding the licence twice still answers -only: the second
-// copy is licence text, not the file's own notice.
+// its own words, ahead of the licence text, answers the -or-later id
+// alone, and that a file holding the licence twice still answers the pair
+// and not -or-later: the second copy is licence text, not the file's own
+// notice.
 func TestOwnGrantAnswersOrLater(t *testing.T) {
 	m := sharedMatcher()
 	recs := variantRecords(m)
@@ -103,10 +101,11 @@ func TestOwnGrantAnswersOrLater(t *testing.T) {
 		// second copy is licence text, and no id of a pair may come out
 		// of it as or-later.
 		twice := m.guess([]byte(text + "\n\n" + text))
+		pair := []string{m.recs[i].variant.only, m.recs[i].variant.later}
 		for _, g := range twice {
-			if len(g.LicenseIds) != 1 {
-				t.Errorf("%v: the text twice over gave %v, want one id per match",
-					m.recs[i].ids, g.LicenseIds)
+			if !slices.Equal(g.LicenseIds, pair) {
+				t.Errorf("%v: the text twice over gave %v, want %v per match",
+					m.recs[i].ids, g.LicenseIds, pair)
 			}
 		}
 	}
@@ -284,17 +283,19 @@ func TestVariantOf(t *testing.T) {
 	}
 }
 
-// TestVariantIDOf checks the choice between the two forms.
-func TestVariantIDOf(t *testing.T) {
+// TestVariantIDsOf checks the ids a text match answers for the two
+// forms: both when the file states no grant, the -or-later one alone when
+// it does.
+func TestVariantIDsOf(t *testing.T) {
 	v := variantOf([]string{"X-1.0-only", "X-1.0-or-later"})
-	if got := v.idOf(false); got != "X-1.0-only" {
-		t.Errorf("idOf(false) = %s, want X-1.0-only", got)
+	if got := v.idsOf(false); !slices.Equal(got, []string{"X-1.0-only", "X-1.0-or-later"}) {
+		t.Errorf("idsOf(false) = %v, want [X-1.0-only X-1.0-or-later]", got)
 	}
-	if got := v.idOf(true); got != "X-1.0-or-later" {
-		t.Errorf("idOf(true) = %s, want X-1.0-or-later", got)
+	if got := v.idsOf(true); !slices.Equal(got, []string{"X-1.0-or-later"}) {
+		t.Errorf("idsOf(true) = %v, want [X-1.0-or-later]", got)
 	}
-	if got := (licenceVariant{}).idOf(true); got != "" {
-		t.Errorf("idOf on no pair = %s, want nothing", got)
+	if got := (licenceVariant{}).idsOf(true); got != nil {
+		t.Errorf("idsOf on no pair = %v, want nothing", got)
 	}
 }
 
@@ -336,9 +337,10 @@ func TestIDForm(t *testing.T) {
 
 // TestGrantOfAnotherLicenceStaysOnly checks the fault the grant is read
 // against the licence found: a file holding one licence's text and a
-// grant of another licence's family or version keeps the -only id. The
-// licence and the grant are both named here because the fault is about
-// two particular licences; the ids lc answers come from the data.
+// grant of another licence's family or version keeps the pair and never
+// answers the -or-later id on its own. The licence and the grant are both
+// named here because the fault is about two particular licences; the ids
+// lc answers come from the data.
 func TestGrantOfAnotherLicenceStaysOnly(t *testing.T) {
 	m := sharedMatcher()
 	// The record of a licence the data names "Lesser" in its id family
@@ -363,10 +365,11 @@ func TestGrantOfAnotherLicenceStaysOnly(t *testing.T) {
 		"published by the Free Software Foundation; either version 3 of the " +
 		"License, or (at your option) any later version.\n\n"
 	got := m.guess([]byte(grant + text))
+	pair := []string{m.recs[rec].variant.only, m.recs[rec].variant.later}
 	for _, g := range got {
-		if slices.Contains(g.LicenseIds, m.recs[rec].variant.later) {
-			t.Errorf("%v: a grant of another licence turned it into %v, want the text to keep %s",
-				m.recs[rec].ids, g.LicenseIds, m.recs[rec].variant.only)
+		if slices.Contains(g.LicenseIds, m.recs[rec].variant.later) && !slices.Equal(g.LicenseIds, pair) {
+			t.Errorf("%v: a grant of another licence turned it into %v, want the text to answer %v",
+				m.recs[rec].ids, g.LicenseIds, pair)
 		}
 	}
 }

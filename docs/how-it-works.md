@@ -139,12 +139,17 @@ rules that refuse to guess:
 
 The same care goes into naming a licence:
 
-- A licence text says neither "only" nor "or later", so a bare GNU text
-  answers the `-only` id. `-or-later` answers only when the file's own
-  prose grants a later version of the licence lc found: the same family
-  (Lesser, Affero, Free Documentation or plain GPL) and the same version.
-  "GPL version 3 or any later version" in an AGPL-3.0 file does not make it
-  `AGPL-3.0-or-later`.
+- A licence text says neither "only" nor "or later", so a text match for
+  one of those licences carries BOTH ids, `-only` first:
+  `["GPL-2.0-only", "GPL-2.0-or-later"]`. The table shows the version with
+  no suffix, `GPL-2.0`, and the `--wide` Note column says "only or later
+  not stated". One id answers when the file says which it is: a file whose
+  own prose grants a later version of the licence lc found — the same
+  family (Lesser, Affero, Free Documentation or plain GPL) and the same
+  version — answers `-or-later` alone, and so does a notice or an SPDX
+  line, which keeps reporting exactly what it states. "GPL version 3 or any
+  later version" in an AGPL-3.0 file does not make it
+  `AGPL-3.0-or-later`: the grant has to be of the licence found.
 - A licence whose template marks most of its text optional — the LGPL v3
   text carries the whole GPL v3 inside one optional block — is also baked
   as the part before that block, so a `COPYING.LESSER` file holding only

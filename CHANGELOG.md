@@ -26,11 +26,15 @@ Inherited licences are shown in the tables by default; `--no-inherit` shows only
   exceptions, where 1.3.1 carried a hand-copied list of an unrecorded
   version. `scripts/fetch_spdx.sh VERSION` downloads, checks and copies in
   a release (plan 4.1).
-- A licence is reported as one id. A bare text says neither "only" nor "or
-  later", so it answers the `-only` id, which claims fewer rights. A
-  `-or-later` id answers only when the file itself grants a later version
-  in its own prose, of the same family and the same version: "GPL version 3
-  or any later version" no longer turns an AGPL-3.0 file into
+- A bare text says neither "only" nor "or later", so a text match for one
+  of those licences reports both ids, `-only` first: a `COPYING` holding
+  the GPL v2 text is `GPL-2.0-only` and `GPL-2.0-or-later`, shown as
+  `GPL-2.0` in the table with "only or later not stated" in the `--wide`
+  Note column (plan 5.2). One id answers when the file says which it is:
+  a file that grants a later version in its own prose, of the same family
+  and the same version, answers `-or-later` alone, and a notice or an
+  SPDX line keeps reporting exactly what it states, so "GPL version 3 or
+  any later version" no longer turns an AGPL-3.0 file into
   `AGPL-3.0-or-later` (plan 2.5).
 - Ids whose texts are one and the same answer the base id, the shortest:
   `MPL-2.0` no longer comes with `MPL-2.0-no-copyleft-exception`, and
@@ -96,8 +100,9 @@ Inherited licences are shown in the tables by default; `--no-inherit` shows only
 
 ### Output
 
-- One id per licence per file, as above; a file no longer lists
-  `GPL-2.0-only` and `GPL-2.0-or-later` side by side.
+- One row per licence per file, as above: a bare GNU text is one row
+  showing `GPL-2.0`, not two rows, one per id. `json`, `csv` and the
+  library carry both ids.
 - Every file is listed in `json`, `csv` and the table, found or not: a
   file that was checked and holds nothing gets a row with the licence and
   confidence blank. 1.3.1 listed only files with a result and printed a
